@@ -104,7 +104,9 @@
 - **测试总计 62 项全绿**（单元 + 真实 Chrome 集成 + GUI 闭环），ruff 0 告警。
 - **变更说明**：`docs/CHANGELOG.md`（2026-11-29 迭代：参数化 / 高亮 2s / ASCII 路径 /
   对象访问，含破坏性变更迁移步骤与文件级清单）。
-- **版本管理**：git 仓库已初始化（默认分支 `main`），基线提交 `03325c5`（tag `v0.1.0`，63 文件）；
+- **版本管理**：git 仓库（默认分支 **`master`**，与 Gitee 远端一致）；基线提交 `03325c5`
+  （tag `v0.1.0`）；已推送至 `https://gitee.com/tanhao3202/element-select.git`
+  （远端 master = `091efe4`，含 Gitee 初始 README 的合并且未强制推送）。
   `.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
 
 ## 下一步

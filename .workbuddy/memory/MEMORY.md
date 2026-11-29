@@ -13,7 +13,8 @@
 - 元素库：`library/` 固定位置，**分组目录强制 ASCII**（中文放元素 `name` / `_group.yaml` `title`），
   元素记录 YAML，引用支持路径字符串 / 对象属性链（`lib.browser.poc.login.登录按钮`）/
   `rpa.elements.…click()` / id。
-- 版本管理：git（`main` 分支），基线 tag `v0.1.0`（commit `03325c5`）；`.venv/`、缓存、
+- 版本管理：git（`master` 分支），基线 tag `v0.1.0`（commit `03325c5`）；远程
+  `origin = https://gitee.com/tanhao3202/element-select.git`（已推送）。`.venv/`、缓存、
   Chrome 调试 profile、临时截图不入库。
 - 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/PROGRESS.md`（进度以 PROGRESS 为准）、
   `docs/CHANGELOG.md`（迭代变更说明）。
