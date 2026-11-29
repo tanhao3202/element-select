@@ -1,0 +1,1404 @@
+"""ElementPicker GUI — Tkinter, zero extra dependencies (DESIGN.md §10).
+
+Layout: toolbar (project dir + grab buttons) / left library tree / right detail
+(meta + strategy chain + YAML source) / bottom status bar.
+
+v1 scope: browse, inspect, edit YAML, rename, delete, and **verify** elements
+(highlight + match count). Pick/capture flows land in the next iteration.
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import re
+import threading
+import time
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from typing import Any
+from urllib.parse import urlparse
+
+from playwright.sync_api import Error as PlaywrightError
+
+from elementrpa.core.errors import ElementRPAError
+from elementrpa.core.models import (
+    BrowserContext,
+    Capture,
+    Engine,
+    Expect,
+    Kind,
+    ParamSpec,
+    Strategy,
+    Target,
+)
+from elementrpa.core.render import placeholders_in
+from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
+from elementrpa.library.library import ElementLibrary
+from elementrpa.picker.highlight import ScreenHighlighter
+
+FONT_UI = ("Microsoft YaHei UI", 9)
+FONT_SMALL = ("Consolas", 8)
+FONT_MONO = ("Consolas", 9)
+
+KIND_COLORS = {
+    Kind.BROWSER: "#1f6feb",
+    Kind.DESKTOP: "#1a7f37",
+    Kind.IMAGE: "#bc4c00",
+}
+GROUP_COLOR = "#57606a"
+TARGET_COLOR = "#1f2328"
+
+STATUS_COLORS = {
+    "idle": "#57606a",
+    "ok": "#1a7f37",
+    "warn": "#9a6700",
+    "error": "#b42318",
+}
+
+# How long the page highlight stays visible after a verify action.
+HIGHLIGHT_MS = 2000
+
+
+class ElementPickerApp:
+    """Main window of the element picker.
+
+    Args:
+        root: Tk root window.
+        project_root: Project root containing ``library/`` (defaults to ``cwd``).
+    """
+
+    def __init__(self, root: tk.Tk, project_root: Path | None = None) -> None:
+        self.root = root
+        self.project_root = Path(project_root) if project_root else Path.cwd()
+        self.library: ElementLibrary | None = None
+        self.current_ref: str | None = None
+        self._current_target: Target | None = None
+        self._draft_strategies: list[dict[str, Any]] = []
+        self._driver: BrowserDriver | None = None
+        self.highlighter = ScreenHighlighter(root)
+        self._highlight_job: str | None = None
+        self._highlighted_locator: Any | None = None
+
+        root.title("elementSelect — 元素选择器")
+        root.geometry("1180x760")
+        root.minsize(980, 620)
+
+        self._build_toolbar()
+        self._build_body()
+        self._build_statusbar()
+        self._open_project(self.project_root)
+
+    # ---------------------------------------------------------------- building
+
+    def _build_toolbar(self) -> None:
+        bar = ttk.Frame(self.root, padding=(10, 8))
+        bar.pack(side="top", fill="x")
+
+        ttk.Label(bar, text="项目目录:", font=FONT_UI).pack(side="left")
+        self.project_var = tk.StringVar(value=str(self.project_root))
+        ttk.Entry(bar, textvariable=self.project_var, width=44).pack(
+            side="left", padx=(6, 4)
+        )
+        ttk.Button(bar, text="浏览…", command=self._choose_project).pack(side="left")
+        ttk.Button(
+            bar,
+            text="打开库",
+            command=lambda: self._open_project(Path(self.project_var.get())),
+        ).pack(side="left", padx=(6, 0))
+
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
+
+        ttk.Button(bar, text="新建分组", command=self._new_group).pack(side="left")
+        ttk.Button(bar, text="刷新", command=self._refresh_all).pack(
+            side="left", padx=4
+        )
+
+        ttk.Button(
+            bar, text="抓取: 图片", command=lambda: self._grab_notice("image")
+        ).pack(side="right")
+        ttk.Button(
+            bar, text="抓取: 桌面", command=lambda: self._grab_notice("desktop")
+        ).pack(side="right", padx=4)
+        ttk.Button(
+            bar, text="抓取: 浏览器", command=self._grab_browser
+        ).pack(side="right")
+
+    def _build_body(self) -> None:
+        paned = ttk.PanedWindow(self.root, orient="horizontal")
+        paned.pack(side="top", fill="both", expand=True, padx=10, pady=(0, 6))
+
+        left = ttk.Frame(paned)
+        self.tree = ttk.Treeview(left, show="tree", selectmode="browse")
+        vbar = ttk.Scrollbar(left, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vbar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        vbar.pack(side="right", fill="y")
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.tag_configure("group", foreground=GROUP_COLOR)
+        self.tree.tag_configure("target", foreground=TARGET_COLOR)
+        for kind, color in KIND_COLORS.items():
+            self.tree.tag_configure(f"kind-{kind.value}", foreground=color)
+        paned.add(left, weight=1)
+
+        right = ttk.Frame(paned)
+        self.notebook = ttk.Notebook(right)
+        self.notebook.pack(fill="both", expand=True)
+
+        detail = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(detail, text="元素详情")
+        self._build_detail_tab(detail)
+
+        yaml_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(yaml_tab, text="YAML 源码")
+        yaml_actions = ttk.Frame(yaml_tab)
+        yaml_actions.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(yaml_actions, text="保存 YAML 源", command=self._save_yaml).pack(
+            side="left"
+        )
+        ttk.Label(
+            yaml_actions,
+            text="直接编辑整份 YAML（含注释）；「应用并保存」结构化编辑后此处同步刷新",
+            font=FONT_UI,
+            foreground=GROUP_COLOR,
+        ).pack(side="left", padx=10)
+
+        text_wrap = ttk.Frame(yaml_tab)
+        text_wrap.pack(fill="both", expand=True)
+        self.yaml_text = tk.Text(text_wrap, wrap="none", font=FONT_MONO, undo=True)
+        ybar = ttk.Scrollbar(text_wrap, orient="vertical", command=self.yaml_text.yview)
+        self.yaml_text.configure(yscrollcommand=ybar.set)
+        self.yaml_text.pack(side="left", fill="both", expand=True)
+        ybar.pack(side="right", fill="y")
+
+        paned.add(right, weight=3)
+
+    def _build_detail_tab(self, parent: ttk.Frame) -> None:
+        header = ttk.Frame(parent)
+        header.pack(fill="x")
+        self.title_label = ttk.Label(
+            header, text="（未选择元素）", font=("Microsoft YaHei UI", 11, "bold")
+        )
+        self.title_label.pack(side="left")
+        self.id_label = ttk.Label(
+            header, text="", font=FONT_UI, foreground=GROUP_COLOR
+        )
+        self.id_label.pack(side="left", padx=10)
+
+        form = ttk.Frame(parent)
+        form.pack(fill="x", pady=(10, 2))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        ttk.Label(form, text="名称", font=FONT_UI).grid(
+            row=0, column=0, sticky="w", pady=2
+        )
+        self.name_var = tk.StringVar()
+        ttk.Entry(form, textvariable=self.name_var).grid(
+            row=0, column=1, sticky="ew", padx=(6, 16)
+        )
+
+        ttk.Label(form, text="expect", font=FONT_UI).grid(row=0, column=2, sticky="w")
+        self.expect_var = tk.StringVar(value=Expect.ONE.value)
+        ttk.Combobox(
+            form,
+            textvariable=self.expect_var,
+            values=[item.value for item in Expect],
+            state="readonly",
+            width=8,
+        ).grid(row=0, column=3, sticky="w", padx=(6, 0))
+
+        ttk.Label(form, text="tags", font=FONT_UI).grid(
+            row=1, column=0, sticky="w", pady=2
+        )
+        self.tags_var = tk.StringVar()
+        ttk.Entry(form, textvariable=self.tags_var).grid(
+            row=1, column=1, sticky="ew", padx=(6, 16)
+        )
+
+        ttk.Label(form, text="aliases", font=FONT_UI).grid(row=1, column=2, sticky="w")
+        self.aliases_var = tk.StringVar()
+        ttk.Entry(form, textvariable=self.aliases_var).grid(
+            row=1, column=3, sticky="ew", padx=(6, 0)
+        )
+
+        # Parameter values for {{name}} placeholders (hidden when unused).
+        self.params_holder = ttk.Frame(parent)
+        self.params_holder.pack(fill="x", pady=(10, 0))
+        self.params_box = ttk.LabelFrame(
+            self.params_holder,
+            text="参数试值（策略值中的 {{name}} 占位符，验证时按此替换）",
+            padding=(8, 4),
+        )
+        self.params_inner = ttk.Frame(self.params_box)
+        self.params_inner.pack(fill="x")
+        self._param_vars: dict[str, tk.StringVar] = {}
+        self._param_specs: list[ParamSpec] = []
+
+        chain_head = ttk.Frame(parent)
+        chain_head.pack(fill="x", pady=(12, 4))
+        ttk.Label(
+            chain_head, text="策略链（按序尝试，首个命中生效 · 双击行编辑）", font=FONT_UI
+        ).pack(side="left")
+        ttk.Button(chain_head, text="添加", width=5, command=self._add_strategy).pack(
+            side="right"
+        )
+        ttk.Button(chain_head, text="编辑", width=5, command=self._edit_strategy).pack(
+            side="right", padx=4
+        )
+        ttk.Button(
+            chain_head, text="上移", width=5, command=lambda: self._move_strategy(-1)
+        ).pack(side="right")
+        ttk.Button(
+            chain_head, text="下移", width=5, command=lambda: self._move_strategy(1)
+        ).pack(side="right", padx=4)
+        ttk.Button(chain_head, text="移除", width=5, command=self._remove_strategy).pack(
+            side="right"
+        )
+
+        self.strategy_tree = ttk.Treeview(
+            parent, columns=("idx", "engine", "value"), show="headings", height=7
+        )
+        for cid, title, width in (
+            ("idx", "#", 36),
+            ("engine", "引擎", 90),
+            ("value", "值 / ref", 460),
+        ):
+            self.strategy_tree.heading(cid, text=title)
+            self.strategy_tree.column(cid, width=width, anchor="w")
+        self.strategy_tree.pack(fill="x")
+        self.strategy_tree.bind("<Double-1>", lambda _e: self._edit_strategy())
+
+        actions = ttk.Frame(parent)
+        actions.pack(fill="x", pady=12)
+        ttk.Button(actions, text="验证（编辑稿）", command=self._validate).pack(
+            side="left"
+        )
+        ttk.Button(actions, text="应用并保存", command=self._apply_save).pack(
+            side="left", padx=6
+        )
+        ttk.Button(actions, text="重命名", command=self._rename).pack(side="left")
+        ttk.Button(actions, text="删除元素", command=self._delete).pack(side="right")
+
+        self.path_var = tk.StringVar(value="")
+        ttk.Label(
+            parent, textvariable=self.path_var, font=FONT_SMALL, foreground=GROUP_COLOR
+        ).pack(anchor="w")
+
+        ttk.Label(
+            parent,
+            text=(
+                "验证使用当前编辑稿（不必先保存）：浏览器元素会在页面上高亮，"
+                "状态栏给出 匹配个数 / 命中策略 / 耗时。\n"
+                "注：结构化重写策略链时，紧贴该段的注释可能丢失（ruamel 限制）——"
+                "维护笔记建议写在文件头部。"
+            ),
+            font=FONT_UI,
+            foreground=GROUP_COLOR,
+            wraplength=600,
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
+
+    def _build_statusbar(self) -> None:
+        bar = ttk.Frame(self.root, padding=(10, 5))
+        bar.pack(side="bottom", fill="x")
+        self.status_var = tk.StringVar(value="就绪")
+        self.status_label = tk.Label(
+            bar,
+            textvariable=self.status_var,
+            anchor="w",
+            font=FONT_UI,
+            fg=STATUS_COLORS["idle"],
+        )
+        self.status_label.pack(side="left", fill="x", expand=True)
+
+    # ---------------------------------------------------------- project & tree
+
+    def _choose_project(self) -> None:
+        folder = filedialog.askdirectory(initialdir=str(self.project_root))
+        if folder:
+            self.project_var.set(folder)
+            self._open_project(Path(folder))
+
+    def _open_project(self, path: Path) -> None:
+        """Load ``<path>/library`` (or ``path`` itself when it is a library)."""
+        try:
+            root = path.resolve()
+            lib_root = root if root.name == "library" else root / "library"
+            self.library = ElementLibrary(lib_root)
+        except ElementRPAError as exc:
+            messagebox.showerror("打开元素库失败", str(exc), parent=self.root)
+            return
+
+        self.project_root = root
+        self.project_var.set(str(root))
+        self.current_ref = None
+        self._clear_detail()
+        self._refresh_tree()
+        self._set_status(
+            f"已加载 {len(self.library.names())} 个元素 · {self.library.root}", "idle"
+        )
+
+    def _refresh_all(self) -> None:
+        if self.library is None:
+            return
+        self.library.refresh()
+        self._refresh_tree()
+        self._set_status(f"已刷新 · {len(self.library.names())} 个元素", "idle")
+
+    def _refresh_tree(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        if self.library is None:
+            return
+
+        for key in self.library.names():
+            parts = key.split("/")
+            parent = ""
+            for depth, part in enumerate(parts[:-1]):
+                gid = "group:" + "/".join(parts[: depth + 1])
+                if not self.tree.exists(gid):
+                    tag = f"kind-{parts[0]}" if depth == 0 else "group"
+                    self.tree.insert(
+                        parent,
+                        "end",
+                        iid=gid,
+                        text=part,
+                        open=True,
+                        tags=(tag,),
+                    )
+                parent = gid
+            self.tree.insert(
+                parent, "end", iid="target:" + key, text=parts[-1], tags=("target",)
+            )
+
+    # -------------------------------------------------------------- selection
+
+    def _on_tree_select(self, _event: object = None) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            return
+        iid = selection[0]
+        if not iid.startswith("target:"):
+            self.current_ref = None
+            self._clear_detail()
+            return
+
+        self.current_ref = iid[len("target:"):]
+        self._load_detail(self.current_ref)
+
+    def _load_detail(self, ref: str) -> None:
+        if self.library is None:
+            return
+        target = self.library.get(ref)
+        path = self.library.path_of(target)
+        self._current_target = target
+
+        self.title_label.configure(text=target.name)
+        self.id_label.configure(text=f"id={target.id} · kind={target.kind.value}")
+        self.name_var.set(target.name)
+        self.expect_var.set(target.expect.value)
+        self.tags_var.set(", ".join(target.tags))
+        self.aliases_var.set(", ".join(target.aliases))
+
+        self._draft_strategies = [
+            strategy.model_dump(mode="json", exclude_none=True)
+            for strategy in target.strategies
+        ]
+        self._render_strategies()
+        self._set_param_specs(target.params)
+
+        self.path_var.set(str(path))
+        self.yaml_text.delete("1.0", "end")
+        self.yaml_text.insert("1.0", path.read_text(encoding="utf-8"))
+        self.notebook.select(0)
+
+    def _clear_detail(self) -> None:
+        self._current_target = None
+        self._draft_strategies = []
+        self.title_label.configure(text="（未选择元素）")
+        self.id_label.configure(text="")
+        self.name_var.set("")
+        self.expect_var.set(Expect.ONE.value)
+        self.tags_var.set("")
+        self.aliases_var.set("")
+        self.strategy_tree.delete(*self.strategy_tree.get_children())
+        self.yaml_text.delete("1.0", "end")
+        self.path_var.set("")
+        self._param_specs = []
+        self._param_vars.clear()
+        for child in self.params_inner.winfo_children():
+            child.destroy()
+        self.params_box.pack_forget()
+
+    def _select_ref(self, ref: str) -> None:
+        """Select a target node programmatically (also loads its detail)."""
+        iid = "target:" + ref
+        if self.tree.exists(iid):
+            self.tree.selection_set(iid)
+            self.tree.see(iid)
+            self.tree.focus(iid)
+            self.current_ref = ref
+            self._load_detail(ref)
+
+    # ------------------------------------------------------------ draft state
+
+    def _draft_target(self) -> Target:
+        """Build a target from the current edit widgets (not yet saved).
+
+        Returns:
+            A validated ``Target`` reflecting the on-screen edits.
+
+        Raises:
+            pydantic.ValidationError: When the edits are not valid.
+        """
+        if self._current_target is None:
+            raise ValueError("未选择元素")
+        return Target.model_validate(
+            {
+                "id": self._current_target.id,
+                "name": self.name_var.get().strip() or self._current_target.name,
+                "kind": self._current_target.kind.value,
+                "expect": self.expect_var.get(),
+                "tags": _split_csv(self.tags_var.get()),
+                "aliases": _split_csv(self.aliases_var.get()),
+                "params": self._auto_param_specs(),
+                "strategies": self._draft_strategies,
+            }
+        )
+
+    def _render_strategies(self) -> None:
+        """Redraw the strategy table from ``_draft_strategies``."""
+        self.strategy_tree.delete(*self.strategy_tree.get_children())
+        for index, strategy in enumerate(self._draft_strategies):
+            value = strategy.get("ref") or _fmt_value(strategy.get("value"))
+            self.strategy_tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                values=(index, strategy.get("engine"), value),
+            )
+        self._rebuild_param_rows()
+
+    # ------------------------------------------------------------- parameters
+
+    def _set_param_specs(self, specs: list[ParamSpec]) -> None:
+        """Load the parameter declarations of the selected element."""
+        self._param_specs = list(specs)
+        self._param_vars.clear()
+        self._rebuild_param_rows()
+
+    def _collect_params(self) -> dict[str, str]:
+        """Return the test values currently typed in the parameter rows."""
+        return {
+            name: var.get().strip()
+            for name, var in self._param_vars.items()
+            if var.get().strip()
+        }
+
+    def _auto_param_specs(self) -> list[dict[str, Any]]:
+        """Declarations for every placeholder used by the draft strategy chain.
+
+        Placeholders discovered in edited YAML are auto-declared so the record
+        stays self-describing (DESIGN.md §5.2).
+        """
+        typed = self._collect_params()
+        specs = [
+            spec.model_dump(mode="json", exclude_none=True)
+            for spec in self._param_specs
+        ]
+        declared = {spec.name for spec in self._param_specs}
+        for strategy in self._draft_strategies:
+            for name in sorted(placeholders_in(strategy.get("value"))):
+                if name in declared:
+                    continue
+                declared.add(name)
+                item: dict[str, Any] = {"name": name}
+                if typed.get(name):
+                    item["example"] = typed[name]
+                specs.append(item)
+        return specs
+
+    def _rebuild_param_rows(self) -> None:
+        """Redraw the parameter value inputs (hidden when nothing is parameterised)."""
+        typed = self._collect_params()
+        for child in self.params_inner.winfo_children():
+            child.destroy()
+        self._param_vars.clear()
+
+        declared = {spec.name: spec for spec in self._param_specs}
+        used: list[str] = []
+        for strategy in self._draft_strategies:
+            for name in sorted(placeholders_in(strategy.get("value"))):
+                if name not in used:
+                    used.append(name)
+
+        names = [spec.name for spec in self._param_specs]
+        names += [name for name in used if name not in declared]
+        if not names:
+            self.params_box.pack_forget()
+            return
+
+        self.params_inner.columnconfigure(1, weight=1)
+        for row, name in enumerate(names):
+            spec = declared.get(name)
+            label = (spec.label or name) if spec else name
+            if spec is not None and spec.default not in (None, ""):
+                label = f"{label}（默认 {spec.default}）"
+            ttk.Label(self.params_inner, text=label, font=FONT_UI).grid(
+                row=row, column=0, sticky="w", pady=1
+            )
+            var = tk.StringVar(value=typed.get(name, ""))
+            ttk.Entry(self.params_inner, textvariable=var).grid(
+                row=row, column=1, sticky="ew", padx=(8, 12), pady=1
+            )
+            note = "已声明" if spec else "未声明（保存时自动登记）"
+            ttk.Label(
+                self.params_inner, text=note, font=FONT_SMALL, foreground=GROUP_COLOR
+            ).grid(row=row, column=2, sticky="w")
+            if not var.get() and spec is not None and spec.example:
+                var.set(spec.example)
+            self._param_vars[name] = var
+
+        self.params_box.pack(fill="x")
+
+    def _selected_strategy_index(self) -> int | None:
+        selection = self.strategy_tree.selection()
+        return int(selection[0]) if selection else None
+
+    def _add_strategy(self) -> None:
+        dialog = StrategyDialog(self.root, None)
+        self.root.wait_window(dialog)
+        if dialog.result is not None:
+            self._draft_strategies.append(dialog.result)
+            self._render_strategies()
+            self._set_status(
+                "策略已添加（未保存）· 点「验证（编辑稿）」立刻试匹配", "idle"
+            )
+
+    def _edit_strategy(self) -> None:
+        index = self._selected_strategy_index()
+        if index is None:
+            self._set_status("请先选中一条策略", "warn")
+            return
+        dialog = StrategyDialog(self.root, self._draft_strategies[index])
+        self.root.wait_window(dialog)
+        if dialog.result is not None:
+            self._draft_strategies[index] = dialog.result
+            self._render_strategies()
+            self.strategy_tree.selection_set(str(index))
+            self._set_status("策略已修改（未保存）· 可先验证再保存", "idle")
+
+    def _move_strategy(self, delta: int) -> None:
+        index = self._selected_strategy_index()
+        if index is None:
+            return
+        new_index = index + delta
+        if not 0 <= new_index < len(self._draft_strategies):
+            return
+        items = self._draft_strategies
+        items[index], items[new_index] = items[new_index], items[index]
+        self._render_strategies()
+        self.strategy_tree.selection_set(str(new_index))
+
+    def _remove_strategy(self) -> None:
+        index = self._selected_strategy_index()
+        if index is None:
+            self._set_status("请先选中一条策略", "warn")
+            return
+        del self._draft_strategies[index]
+        self._render_strategies()
+        self._set_status(f"策略已移除（未保存）· 剩 {len(self._draft_strategies)} 条", "idle")
+
+    def _apply_save(self) -> None:
+        """Persist the structured edits (form + strategy chain) back to YAML."""
+        if self.library is None or not self.current_ref:
+            self._set_status("请先选择一个元素", "warn")
+            return
+
+        try:
+            draft = self._draft_target()
+        except Exception as exc:  # noqa: BLE001 - validation message to user
+            messagebox.showerror("编辑稿无效", str(exc), parent=self.root)
+            self._set_status("编辑稿无效，未保存", "error")
+            return
+
+        try:
+            updated = self.library.update_target(
+                self.current_ref,
+                name=draft.name,
+                expect=draft.expect.value,
+                tags=draft.tags,
+                aliases=draft.aliases,
+                params=[
+                    spec.model_dump(mode="json", exclude_none=True)
+                    for spec in draft.params
+                ],
+                strategies=[
+                    strategy.model_dump(mode="json", exclude_none=True)
+                    for strategy in draft.strategies
+                ],
+            )
+        except ElementRPAError as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self.root)
+            self._set_status("保存失败", "error")
+            return
+
+        group = "/".join(self.current_ref.split("/")[:-1])
+        self.current_ref = f"{group}/{updated.name}"
+        self._refresh_tree()
+        self._select_ref(self.current_ref)
+        self._set_status(
+            f"已保存：{len(updated.strategies)} 条策略 · expect={updated.expect.value}",
+            "ok",
+        )
+
+    # ---------------------------------------------------------------- actions
+
+    def _validate(self) -> None:
+        """Try the current edit draft against the live page (no save needed)."""
+        if self.library is None or not self.current_ref:
+            self._set_status("请先在左侧选择一个元素", "warn")
+            return
+
+        try:
+            target = self._draft_target()
+        except Exception as exc:  # noqa: BLE001 - validation message to user
+            messagebox.showerror("编辑稿无效", str(exc), parent=self.root)
+            self._set_status("编辑稿无效，无法验证", "error")
+            return
+
+        if target.kind is not Kind.BROWSER:
+            self._set_status(
+                f"{target.kind.value} 元素的验证需要对应 driver（桌面/图片 driver 下一步实现）",
+                "warn",
+            )
+            return
+
+        started = time.perf_counter()
+        params = self._collect_params()
+        try:
+            driver = self._get_driver()
+            handle = driver.locate(target, timeout_ms=5000, params=params)
+            try:
+                handle.locator.scroll_into_view_if_needed(timeout=2000)
+            except PlaywrightError:
+                pass
+            handle.locator.highlight()
+            self._auto_clear_highlight(handle.locator)
+        except ElementRPAError as exc:
+            self._set_status(f"验证失败：{type(exc).__name__}", "error")
+            messagebox.showerror("验证失败", str(exc), parent=self.root)
+            return
+
+        elapsed = round((time.perf_counter() - started) * 1000)
+        matched = handle.matched
+        hit = f"命中策略 #{handle.strategy_index} ({handle.engine})"
+        param_note = f" · 参数 {len(params)} 个" if params else ""
+
+        if target.expect is Expect.MANY:
+            self._set_status(
+                f"验证通过：匹配 {matched} 个 · 可循环操作 · {hit}{param_note} · {elapsed}ms",
+                "ok",
+            )
+        elif matched == 1:
+            self._set_status(
+                f"验证通过：匹配 1 个 · {hit}{param_note} · {elapsed}ms", "ok"
+            )
+        else:
+            self._set_status(
+                f"歧义警告：匹配 {matched} 个（expect: one）· 建议收窄策略 · {hit}",
+                "warn",
+            )
+
+    def _save_yaml(self) -> None:
+        """Validate the YAML tab content and write it back to disk."""
+        if self.library is None or not self.current_ref:
+            self._set_status("请先选择一个元素", "warn")
+            return
+
+        text = self.yaml_text.get("1.0", "end-1c")
+        try:
+            target = self.library.write_text(self.current_ref, text)
+        except ElementRPAError as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self.root)
+            self._set_status("保存失败：YAML 或 schema 校验未通过", "error")
+            return
+
+        group = "/".join(self.current_ref.split("/")[:-1])
+        self.current_ref = f"{group}/{target.name}"
+        self._refresh_tree()
+        self._select_ref(self.current_ref)
+        self._set_status(f"已保存 · {target.name}", "ok")
+
+    def _rename(self) -> None:
+        if self.library is None or not self.current_ref:
+            self._set_status("请先选择一个元素", "warn")
+            return
+
+        target = self.library.get(self.current_ref)
+        new_name = simpledialog.askstring(
+            "重命名元素",
+            "新名称（同分组内唯一）：",
+            initialvalue=target.name,
+            parent=self.root,
+        )
+        if not new_name or new_name.strip() == target.name:
+            return
+
+        try:
+            renamed = self.library.rename(self.current_ref, new_name.strip())
+        except ElementRPAError as exc:
+            messagebox.showerror("重命名失败", str(exc), parent=self.root)
+            return
+
+        group = "/".join(self.current_ref.split("/")[:-1])
+        self.current_ref = f"{group}/{renamed.name}"
+        self._refresh_tree()
+        self._select_ref(self.current_ref)
+        self._set_status(f"已重命名为「{renamed.name}」", "ok")
+
+    def _delete(self) -> None:
+        if self.library is None or not self.current_ref:
+            self._set_status("请先选择一个元素", "warn")
+            return
+
+        target = self.library.get(self.current_ref)
+        path = self.library.path_of(target)
+        if not messagebox.askyesno(
+            "删除元素",
+            f"确认删除「{target.name}」？\n{path}\n\n此操作不可撤销。",
+            parent=self.root,
+        ):
+            return
+
+        try:
+            self.library.delete(self.current_ref)
+        except ElementRPAError as exc:
+            messagebox.showerror("删除失败", str(exc), parent=self.root)
+            return
+
+        self.current_ref = None
+        self._clear_detail()
+        self._refresh_tree()
+        self._set_status(f"已删除「{target.name}」", "ok")
+
+    def _new_group(self) -> None:
+        if self.library is None:
+            return
+        group = simpledialog.askstring(
+            "新建分组",
+            "分组路径（第一级必须是 browser / desktop / image）：\n"
+            "目录名用 ASCII（字母/数字/._-），中文请留给元素名。\n"
+            "例：browser/purchase/login",
+            parent=self.root,
+        )
+        if not group:
+            return
+
+        try:
+            parts = ElementLibrary.check_group_path(group)
+        except ElementRPAError as exc:
+            messagebox.showerror("无效分组路径", str(exc), parent=self.root)
+            return
+        if len(parts) < 2:
+            messagebox.showerror(
+                "无效分组路径",
+                "路径格式：<browser|desktop|image>/<group>[/<subgroup>…]",
+                parent=self.root,
+            )
+            return
+
+        folder = self.library.root.joinpath(*parts)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            meta = folder / "_group.yaml"
+            if not meta.exists():
+                meta.write_text(
+                    f"# 分组元信息\ntitle: {parts[-1]}\nnote: \"\"\n", encoding="utf-8"
+                )
+        except OSError as exc:
+            messagebox.showerror("创建分组失败", str(exc), parent=self.root)
+            return
+
+        self.library.refresh()
+        self._refresh_tree()
+        self._set_status(f"分组已创建：{folder}", "ok")
+
+    # ---------------------------------------------------------------- grabbing
+
+    def _grab_browser(self) -> None:
+        """Pick an element from the live page, then save it to the library.
+
+        The pick runs on a worker thread with its own CDP connection so the Tk
+        window stays responsive while waiting for the user's click.
+        """
+        if self.library is None:
+            return
+
+        cdp_url = self._driver.cdp_url if self._driver is not None else DEFAULT_CDP_URL
+        self._set_status(
+            "抓取模式：请切到目标页面，点击要抓取的元素（Esc 取消，60 秒超时）", "idle"
+        )
+        self.root.update_idletasks()
+
+        results: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+        def worker() -> None:
+            driver = BrowserDriver(cdp_url)
+            try:
+                driver.connect()
+                try:
+                    info = driver.pick_element(timeout_ms=60_000)
+                    results.put(("ok", info))
+                finally:
+                    driver.close()
+            except Exception as exc:  # noqa: BLE001 - surfaced to the user
+                results.put(("error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._poll_grab(results, time.monotonic() + 75)
+
+    def _poll_grab(
+        self, results: queue.Queue[tuple[str, Any]], deadline: float
+    ) -> None:
+        """Poll the picker thread from the Tk event loop."""
+        try:
+            kind, payload = results.get_nowait()
+        except queue.Empty:
+            if time.monotonic() > deadline:
+                self._set_status("抓取超时：未选择元素", "warn")
+                return
+            self.root.after(150, lambda: self._poll_grab(results, deadline))
+            return
+
+        if kind == "error":
+            self._set_status("抓取失败", "error")
+            messagebox.showerror("抓取失败", str(payload), parent=self.root)
+            return
+
+        info = payload
+        if not info:
+            self._set_status("抓取已取消（未选择元素）", "idle")
+            return
+
+        self._set_status("已选中元素，正在生成候选策略…", "idle")
+        self.root.update_idletasks()
+        try:
+            driver = self._get_driver()
+            candidates = driver.build_candidates(info)
+        except ElementRPAError as exc:
+            messagebox.showerror("生成候选失败", str(exc), parent=self.root)
+            self._set_status("生成候选失败", "error")
+            return
+
+        if not candidates:
+            self._set_status("未生成可用候选（页面可能已变化）", "warn")
+            return
+
+        dialog = GrabDialog(
+            self.root,
+            info=info,
+            candidates=candidates,
+            groups=self._browser_groups(),
+            default_group=self._suggest_group(),
+            default_name=_suggest_name(info),
+            page_url=driver.page.url,
+            browser_version=driver.version,
+        )
+        self.root.wait_window(dialog)
+        if dialog.result is None:
+            self._set_status("抓取已取消", "idle")
+            return
+
+        name, group, expect_value, strategies = dialog.result
+        self._save_grabbed(name, group, expect_value, strategies)
+
+    def _browser_groups(self) -> list[str]:
+        """Existing ``browser/...`` group paths from the library."""
+        groups: set[str] = set()
+        if self.library is not None:
+            for key in self.library.names():
+                parts = key.split("/")
+                if parts[0] == "browser" and len(parts) > 2:
+                    groups.add("/".join(parts[:-1]))
+        groups.add("browser/抓取")
+        return sorted(groups)
+
+    def _suggest_group(self) -> str:
+        if self.current_ref and self.current_ref.startswith("browser/"):
+            parts = self.current_ref.split("/")
+            if len(parts) > 2:
+                return "/".join(parts[:-1])
+        return "browser/抓取"
+
+    def _save_grabbed(
+        self, name: str, group: str, expect_value: str, strategies: list[dict[str, Any]]
+    ) -> None:
+        """Persist a grabbed element into the library."""
+        if self.library is None:
+            return
+
+        url = ""
+        version = ""
+        if self._driver is not None:
+            try:
+                url = self._driver.page.url
+                version = self._driver.version
+            except ElementRPAError:
+                pass
+
+        target = Target(
+            id="",
+            name=name,
+            kind=Kind.BROWSER,
+            expect=Expect(expect_value),
+            tags=["grab"],
+            capture=Capture(
+                app_version=f"Chrome {version}" if version else None,
+                captured_at=datetime.now(),
+                note="GUI 抓取（浏览器 pick）",
+            ),
+            context=BrowserContext(url_pattern=_url_pattern(url)) if url else None,
+            strategies=[Strategy(**item) for item in strategies],
+        )
+
+        try:
+            created = self.library.create_target(group, target)
+        except ElementRPAError as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self.root)
+            self._set_status("保存失败", "error")
+            return
+
+        ref = f"{group.strip('/')}/{created.name}"
+        self._refresh_tree()
+        self._select_ref(ref)
+        self._set_status(
+            f"已入库：{created.name}（{len(created.strategies)} 条策略 · id={created.id}）",
+            "ok",
+        )
+
+    def _grab_notice(self, kind: str) -> None:
+        label = {"browser": "浏览器", "desktop": "桌面", "image": "图片"}[kind]
+        messagebox.showinfo(
+            f"{label}抓取（下一步）",
+            f"{label}元素抓取尚未接入：\n"
+            "· 桌面：UIA ElementFromPoint 点选 → 控件属性候选\n"
+            "· 图片：框选屏幕区域存模板 + 记录 DPI\n\n"
+            "浏览器抓取已可用：点「抓取: 浏览器」后在页面里点击目标元素。",
+            parent=self.root,
+        )
+
+    # ------------------------------------------------------- driver lifecycle
+
+    def _get_driver(self) -> BrowserDriver:
+        if self._driver is None:
+            self._driver = BrowserDriver()
+            self._driver.connect()
+        return self._driver
+
+    def _auto_clear_highlight(self, locator: Any) -> None:
+        """Remove the page highlight after :data:`HIGHLIGHT_MS` milliseconds.
+
+        Playwright draws a persistent outline until ``hide_highlight()`` (or a
+        navigation); the picker keeps it short so it never obscures the page.
+
+        Args:
+            locator: The locator that was just highlighted.
+        """
+        self._cancel_highlight_job()
+        self._highlighted_locator = locator
+        self._highlight_job = self.root.after(HIGHLIGHT_MS, self._clear_highlight)
+
+    def _cancel_highlight_job(self) -> None:
+        """Cancel a pending auto-clear timer (used before re-validating)."""
+        if self._highlight_job is not None:
+            try:
+                self.root.after_cancel(self._highlight_job)
+            except tk.TclError:  # pragma: no cover - window already destroyed
+                pass
+            self._highlight_job = None
+
+    def _clear_highlight(self) -> None:
+        """Hide the browser highlight (safe when the page moved on)."""
+        self._highlight_job = None
+        locator, self._highlighted_locator = self._highlighted_locator, None
+        if locator is None:
+            return
+        try:
+            locator.hide_highlight()
+        except PlaywrightError:  # pragma: no cover - page closed / navigated
+            pass
+
+    def shutdown(self) -> None:
+        """Release GUI resources (highlight overlays, CDP connection)."""
+        self._cancel_highlight_job()
+        self._clear_highlight()
+        self.highlighter.clear()
+        if self._driver is not None:
+            self._driver.close()
+            self._driver = None
+
+    # -------------------------------------------------------------- status bar
+
+    def _set_status(self, text: str, level: str = "idle") -> None:
+        self.status_var.set(text)
+        self.status_label.configure(fg=STATUS_COLORS.get(level, STATUS_COLORS["idle"]))
+
+
+def _split_csv(text: str) -> list[str]:
+    """Split a comma-separated widget value into stripped items."""
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _fmt_value(value: Any) -> str:
+    """Render a strategy value for the table (dicts as compact JSON)."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _parse_value(raw: str) -> Any:
+    """Parse a strategy value: JSON object when it starts with '{', else string."""
+    if raw.startswith("{"):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+    return raw
+
+
+class StrategyDialog(tk.Toplevel):
+    """Modal editor for one strategy entry (engine + value/ref + threshold).
+
+    Attributes:
+        result: The created strategy dict, or ``None`` when cancelled.
+    """
+
+    def __init__(self, parent: tk.Misc, strategy: dict[str, Any] | None = None) -> None:
+        super().__init__(parent)
+        self.title("编辑策略" if strategy else "添加策略")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result: dict[str, Any] | None = None
+
+        current = strategy or {}
+        self.engine_var = tk.StringVar(value=str(current.get("engine", "role")))
+        self.value_var = tk.StringVar(value=_fmt_value(current.get("value")))
+        self.ref_var = tk.StringVar(value=str(current.get("ref") or ""))
+        self.threshold_var = tk.StringVar(value=str(current.get("threshold") or ""))
+
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        ttk.Label(body, text="引擎", font=FONT_UI).grid(
+            row=0, column=0, sticky="w", pady=3
+        )
+        ttk.Combobox(
+            body,
+            textvariable=self.engine_var,
+            values=[engine.value for engine in Engine],
+            state="readonly",
+            width=14,
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0))
+
+        ttk.Label(body, text="值", font=FONT_UI).grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(body, textvariable=self.value_var, width=54).grid(
+            row=1, column=1, sticky="ew", padx=(8, 0)
+        )
+
+        ttk.Label(body, text="ref", font=FONT_UI).grid(
+            row=2, column=0, sticky="w", pady=3
+        )
+        ttk.Entry(body, textvariable=self.ref_var, width=24).grid(
+            row=2, column=1, sticky="w", padx=(8, 0)
+        )
+
+        ttk.Label(body, text="阈值", font=FONT_UI).grid(
+            row=3, column=0, sticky="w", pady=3
+        )
+        ttk.Entry(body, textvariable=self.threshold_var, width=10).grid(
+            row=3, column=1, sticky="w", padx=(8, 0)
+        )
+
+        ttk.Label(
+            body,
+            text=(
+                'role 示例：{"role": "button", "name": "登录"}（也可填纯 role 名）；'
+                "image 引擎填 ref（图片库元素 id）"
+            ),
+            font=FONT_SMALL,
+            foreground=GROUP_COLOR,
+            wraplength=430,
+            justify="left",
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        ttk.Button(buttons, text="确定", command=self._ok).pack(side="right")
+        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=6)
+
+        self.bind("<Return>", lambda _e: self._ok())
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+
+    def _ok(self) -> None:
+        """Validate inputs and close with a strategy dict in ``result``."""
+        engine = self.engine_var.get()
+        data: dict[str, Any] = {"engine": engine}
+
+        if engine == Engine.IMAGE.value:
+            ref = self.ref_var.get().strip()
+            if not ref:
+                messagebox.showerror(
+                    "策略无效", "image 引擎必须填写 ref（图片库元素 id）", parent=self
+                )
+                return
+            data["ref"] = ref
+            threshold = self.threshold_var.get().strip()
+            if threshold:
+                try:
+                    data["threshold"] = float(threshold)
+                except ValueError:
+                    messagebox.showerror("策略无效", "阈值必须是数字", parent=self)
+                    return
+        else:
+            raw = self.value_var.get().strip()
+            if not raw:
+                messagebox.showerror("策略无效", "该引擎必须填写值", parent=self)
+                return
+            data["value"] = _parse_value(raw)
+
+        self.result = data
+        self.destroy()
+
+
+_TAG_SUFFIX = {
+    "button": "按钮",
+    "input": "输入框",
+    "textarea": "输入框",
+    "select": "下拉框",
+    "a": "链接",
+}
+
+
+def _suggest_name(info: dict[str, Any]) -> str:
+    """Derive a readable element name from the pick result."""
+    tag = str(info.get("tag") or "").lower()
+    base = (
+        info.get("ariaLabel")
+        or info.get("text")
+        or info.get("labelText")
+        or info.get("placeholder")
+        or (f"{info.get('tag')}-{info.get('id')}" if info.get("id") else "")
+        or str(info.get("tag") or "新元素")
+    )
+    name = re.sub(r'[\s/:*?"<>|]+', "-", str(base).strip())[:30].strip("-")
+    suffix = _TAG_SUFFIX.get(tag, "")
+    if suffix and name and not name.endswith(suffix):
+        name = f"{name}{suffix}"[:30]
+    return name or "新元素"
+
+
+def _url_pattern(url: str) -> str:
+    """Reduce a URL to a scope pattern (scheme + host + path)."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
+    if parsed.scheme in ("http", "https"):
+        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    return url
+
+
+class GrabDialog(tk.Toplevel):
+    """Review grabbed candidates, then name and file the new element.
+
+    Attributes:
+        result: ``(name, group, expect, strategies)`` or ``None`` when cancelled.
+    """
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        info: dict[str, Any],
+        candidates: list[dict[str, Any]],
+        groups: list[str],
+        default_group: str,
+        default_name: str,
+        page_url: str,
+        browser_version: str,
+    ) -> None:
+        super().__init__(parent)
+        self.title("抓取元素 — 确认候选策略")
+        self.transient(parent)
+        self.geometry("820x600")
+        self.result: tuple[str, str, str, list[dict[str, Any]]] | None = None
+        self._candidates = candidates
+        # Auto-check every candidate that uniquely matches the page
+        self._checked = [candidate["matched"] == 1 for candidate in candidates]
+
+        element_label = str(info.get("text") or info.get("ariaLabel") or "")[:40]
+        summary = (
+            str(info.get("tag") or "?")
+            + (f"#{info['id']}" if info.get("id") else "")
+            + f'  "{element_label}"'
+        )
+        ttk.Label(
+            self,
+            text=summary,
+            font=("Microsoft YaHei UI", 11, "bold"),
+            padding=(12, 10, 12, 0),
+        ).pack(anchor="w")
+        ttk.Label(
+            self,
+            text=f"{page_url[:100]}   ·   Chrome {browser_version}",
+            font=FONT_SMALL,
+            foreground=GROUP_COLOR,
+            padding=(12, 2, 12, 0),
+        ).pack(anchor="w")
+
+        ttk.Label(
+            self,
+            text="候选策略（点击行切换勾选；匹配数 = 当前页面命中个数，1 为唯一）",
+            font=FONT_UI,
+            padding=(12, 10, 12, 4),
+        ).pack(anchor="w")
+
+        table = ttk.Frame(self, padding=(12, 0))
+        table.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(
+            table,
+            columns=("sel", "engine", "value", "matched", "note"),
+            show="headings",
+            height=10,
+        )
+        for cid, title, width in (
+            ("sel", "✓", 30),
+            ("engine", "引擎", 80),
+            ("value", "值", 380),
+            ("matched", "匹配数", 60),
+            ("note", "说明", 150),
+        ):
+            self.tree.heading(cid, text=title)
+            self.tree.column(cid, width=width, anchor="w", stretch=(cid == "value"))
+        for index, candidate in enumerate(candidates):
+            self.tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                values=(
+                    "✓" if self._checked[index] else "☐",
+                    candidate["engine"],
+                    _fmt_value(candidate["value"]),
+                    candidate["matched"],
+                    candidate.get("note", ""),
+                ),
+            )
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.bind("<Button-1>", self._toggle)
+
+        top_buttons = ttk.Frame(self, padding=(12, 6))
+        top_buttons.pack(fill="x")
+        ttk.Button(
+            top_buttons,
+            text="全选（匹配=1）",
+            command=lambda: self._set_all("unique"),
+        ).pack(side="left")
+        ttk.Button(
+            top_buttons, text="全选", command=lambda: self._set_all("all")
+        ).pack(side="left", padx=6)
+        ttk.Button(
+            top_buttons, text="全不选", command=lambda: self._set_all("none")
+        ).pack(side="left")
+
+        form = ttk.Frame(self, padding=(12, 4))
+        form.pack(fill="x")
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+
+        ttk.Label(form, text="名称", font=FONT_UI).grid(
+            row=0, column=0, sticky="w", pady=3
+        )
+        self.name_var = tk.StringVar(value=default_name)
+        ttk.Entry(form, textvariable=self.name_var).grid(
+            row=0, column=1, sticky="ew", padx=(6, 16)
+        )
+
+        ttk.Label(form, text="expect", font=FONT_UI).grid(row=0, column=2, sticky="w")
+        self.expect_var = tk.StringVar(value=Expect.ONE.value)
+        ttk.Combobox(
+            form,
+            textvariable=self.expect_var,
+            values=[item.value for item in Expect],
+            state="readonly",
+            width=8,
+        ).grid(row=0, column=3, sticky="w", padx=(6, 0))
+
+        ttk.Label(form, text="分组", font=FONT_UI).grid(
+            row=1, column=0, sticky="w", pady=3
+        )
+        self.group_var = tk.StringVar(value=default_group)
+        ttk.Combobox(form, textvariable=self.group_var, values=groups, width=46).grid(
+            row=1, column=1, columnspan=3, sticky="ew", padx=(6, 0)
+        )
+
+        actions = ttk.Frame(self, padding=(12, 10))
+        actions.pack(fill="x")
+        ttk.Button(actions, text="入库", command=self._ok).pack(side="right")
+        ttk.Button(actions, text="取消", command=self.destroy).pack(side="right", padx=6)
+        ttk.Label(
+            actions,
+            text="入库后可在详情面板继续精调（验证编辑稿 → 应用并保存）",
+            font=FONT_SMALL,
+            foreground=GROUP_COLOR,
+        ).pack(side="left")
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+
+    def _toggle(self, event: tk.Event) -> None:
+        row = self.tree.identify_row(event.y)
+        if not row:
+            return
+        index = int(row)
+        self._checked[index] = not self._checked[index]
+        self.tree.set(row, "sel", "✓" if self._checked[index] else "☐")
+
+    def _set_all(self, mode: str) -> None:
+        for index, candidate in enumerate(self._candidates):
+            if mode == "none":
+                self._checked[index] = False
+            elif mode == "unique":
+                self._checked[index] = candidate["matched"] == 1
+            else:
+                self._checked[index] = True
+            self.tree.set(str(index), "sel", "✓" if self._checked[index] else "☐")
+
+    def _ok(self) -> None:
+        name = self.name_var.get().strip()
+        group = self.group_var.get().strip().strip("/")
+        if not name:
+            messagebox.showerror("无法入库", "请填写元素名称", parent=self)
+            return
+        if not group.startswith("browser/"):
+            messagebox.showerror("无法入库", "分组必须以 browser/ 开头", parent=self)
+            return
+        selected = [
+            {"engine": candidate["engine"], "value": candidate["value"]}
+            for index, candidate in enumerate(self._candidates)
+            if self._checked[index]
+        ]
+        if not selected:
+            messagebox.showerror("无法入库", "至少勾选一条策略", parent=self)
+            return
+        self.result = (name, group, self.expect_var.get(), selected)
+        self.destroy()

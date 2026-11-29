@@ -1,0 +1,27 @@
+id: tgt_000005
+name: 地图链接
+kind: browser
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  app_version: Chrome 158.0.8127.37
+  captured_at: '2026-11-29T13:12:53.892239'
+  note: GUI 抓取（浏览器 pick）
+context:
+  url_pattern: https://www.baidu.com/
+strategies:
+  - engine: role
+    value:
+      role: link
+      name: 地图
+  - engine: role
+    value:
+      role: link
+      name: 地图
+      exact: true
+  - engine: text
+    value: 地图
+  - engine: xpath
+    value: //a[normalize-space()='地图']

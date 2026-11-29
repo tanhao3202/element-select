@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>elementSelect PoC test page</title>
+  <style>
+    body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; padding: 32px; max-width: 640px; color: #222; }
+    h2 { margin: 0 0 4px; }
+    p.hint { color: #666; margin: 0 0 20px; font-size: 13px; }
+    label { display: block; margin: 12px 0 4px; font-size: 14px; }
+    input { width: 280px; padding: 6px 8px; font-size: 14px; }
+    #login-btn { margin-top: 14px; padding: 6px 18px; font-size: 14px; }
+    .counter { margin-top: 14px; font-size: 14px; }
+    ul { list-style: none; padding: 0; margin: 8px 0 0; }
+    li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #ddd; font-size: 14px; }
+    li .task-btn { padding: 4px 14px; }
+  </style>
+</head>
+<body>
+  <h2>elementSelect PoC</h2>
+  <p class="hint">Playwright CDP attach 验证页：登录表单 + 任务列表</p>
+
+  <form id="login-form" onsubmit="return false">
+    <label for="username">用户名</label>
+    <input id="username" name="username" aria-label="用户名">
+
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" aria-label="密码">
+
+    <button id="login-btn" type="button">登录</button>
+  </form>
+
+  <p class="counter">点击次数: <span id="click-count">0</span></p>
+
+  <h3>待处理任务</h3>
+  <ul id="task-list">
+    <li><span>任务 A</span><button class="task-btn" type="button">处理</button></li>
+    <li><span>任务 B</span><button class="task-btn" type="button">处理</button></li>
+    <li><span>任务 C</span><button class="task-btn" type="button">处理</button></li>
+    <li><span>任务 D</span><button class="task-btn" type="button">处理</button></li>
+    <li><span>任务 E</span><button class="task-btn" type="button">处理</button></li>
+  </ul>
+
+  <script>
+    let clickCount = 0;
+    document.getElementById('login-btn').addEventListener('click', () => {
+      document.getElementById('click-count').textContent = ++clickCount;
+    });
+
+    document.querySelectorAll('.task-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.textContent = '已处理';
+        btn.disabled = true;
+      });
+    });
+  </script>
+</body>
+</html>

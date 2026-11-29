@@ -1,0 +1,207 @@
+"""Tests for element grabbing: pick script, candidates, create_target, dialog."""
+
+from __future__ import annotations
+
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from elementrpa.core.models import Strategy, Target
+from elementrpa.drivers.browser import BrowserDriver
+from elementrpa.library.library import ElementLibrary
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+TEST_PAGE = PROJECT_ROOT / "poc" / "browser_poc" / "test_page.html"
+CDP_URL = "http://127.0.0.1:9222"
+
+BASE = """\
+id: {id}
+name: {name}
+kind: browser
+strategies:
+  - engine: css
+    value: "{css}"
+"""
+
+
+def _cdp_available() -> bool:
+    try:
+        urllib.request.urlopen(f"{CDP_URL}/json/version", timeout=1)
+        return True
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------- create_target
+
+
+def test_create_target_auto_id(tmp_path: Path) -> None:
+    folder = tmp_path / "browser" / "g"
+    folder.mkdir(parents=True)
+    (folder / "tgt_000003.yaml").write_text(
+        BASE.format(id="tgt_000003", name="已存在", css="#x"), encoding="utf-8"
+    )
+    lib = ElementLibrary(tmp_path)
+
+    target = Target(
+        id="",
+        name="新按钮",
+        kind="browser",
+        strategies=[Strategy(engine="css", value="#btn")],
+    )
+    created = lib.create_target("browser/g", target)
+
+    assert created.id == "tgt_000004"
+    assert lib.get("browser/g/新按钮").id == "tgt_000004"
+    assert (folder / "tgt_000004.yaml").is_file()
+
+
+def test_create_target_rejects_duplicate_name(tmp_path: Path) -> None:
+    folder = tmp_path / "browser" / "g"
+    folder.mkdir(parents=True)
+    (folder / "tgt_000001.yaml").write_text(
+        BASE.format(id="tgt_000001", name="同名", css="#a"), encoding="utf-8"
+    )
+    lib = ElementLibrary(tmp_path)
+
+    from elementrpa.core.errors import DuplicateName
+
+    with pytest.raises(DuplicateName):
+        lib.create_target(
+            "browser/g",
+            Target(
+                id="",
+                name="同名",
+                kind="browser",
+                strategies=[Strategy(engine="css", value="#b")],
+            ),
+        )
+
+
+# ---------------------------------------------------------- candidates (real page)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _cdp_available(), reason="Chrome CDP 9222 not running")
+def test_build_candidates_on_real_page() -> None:
+    driver = BrowserDriver()
+    driver.connect()
+    try:
+        driver.goto(TEST_PAGE.as_uri())
+        info = {
+            "tag": "button",
+            "id": "login-btn",
+            "classes": "",
+            "text": "登录",
+            "role": "",
+            "ariaLabel": "",
+            "labelText": "",
+            "placeholder": "",
+            "testId": "",
+            "inputType": "",
+            "nthOfType": 1,
+        }
+        candidates = driver.build_candidates(info)
+
+        assert candidates, "should produce candidates"
+        assert candidates[0]["matched"] == 1, "unique candidate must sort first"
+
+        css = [
+            item
+            for item in candidates
+            if item["engine"] == "css" and item["value"] == "#login-btn"
+        ]
+        assert css, "id-based css candidate expected"
+        assert css[0]["matched"] == 1
+    finally:
+        driver.close()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _cdp_available(), reason="Chrome CDP 9222 not running")
+def test_pick_element_via_simulated_click() -> None:
+    """Run the real pick script and click the button from a second connection."""
+    from playwright.sync_api import sync_playwright
+
+    captured: dict[str, object] = {}
+
+    def picker() -> None:
+        driver = BrowserDriver()
+        driver.connect()
+        try:
+            driver.goto(TEST_PAGE.as_uri())
+            captured["info"] = driver.pick_element(timeout_ms=15_000)
+        finally:
+            driver.close()
+
+    def clicker() -> None:
+        time.sleep(1.5)
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(CDP_URL)
+            try:
+                page = browser.contexts[0].pages[-1]
+                box = page.locator("#login-btn").bounding_box()
+                if box:
+                    page.mouse.click(
+                        box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    )
+            finally:
+                browser.close()
+
+    pick_thread = threading.Thread(target=picker)
+    click_thread = threading.Thread(target=clicker)
+    pick_thread.start()
+    click_thread.start()
+    pick_thread.join(25)
+    click_thread.join(25)
+
+    info = captured.get("info")
+    assert isinstance(info, dict), "pick should return element description"
+    assert info.get("tag") == "button"
+    assert info.get("id") == "login-btn"
+
+
+# --------------------------------------------------------------- grab dialog
+
+
+def test_grab_dialog_autochecks_unique_candidates() -> None:
+    tk = pytest.importorskip("tkinter")
+    from elementrpa.picker.app import GrabDialog
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display available for Tkinter")
+
+    try:
+        root.withdraw()
+        candidates = [
+            {"engine": "role", "value": {"role": "button"}, "matched": 1, "note": ""},
+            {"engine": "css", "value": "#x", "matched": 3, "note": ""},
+        ]
+        dialog = GrabDialog(
+            root,
+            info={"tag": "button", "text": "登录"},
+            candidates=candidates,
+            groups=["browser/抓取"],
+            default_group="browser/抓取",
+            default_name="登录按钮",
+            page_url="file:///test.html",
+            browser_version="158",
+        )
+        assert dialog._checked == [True, False], "unique candidates auto-checked"
+
+        dialog.group_var.set("browser/poc")
+        dialog._ok()
+
+        assert dialog.result is not None
+        name, group, expect, strategies = dialog.result
+        assert name == "登录按钮"
+        assert group == "browser/poc"
+        assert expect == "one"
+        assert strategies == [{"engine": "role", "value": {"role": "button"}}]
+    finally:
+        root.destroy()

@@ -1,0 +1,256 @@
+# 变更说明 · 2026-11-29
+
+**范围**：浏览器元素库从"能跑通"推进到"可日常使用"的第三轮迭代。
+**主题**：参数化定位 · 验证高亮 `2s` 自动消失 · 存储路径 ASCII 化 · 对象式访问 API。
+**验证**：`62 passed`（单元 + 真实 Chrome 集成 + GUI 闭环），`ruff` 0 告警。
+
+---
+
+## 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 参数化定位（`{{name}}` 占位符、多参数、`match` 通配模式、XPath 引号安全） | 新功能 | 否（纯增量） |
+| B | 浏览器验证高亮 2 秒后自动清除 | 行为变更 | 否 |
+| C | 元素库**存储路径强制 ASCII**，中文保留在 `name` / `_group.yaml.title` | **破坏性** | **是** |
+| D | 对象式访问 `lib.browser.poc.login.登录按钮` / `rpa.elements...click()` | 新功能 | 否（纯增量） |
+
+> 升级前请先读 **§2 破坏性变更与迁移**。
+
+---
+
+## 2. 破坏性变更与迁移（升级前必读）
+
+### 2.1 分组目录必须是 ASCII
+
+- 规则：目录名匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；元素文件名固定 `tgt_NNNNNN.yaml`。
+- 校验点：库扫描（`_load_file`）、`create_target`、GUI「新建分组」。
+- 影响：**含中文目录的旧库会在加载时直接抛 `LibraryError`**（错误信息含违规片段与改法），
+  不再静默加载。
+- 中文去哪了：元素 `name` 字段（不变）+ 新增 `_group.yaml` 的 `title` 字段。
+
+```
+library/browser/poc/                 # 目录：ASCII
+├── _group.yaml                      # title: PoC 验证        ← 中文显示名
+├── login/
+│   ├── _group.yaml                  # title: 登录表单
+│   ├── tgt_000001.yaml              # name: 登录按钮（中文，字段内）
+│   └── shots/tgt_000001.png
+├── tasks/
+└── orders/
+```
+
+### 2.2 引用字符串中的分组段变为 ASCII
+
+```diff
+- rpa.click("browser/采购系统/登录页/登录按钮")
++ rpa.click("browser/purchase/login/登录按钮")      # 分组 ASCII，元素名仍可中文
+```
+
+### 2.3 迁移步骤
+
+```bash
+# 1) 目录改名（示例）
+mv "library/browser/采购系统"      "library/browser/purchase"
+mv "library/browser/purchase/登录页" "library/browser/purchase/login"
+
+# 2) 给每个分组写中文标题
+printf '# 分组元信息\ntitle: 采购系统\nnote: ""\n' > library/browser/purchase/_group.yaml
+printf '# 分组元信息\ntitle: 登录页\nnote: ""\n'   > library/browser/purchase/login/_group.yaml
+
+# 3) 批量替换脚本/文档里的旧引用
+grep -rl "browser/采购系统" --include="*.py" . \
+  | xargs sed -i 's#browser/采购系统#browser/purchase#g'
+
+# 4) 重新加载验证
+uv run elementrpa-picker --project .
+```
+
+> 迁移工具尚未提供（可后续加 `elementrpa lib rename-group`）；目前按上面 4 步手工完成。
+
+---
+
+## 3. 功能变更明细
+
+### 3.1 参数化定位（A）
+
+**数据结构**（`core/models.py`）
+
+```yaml
+params:
+  - name: order_no
+    label: 订单号
+    example: SO-20261129-002     # 仅 GUI 试值，runtime 不拿它顶替
+    default: null                # 可选：固定值场景
+    required: true
+strategies:
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]//button[normalize-space()='编辑']"
+```
+
+**渲染**（新增 `core/render.py`）：`resolve` 之前替换，引擎层永远看不到占位符。
+
+- `{{name}}`、`{{name|兜底文本}}`；可出现在任意策略值（含 role 的 dict）。
+- **多参数**：一次传入、各自独立替换；缺失时**一次报全**（`MissingParam.missing` 列表）。
+- **XPath 引号安全**：占位符被引号包裹时连同引号整体替换——值为 `O'Brien` 自动改用
+  双引号字面量，两种引号都有则生成 `concat('a', "'", 'b"c')`，避免 `''值''` 语法错误。
+
+**调用方式**（`actions/api.py`）
+
+```python
+rpa.click("browser/poc/orders/订单行-编辑按钮", params={"order_no": "SO-20261129-002"})
+rpa.read ("browser/poc/orders/订单行-状态",   params={"order_no": "SO-20261129-002"})
+
+# 绑定一次、复用多次
+row = rpa.target("browser/poc/orders/订单行-编辑按钮", order_no="SO-20261129-002")
+rpa.click(row)
+
+# 多参数
+rpa.read("browser/poc/orders/订单行-按客户与状态",
+         params={"customer": "苏州乙公司", "status": "待处理"})
+```
+
+**`match` 匹配模式**（`Strategy.match`，可选；不写 = 引擎原生行为）
+
+| 引擎 | `exact` / `contains` | `glob` | `regex` |
+|------|------|------|------|
+| `text` / `label` / `placeholder` / `role`(name) | ✅ | ✅ | ✅ |
+| `css` | — | ❌ | ❌（用 `[id^=]` / `[id$=]` / `[id*=]`）|
+| `xpath` | — | ❌ | ❌（用 `contains()` / `starts-with()`）|
+
+```yaml
+- engine: text
+  value: "*公司"
+  match: glob          # * 任意串，? 单字符，锚定整串
+- engine: text
+  value: "^SO-2026112\\d-00[12]$"
+  match: regex
+```
+
+> 浏览器仅实现 XPath 1.0，**没有 `matches()` 函数**；`css`/`xpath` 上写 `match` 会在该策略
+> 报 `ActionFailed` 并降级到下一条（不中断整条链）。
+
+**GUI**：详情面板新增「参数试值」区——按 `params` 声明生成输入框；编辑稿里出现但未声明的
+占位符也会列出（标注"保存时自动登记"），保存时自动补 `ParamSpec`。
+
+### 3.2 验证高亮改为 2 秒自动消失（B）
+
+- `HIGHLIGHT_MS = 2000`（`picker/app.py`）；`highlight()` 后 `root.after` 调
+  `locator.hide_highlight()`。
+- 连续验证会先 `after_cancel` 旧定时器，避免"旧定时器把新高亮提前关掉"。
+- `shutdown()` 取消定时器并主动熄灭残留高亮。
+- 原因：Playwright 的高亮走 **CDP Overlay**（不是 DOM 节点），不主动 `hide_highlight()`
+  会一直停在页面上。
+
+### 3.3 对象式访问（D）
+
+```python
+# 形态一：路径字符串（不变）
+rpa.click("browser/poc/login/登录按钮")
+
+# 形态二：对象属性链 —— 元素库.分组.元素
+rpa.lib.browser.poc.login.登录按钮                  # -> Target（纯数据）
+rpa.elements.browser.poc.login.登录按钮.click()      # -> ElementProxy（带动作）
+rpa.elements.browser.poc.login.用户名输入框.input("admin")
+rpa.elements.browser.poc.orders["订单行-编辑按钮"].bind(order_no="SO-001").click()
+
+# 形态三：下标（名称含 "-" / 空格，或与分组方法同名时）
+rpa.lib.browser.poc.orders["订单行-编辑按钮"]
+rpa.lib.browser.poc.login.target("登录按钮")
+
+# 形态四：id（回放日志 / 重命名免疫）
+rpa.click(rpa.lib.get("tgt_000001"))
+```
+
+- `GroupView`：`groups()` / `targets()` / `all_targets()` / `target()` / `len()` / `in`。
+- `ElementProxy`：`click` / `input` / `read` / `query` / `bind`，其余属性透传给 `Target`。
+- `rpa.click(proxy)` 也可直接使用（`_resolve` 接受代理）。
+- 找不到时给出上下文错误：`browser/purchase has no child named 'nope';
+  groups=['login'] targets=[...]`。
+
+---
+
+## 4. 文件级变更
+
+### 新增
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/core/render.py` | 占位符渲染、`xpath_literal`、`MissingParam` 判定、`undeclared_params` |
+| `tests/test_render.py` | 渲染单测 14 项（多参数、引号、默认值、match 默认值） |
+| `tests/test_params_integration.py` | 参数化集成测试 11 项（真实 Chrome） |
+| `library/browser/poc/orders/tgt_000007.yaml` | 单参数行锚点（订单行-编辑按钮） |
+| `library/browser/poc/orders/tgt_000008.yaml` | 同参数状态单元格（订单行-状态） |
+| `library/browser/poc/orders/tgt_000009.yaml` | **双参数**（客户 + 状态 → 订单号） |
+| `library/browser/poc/orders/tgt_000010.yaml` | 通配符示例（`*公司` / 正则） |
+| `library/browser/poc/*/_group.yaml` ×4 | 分组元信息（中文 `title`） |
+| `poc/browser_poc/dynamic_page.html` | 动态订单表（4 行，供参数化验证） |
+| `poc/params_demo.py` | GUI 参数化演示（自动选中 + 填值 + 验证） |
+| `poc/capture_bmp.py` | 零依赖窗口截图工具（ctypes → BMP） |
+| `examples/params_quickstart.py` | 参数化端到端示例 |
+| `docs/CHANGELOG.md` | 本文 |
+
+### 修改
+
+| 文件 | 变更 |
+|------|------|
+| `core/models.py` | `MatchMode`、`ParamSpec`、`Strategy.match`、`Target.params` |
+| `core/errors.py` | 新增 `MissingParam` |
+| `core/__init__.py` | 导出新模型与渲染函数 |
+| `drivers/browser.py` | `locate/click/input/read/query` 支持 `params`；`match` 四种模式；`_glob_to_regex`（不用 `fnmatch.translate`，其 `\Z` JS 不支持） |
+| `actions/api.py` | `ElementProxy`、`RPA.elements`、`RPA.el()`、`params` 透传 |
+| `library/library.py` | ASCII 分组校验（`check_group_path`/`_check_group_segments`）；`GroupView`；`child_groups/child_targets/leaves_under`；`update_target(params=)` |
+| `library/__init__.py` | 导出 `GroupView` |
+| `picker/app.py` | 参数试值区；`HIGHLIGHT_MS` + 自动清除；新建分组走 ASCII 校验 |
+| `picker/__main__.py` | 新增 `--select <ref>` 启动后自动选中元素 |
+| `tests/test_library.py` | fixture 改 ASCII 分组；新增 ASCII 拒绝、对象访问、分组遍历、报错信息 4 项 |
+| `tests/test_browser_integration.py` | 路径更新；新增对象 API 测试 |
+| `tests/test_picker_gui_integration.py` | 路径更新；新增高亮自动清除测试 |
+| `tests/test_grab.py` | 分组字符串更新 |
+| `examples/browser_quickstart.py` | 路径更新；追加对象调用演示 |
+| `examples/params_quickstart.py` | 路径更新；追加 `bind().click()` 演示 |
+| `docs/DESIGN.md` | §5.2 参数化/多参数/match 矩阵；§9.1 ASCII 规则；§9.2/§9.2.2 四种引用形态与对象视图；§10.4 高亮时长 |
+| `docs/PROGRESS.md` | 决策记录 + 里程碑 + 测试数 |
+| `library/browser/**`（存量） | `PoC验证/登录表单` → `poc/login`、`任务列表` → `poc/tasks`、`订单列表` → `poc/orders` |
+
+---
+
+## 5. 验证结果
+
+```bash
+uv run pytest -q
+# 62 passed
+
+uvx ruff check src tests examples poc
+# All checks passed!
+
+uv run python examples/params_quickstart.py
+# SO-20261129-001: 待处理 -> 已编辑 (engine=xpath, matched=1)
+# SO-20261129-003: 待处理 -> 已编辑 (engine=xpath, matched=1)
+# SO-20261130-004: 待处理 -> 已编辑 (engine=xpath, matched=1)
+# 未处理行 SO-20261129-002 当前状态: 待处理
+# 对象调用后状态: 已编辑
+```
+
+GUI 实测状态栏：`验证通过：匹配 1 个 · 命中策略 #0 (xpath) · 参数 1 个 · 52ms`。
+
+---
+
+## 6. 已知限制
+
+1. `css` / `xpath` 不支持 `match`；浏览器无 XPath 2.0 的 `matches()`。
+2. 结构化重写策略链时，**紧贴 `strategies:` 的 YAML 注释可能丢失**（ruamel 能力边界）；
+   维护笔记建议写文件头部。
+3. 参数值统一按 `str()` 处理，不做类型转换（数字/日期格式化请在调用侧完成）。
+4. 分组改名无自动迁移工具；旧中文目录需按 §2.3 手工迁移。
+5. `GroupView` 的属性访问要求名称是合法 Python 标识符；含 `-` 用下标。
+6. 桌面 / 图片 driver 仍未实现，`kind=desktop|image` 的元素只能存储、不能验证。
+
+---
+
+## 7. 后续建议
+
+- `elementrpa lib` CLI（`export/import/audit/list/tree/rename-group`）——目前这些能力只有库层
+  方法与 GUI 入口，缺命令行通道。
+- 抓取对话框增加「把选中片段设为参数」按钮：抓到 `id="row-8823"` 时一键生成 `{{order_no}}`。
+- 桌面 driver（pywinauto/UIA）与图片 driver（OpenCV + mss），补齐三库。

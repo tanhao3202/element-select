@@ -1,0 +1,22 @@
+# 多参数示例：两个参数同时参与定位（客户 + 状态 → 反查订单号）
+id: tgt_000009
+name: 订单行-按客户与状态
+kind: browser
+expect: one
+created_at: "2026-11-29T13:45:00+08:00"
+tags: [PoC, 参数化, 多参数]
+params:
+  - name: customer
+    label: 客户
+    example: 苏州乙公司
+    required: true
+  - name: status
+    label: 状态
+    example: 待处理
+    required: true
+context:
+  url_pattern: "file://*/poc/browser_poc/dynamic_page.html*"
+strategies:
+  # 两个 {{...}} 各自独立替换；值里有引号时会自动转成 XPath concat 字面量
+  - engine: xpath
+    value: "//tr[td[2][normalize-space()='{{customer}}'] and td[3][normalize-space()='{{status}}']]/td[1]"

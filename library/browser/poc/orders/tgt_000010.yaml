@@ -1,0 +1,17 @@
+# 通配符示例：值只记得一部分时用 match: glob（* 任意串 / ? 单字符，锚定整串）
+# 还可用 match: regex（原生正则）；text / role / label / placeholder 支持，css / xpath 不支持
+id: tgt_000010
+name: 客户-通配匹配
+kind: browser
+expect: many
+created_at: "2026-11-29T13:46:00+08:00"
+tags: [PoC, 通配符]
+context:
+  url_pattern: "file://*/poc/browser_poc/dynamic_page.html*"
+strategies:
+  - engine: text
+    value: "*公司"
+    match: glob
+  - engine: text
+    value: "^.+公司$"
+    match: regex

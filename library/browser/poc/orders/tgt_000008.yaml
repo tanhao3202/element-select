@@ -1,0 +1,17 @@
+# 同一个订单号的「状态」单元格——用于点击后校验结果，参数与按钮元素共用
+id: tgt_000008
+name: 订单行-状态
+kind: browser
+expect: one
+created_at: "2026-11-29T13:21:00+08:00"
+tags: [PoC, 参数化, 动态行]
+params:
+  - name: order_no
+    label: 订单号
+    example: SO-20261129-002
+    required: true
+context:
+  url_pattern: "file://*/poc/browser_poc/dynamic_page.html*"
+strategies:
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]/td[3]"

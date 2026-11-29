@@ -1,0 +1,21 @@
+id: tgt_000011
+name: 用户名
+kind: browser
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  app_version: Chrome 158.0.8127.37
+  captured_at: '2026-11-29T13:57:59.225076'
+  note: GUI 抓取（浏览器 pick）
+context:
+  url_pattern: file:///D:/Project/elementSelect/poc/browser_poc/test_page.html
+params: []
+strategies:
+  - engine: text
+    value: 用户名
+  - engine: css
+    value: label:nth-of-type(1)
+  - engine: xpath
+    value: //label[normalize-space()='用户名']

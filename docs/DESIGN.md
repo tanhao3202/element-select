@@ -1,0 +1,658 @@
+# elementSelect RPA — 核心设计：Locator Schema 与 Action 层
+
+> 状态：设计稿（v0.1），待用户审阅。本文不含任何可执行代码，仅为数据结构与接口契约的定义。
+
+## 1. Target 统一信封（三库通用外壳）
+
+元素库中每一条记录 = 一个可定位目标（Target）。无论哪种库，公共信封一致。
+**存储格式为 YAML**（§2~§4 的策略字段以结构示意展示，实际存储同为 YAML）：
+
+```yaml
+id: tgt_000001
+name: 登录页-用户名输入框
+kind: browser                  # browser | desktop | image
+created_at: "2026-11-29T04:00:00+08:00"
+tags: [登录流程, ERP]
+aliases: []                    # 重命名后的旧名兼容（可选，见 §9.2.1）
+capture:
+  screenshot: shots/tgt_000001.png
+  app_version: "Chrome 130 / ERP v2.3"
+  note: 抓取器自动记录采集环境，便于失效追溯
+strategies: []                 # 定位策略链（见 §2~§4）
+expect: one                    # one | many —— 匹配语义（many = 集合型元素，见 §5.1）
+params: []                     # 参数声明：动态值用 {{name}} 引用（见 §5.2）
+# 注释区：维护笔记（调优历史 / 失效原因，程序改写时保留）
+```
+
+`strategies` 是**定位策略链**：按序尝试、首个命中即返回、全部失败抛 `LocateTimeout`。
+这是"选元素还是选图片"的实现基础——不是二选一，而是链式降级。
+
+## 2. 浏览器元素库 schema（kind = browser）
+
+```json
+{
+  "kind": "browser",
+  "context": {
+    "url_pattern": "https://erp.example.com/login*",
+    "frame_path": null,
+    "shadow_host_path": null
+  },
+  "strategies": [
+    { "engine": "role",   "value": { "role": "textbox", "name": "用户名" } },
+    { "engine": "text",   "value": "用户名" },
+    { "engine": "css",    "value": "#login-form input[name='username']" },
+    { "engine": "xpath",  "value": "//input[@id='username']" },
+    { "engine": "image",  "ref": "tgt_000042" }
+  ],
+  "assertions": [
+    { "type": "visible" },
+    { "type": "enabled" }
+  ]
+}
+```
+
+设计要点：
+
+- **selector 引擎顺序即优先级**：role/text 语义化、最抗 DOM 重构；css/xpath 兜底；
+  最后可挂图片策略（引用图片库 target id）形成跨库降级。
+- **url_pattern 限定作用域**：防止同名 selector 在错误页面误命中（安全域校验）。
+- **iframe / shadow DOM 穿透**：Playwright 原生支持，schema 需保留 frame_path 与
+  shadow_host_path 字段（多数场景为 null）。
+- **assertions 声明前置条件**：action 执行前统一校验，避免"点了但控件 disabled"的假成功。
+
+## 3. 桌面元素库 schema（kind = desktop）
+
+```json
+{
+  "kind": "desktop",
+  "app": {
+    "process_name": "EXCEL.EXE",
+    "window_re": ".*订单管理.*",
+    "window_class": "XLMAIN",
+    "launch": "excel.exe /订单模板.xltx"
+  },
+  "strategies": [
+    { "engine": "uia_automation_id", "value": "btnSubmit" },
+    { "engine": "uia_name",          "value": "提交订单" },
+    { "engine": "uia_path",          "value": "pane>tab>button#3" },
+    { "engine": "image",             "ref": "tgt_000043" }
+  ],
+  "sap": null
+}
+```
+
+### SAP 子类型（桌面库内的特殊 driver）
+
+```json
+{
+  "kind": "desktop",
+  "app": {
+    "process_name": "saplogon.exe",
+    "window_re": "SAP GUI"
+  },
+  "sap": {
+    "connection": "PRD",
+    "transaction": "VA01",
+    "element_id": "wnd[0]/usr/ctxtVBAK-AUART",
+    "type": "ctxt"
+  }
+}
+```
+
+设计要点：
+
+- **AutomationId 优先、Name 兜底**：Name 随语言/主题变化，AutomationId 工程更稳。
+- **窗口定位独立于控件定位**：process + window_re 先锁定窗口（缓存句柄，避免整树遍历），
+  再在窗口子树内找控件。
+- **SAP 走 Scripting API 而非 UIA**：`element_id` 直接对应 `session.findById()`；
+  归桌面库管理但路由到独立 driver（pywin32）。
+- **launch 字段可选**：目标软件未运行时按此拉起（RPA 流程的第一步常是"打开应用"）。
+
+## 4. 图片库 schema（kind = image）
+
+```json
+{
+  "kind": "image",
+  "strategies": [
+    {
+      "engine": "template",
+      "templates": [
+        { "file": "tpl/login_btn_125dpi_light.png", "threshold": 0.85 },
+        { "file": "tpl/login_btn_125dpi_dark.png",  "threshold": 0.85 }
+      ],
+      "grayscale": true,
+      "region": [0.5, 0.2, 1.0, 0.8],
+      "multi": false
+    },
+    { "engine": "ocr_text", "value": "登 录", "provider": "paddleocr" }
+  ],
+  "capture_env": {
+    "dpi_scale": 1.25,
+    "resolution": [1920, 1080],
+    "theme": "light"
+  }
+}
+```
+
+设计要点：
+
+- **多模板变体**：同一目标按 DPI（100%/125%/150%）与主题（深/浅）存多张模板，
+  运行时按当前环境选模板，先做候选集过滤再匹配。
+- **region 相对裁剪**：只在屏幕相对区域内搜索（左上角坐标 + 宽高比例），提速 + 抗误匹配。
+- **OCR 作为图片库内的文字兜底**：模板因动态渲染（时间戳/计数）不稳定时，
+  用 PaddleOCR 定位文字位置。
+- **capture_env 是溯源关键**：换机器不匹配的第一嫌疑就是 DPI 不一致。
+
+## 5. Action 语义层接口契约（伪签名）
+
+```
+click(target, *, button="left", double=False, timeout=10s) -> ActionResult
+input(target, text, *, mode="clipboard"|"keyboard", clear=True, timeout=10s) -> ActionResult
+read(target, *, timeout=10s) -> str
+wait(target, *, state="appear"|"disappear"|"enabled"|"stable", timeout=30s) -> None
+assert_that(target, condition, *, timeout=10s) -> None
+scroll(target_or_direction, amount) -> None
+query(target, *, filter=None) -> ElementCollection        # 集合查询（见 §5.1）
+```
+
+### 5.1 集合型元素与循环操作（多目标场景）
+
+RPA 高频需求（表格逐行处理、列表逐个点击）需要「先取列表、再循环」。设计约定：
+
+- **`expect: many` 声明集合语义**（§1 信封字段）：同一 target 合法匹配多个元素，
+  验证时 N>1 不算歧义（§10.4）。
+- **`query()` 返回惰性集合**，不返回句柄快照：
+
+```
+ElementCollection:
+    count() -> int                 # 当前匹配数（每次实时查询）
+    nth(i) -> Handle               # 每次按最新 DOM 重新 resolve（防 stale）
+    iter() -> Iterator[Handle]     # 逐项惰性产出
+    texts() -> list[str]           # 批量读取（浏览器 driver 走 all_inner_texts，一次往返）
+    filter(**kwargs) -> ElementCollection
+```
+
+- **循环安全模式（写入设计，driver 实现须遵守）**：
+  - 边遍历边删除场景：禁止用 `range(count)` 正序索引（删除会致索引漂移）；
+    推荐 `while count(): nth(0)` 或反向遍历 —— 由 `iter()` 的 `mutation_safe=True`
+    参数自动选择策略。
+  - 虚拟滚动 / 分页列表：`texts()` 支持 `scroll_collect=True`（滚动收集全量文本），
+    循环操作则按"取一批、处理、再取"的批次模式进行。
+- **集合元素在 GUI 的验证反馈**：`expect: many` 时显示「匹配 N 个 · 可循环操作」（绿），
+  `expect: one` 时 N>1 才是歧义警告（黄）。
+
+执行管线（所有 action 统一）：
+
+```
+resolve(target) → 句柄（BrowserElementHandle | DesktopElementHandle | ScreenPoint）
+  → 校验 assertions → 执行动作 → （可选）验证动作后状态 → ActionResult
+```
+
+- **resolve 是唯一多态分叉点**：上层（流程编排 / 录制回放）完全不感知三库差异。
+- **input 的中文默认走剪贴板模式**（clipboard + Ctrl+V），键盘模式仅用于快捷键场景。
+- **ActionResult** 统一记录：耗时、命中的策略序号（可观测性：统计哪级策略常命中，
+  反哺库的调优）、失败快照路径。
+
+### 5.2 参数化元素（属性值是变化值时怎么定位）
+
+有些元素的属性值天然随数据变化：表格每行的 id、订单号、日期、动态生成的 name。
+处理原则是**先分辨它是哪一种变化**，再选策略——不要一开始就给值加通配符：
+
+| 情形 | 例子 | 正确做法 |
+|------|------|------|
+| **值有业务含义、每次不同** | 订单行 `id="row-SO-20261129-002"`、客户名 | **参数化**：把变化段写成 `{{param}}`，运行时注入 |
+| **值是随机噪声**（无业务含义） | `id="el_8f3a2c"`、`class="css-1x9k"` | **不要用它**：换语义锚点（role/text/label）或相对结构 |
+| **只有一部分变化** | `placeholder="请输入 SO-20261129-002"` | **参数化 + `match: glob/regex`** |
+| **整行/整块同构** | 20 行都有「编辑」按钮 | **行锚点 + 参数**：先按行首列文本锁定行，再取行内按钮 |
+
+**机制（已实现）**：Target 增加 `params` 声明，策略值里用 `{{name}}` 占位；
+**渲染发生在 resolve 之前**，引擎层永远看不到占位符。
+
+```yaml
+id: tgt_000007
+name: 订单行-编辑按钮
+kind: browser
+expect: one
+params:
+  - name: order_no
+    label: 订单号
+    example: SO-20261129-002
+    required: true
+    description: 表格首列文本，用于锁定具体一行
+strategies:
+  # 行锚点：先按首列文本锁定行，再取该行按钮——订单号变了只换参数，不换元素
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]//button[normalize-space()='编辑']"
+  - engine: xpath
+    value: "//tr[td[1][contains(normalize-space(),'{{order_no}}')]]//button"
+```
+
+```python
+rpa.click("browser/poc/orders/订单行-编辑按钮", params={"order_no": "SO-20261129-002"})
+rpa.read("browser/poc/orders/订单行-状态", params={"order_no": "SO-20261129-002"})
+
+# 绑定一次、复用多次（同一行连续操作）
+row = rpa.target("browser/poc/orders/订单行-编辑按钮", order_no="SO-20261129-002")
+rpa.click(row)
+```
+
+- **缺参数不留悬念**：未提供且无默认值时抛 `MissingParam`（列出缺哪些、已声明哪些），
+  不静默退化成 `{{order_no}}` 字面量去撞页面。
+- **默认值**：`params[].default` 供「固定值」场景使用；`example` 只用于 GUI 试值，
+  runtime 绝不拿 example 顶替（避免"看起来能跑"的假成功）。
+- **占位符可写在任意策略值里**（含 role 的 dict：`{role: button, name: "删除-{{row}}"}`）。
+- **保存即自描述**：GUI 保存时把编辑稿里出现的、未声明的占位符自动登记为 ParamSpec。
+
+**多参数**：`params` 支持任意个数，一次传入、各自独立替换（同一策略里可同时出现多个）：
+
+```yaml
+params:
+  - name: customer
+    label: 客户
+    example: 苏州乙公司
+  - name: status
+    label: 状态
+    example: 待处理
+strategies:
+  - engine: xpath
+    value: "//tr[td[2][normalize-space()='{{customer}}'] and td[3][normalize-space()='{{status}}']]/td[1]"
+```
+
+```python
+rpa.read("browser/.../订单行-按客户与状态", params={"customer": "苏州乙公司", "status": "待处理"})
+rpa.click(ref, params={"customer": c, "status": s})     # 循环里逐行喂不同组合
+```
+
+- **缺失一次性报全**：两个都缺 → `MissingParam: needs parameter(s): customer, status`，
+  不会「先报一个、改完再报下一个」。
+- **参数可跨策略复用**：同一条链里第 1 条用 `{{a}}`、第 2 条用 `{{a}}{{b}}` 均可。
+- **XPath 引号安全**：占位符被引号包住时（`td='{{name}}'`），渲染会**连同引号整体替换**
+  为合法 XPath 字面量——值含 `'` 自动改用双引号，同时含两种引号则生成
+  `concat('a', "'", 'b"c')`，不会产生 `''值''` 这类语法错误。
+
+**match 修饰（匹配模式）** —— 值只能部分确定时使用：
+
+```yaml
+- engine: text
+  value: "SO-*-003"
+  match: glob        # * 任意串，? 单字符；锚定整串
+- engine: text
+  value: "^SO-2026112\\d-00[12]$"
+  match: regex       # 原生正则（Playwright 在页面上下文编译）
+- engine: label
+  value: 用户名
+  match: exact       # 精确相等（避开 get_by_text 默认子串匹配）
+- engine: role
+  value: {role: button, name: 处理}
+  match: contains    # 显式声明"子串匹配"（默认行为，写出来更自证）
+```
+
+适用矩阵（通配符不是万能的，看引擎）：
+
+| 引擎 | `exact` / `contains` | `glob` | `regex` |
+|------|------|------|------|
+| `text` / `label` / `placeholder` / `role`(name) | ✅ | ✅ | ✅ |
+| `css` | — | ❌ | ❌（用属性选择器 `[id^=...]` / `[id$=...]` / `[id*=...]`）|
+| `xpath` | — | ❌ | ❌（用 XPath 1.0 函数：`contains()` / `starts-with()` / `normalize-space()`）|
+
+- 未写 `match` = 引擎原生行为（向后兼容既有元素库）。
+- 在 `css` / `xpath` 上写 `match` 会在该策略上报 `ActionFailed`（策略链继续降级下一条）
+  ——浏览器只实现 XPath 1.0，**没有 `matches()` 函数**，正则只能走 `text/role` 引擎。
+
+**GUI 支撑**：详情面板的「参数试值」区按声明生成输入框（未声明的占位符也会显示并
+标注「保存时自动登记」），填值后点【验证（编辑稿）】即按真实替换结果试匹配，
+状态栏给出「匹配 N 个 · 命中策略 · 参数 N 个 · 耗时」。
+
+## 6. 错误分类与重试语义
+| 异常 | 含义 | 默认处置 |
+|------|------|------|
+| `LocateTimeout` | 策略链全部失败 | 重试至 timeout，失败后截图留证 |
+| `ContextGone` | 窗口/标签页消失 | 尝试按 app.launch / url 重拉起（可配置） |
+| `ActionFailed` | 定位成功但动作未生效（如 disabled） | 不重试，直接报错 |
+| `EnvironmentMismatch` | DPI/主题与模板环境不符 | 自动换对应模板变体重试 |
+| `MissingParam` | 参数化元素缺少必需的 `{{name}}` 值 | 不重试，立即报错（列出缺失与已声明参数）|
+
+## 7. PoC 验收标准（Definition of Done）
+
+### PoC-A 浏览器（路径 A，M1）
+
+- [ ] Chrome 以 `--remote-debugging-port=9222` + 独立 `user-data-dir` 启动成功
+- [ ] `connect_over_cdp` attach 成功，能枚举已打开的 tab
+- [ ] 在已存在页面上执行 click / input，结果可被页面状态验证（非盲点）
+- [ ] 记录：Chrome 版本（确认 ≥136 时的参数行为）
+- 产出物：`poc/browser_poc/`（启动脚本、验证脚本、本地测试页、结果记录）
+
+### PoC-B 桌面（M2）
+
+- [ ] pywinauto(UIA) 枚举目标业务软件窗口并输出控件树
+- [ ] 通过 AutomationId / Name 定位一个真实控件并 invoke 成功
+- [ ] 量化：控件树遍历耗时（评估缓存策略必要性）
+- 产出物：`poc/desktop_poc/` + 一份控件树 dump 样本
+
+### PoC-C SAP（M3）
+
+- [ ] 确认服务器 `sapgui/user_scripting` 状态（**需要 BASIS 配合，风险最前置**）
+- [ ] win32com 连接 SAP GUI → 拿到 session → findById 读取一个字段值 → 写回验证
+- 产出物：`poc/sap_poc/` + 连接参数记录
+
+## 8. 阶段路线图
+
+| 阶段 | 内容 | 产出 | 状态 |
+|------|------|------|------|
+| P0 | 方案与设计 | ARCHITECTURE / DESIGN / PROGRESS | ✅ 完成 |
+| P1 | 三个 PoC（A→B→C） | poc/ 三个子目录 + 验证记录 | 待批准启动 |
+| P2 | 内核：Locator 抽象 + 三 driver + Action 层 | src/ 分层实现 + 单测 | 未开始 |
+| P3 | 抓取器（code-gen / UIA Inspector 集成 / 截图框选） | 抓取工具 + 库文件格式落地 | 未开始 |
+| P4 | 流程编排与运行报告（步骤级日志 + 失败截图） | Runner + Report | 未开始 |
+| P5 | 浏览器路径 B 扩展桥 + 打包分发 | Chrome 扩展 + NM host | 未开始 |
+
+P2 起的 src/ 分层（预告，届时细化）：
+
+```
+src/elementrpa/
+├── core/          # Target / Strategy / Action 接口与错误体系
+├── drivers/       # browser / desktop / image / sap 四个 driver
+├── library/       # 三库的存储与检索（JSON 文件起步，可换 SQLite）
+├── actions/       # 语义层实现
+└── runner/        # 流程执行与报告
+```
+
+## 9. 元素库实现设计：存储与引用
+
+### 9.1 存储形态（v0：文件系统 + YAML，不引入数据库）
+
+**位置约定**：每个项目的元素库固定存放在**该项目根目录下的 `library/` 文件夹**——
+`RPA()` 默认加载该位置（可显式覆盖参数，但约定优先，杜绝随处乱放）。
+
+**记录格式：YAML**（相对 JSON 的决定性优势：**支持注释**——元素调优笔记、失效原因、
+维护历史直接写在记录里；ruamel.yaml round-trip 改写不丢注释）。
+
+```
+library/                              # 项目根/library —— 元素库唯一合法位置
+├── browser/                          # 一级固定：kind（driver 路由 + schema 校验依据）
+│   └── purchase/                     # 二级起：自定义分组（**目录名 ASCII**，任意深度嵌套）
+│       ├── _group.yaml               # 分组元信息（title 可写中文：登录表单 / 负责人 / 说明）
+│       ├── _index.yaml               # 分组索引：name → tgt_id（可重建，非权威）
+│       ├── login/
+│       │   ├── tgt_000001.yaml       # 一个元素一条记录（schema 见 §1~§4，name 可中文）
+│       │   └── shots/tgt_000001.png  # 采集截图（人读 + 溯源）
+│       └── orders/
+│           └── tgt_000002.yaml
+├── desktop/
+│   └── finance/
+└── image/
+    └── common/
+        ├── tgt_000201.yaml
+        └── tpl/*.png                 # 模板变体（DPI × 主题）
+```
+
+元素记录样例（YAML——注释即维护笔记）：
+
+```yaml
+# tgt_000001.yaml
+id: tgt_000001
+name: 采购登录账号框
+kind: browser
+tags: [采购系统, 登录]
+aliases: []                      # 旧名兼容（可选）
+capture:
+  screenshot: shots/tgt_000001.png
+  app_version: "Chrome 130"
+  captured_at: 2026-11-29
+context:
+  url_pattern: "https://erp.example.com/login*"
+strategies:
+  - engine: role
+    value: { role: textbox, name: 用户名 }
+  - engine: text
+    value: 用户名
+  - engine: css
+    value: "#login-form input[name='username']"
+assertions:
+  - { type: visible }
+# ---- 维护笔记（YAML 注释，程序改写时保留）----
+# 2026-12-01: role 策略命中率 98%，css 仅旧版页面兜底
+```
+
+设计要点：
+
+- **kind 是唯一固定层级**（browser / desktop / image），用于路由到 driver 和决定 schema
+  校验规则；**其余层级完全自定义**，支持任意深度嵌套——按业务系统 / 按流程 / 按页面
+  组织均可。
+- **存储路径强制 ASCII**：分组目录名必须匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，元素文件名固定
+  `tgt_NNNNNN.yaml`。理由：跨平台/zip/git/CLI 不踩编码坑，`tar`、CI、日志都能直接用。
+  **中文不丢**：元素的 `name` 字段、`_group.yaml` 的 `title` 都支持中文（显示层）。
+  违规目录在加载期直接报错（错误信息指出违规片段与改法），不做静默兜底。
+  例：目录 `login` + `_group.yaml` 里 `title: 登录表单`。
+- **组织与定位解耦**：应用定位信息（浏览器 `url_pattern`、桌面 `process_name`、SAP
+  `connection` 等）都在 Target 记录内部字段（§2 §3），**不依赖目录名**——分组改名、
+  移动元素不破坏定位能力。
+- **文件粒度：单元素单文件（推荐）**：重命名 / 调优 / 抓取写入是文件级原子操作，
+  git diff 一次变更一目了然，删除一个元素 = 删一个文件。备选「单分组单文件」浏览
+  方便，但元素一多 diff 噪音大、抓取器整文件重写有并发冲突——**集中浏览交给工具**
+  （CLI 的 `lib list / tree` 输出视图），不靠文件聚合。
+- **二进制独立子目录**（shots/ tpl/）：YAML 保持纯文本，diff 干净。
+- **YAML 风险与对策**：①缩进错误 → 加载期 pydantic 严格校验（报错定位到行）；
+  ②YAML 1.1 布尔陷阱（no/yes/on/off 被解析为 bool）→ 字符串值一律加引号 + 类型
+  校验兜底；③解析性能 → 见下条与 §9.3 编译缓存；④**注释保留边界（实测）**：
+  ruamel round-trip 能保留文件头部/字段旁注释（改值、加字段均安全），但**结构性
+  重写序列（strategies 增删/替换）会丢失紧贴该段的注释**——维护笔记建议写在文件头部
+  （GUI 界面已提示）。
+- **运行时性能（YAML vs JSON 量化结论）**：单元素文件（~2KB）解析耗时 JSON ≈0.05ms、
+  YAML ≈1~2ms——差一个数量级，但两者都只发生在**首次加载**（懒加载 + LRU）；
+  运行时真正的大头是定位动作本身（CDP 查询 DOM / UIA 遍历控件树 / 截图模板匹配，
+  毫秒~秒级），文件解析在端到端耗时中占比 <1%。**格式选择以人因价值（注释）为准，
+  运行时效率交给缓存层**（见 §9.3），两层解耦。
+- **`_index.yaml` 只做导航加速**，运行时以目录扫描为准（索引缺失可重建）。
+- **SQLite 演进时机**：元素过万、或需要按 tag / 名称模糊检索 / 并发写时再迁移；
+  Target schema 不变，仅换存储引擎与 Library 实现内部。
+
+### 9.2 Python 引用形态（四种，全部指向同一 Target 对象）
+
+```python
+from elementrpa import RPA
+
+rpa = RPA()
+
+# 形态一：路径式字符串 = kind / 分组路径 / 名称（存储 ASCII，元素名可中文）
+rpa.click("browser/purchase/login/用户名输入框")
+rpa.input("browser/purchase/login/用户名输入框", "admin")
+
+# 形态二：对象属性链（推荐日常使用：IDE 自动补全、拼写错误立刻报错）
+rpa.lib.browser.purchase.login.用户名输入框              # -> Target（纯数据）
+rpa.elements.browser.purchase.login.用户名输入框         # -> ElementProxy（带动作）
+rpa.elements.browser.purchase.login.用户名输入框.input("admin")
+rpa.elements.browser.purchase.orders["订单行-编辑按钮"].bind(order_no="SO-001").click()
+
+# 形态三：下标引用（名称含 - / 空格 / 与分组方法同名时用）
+rpa.lib.browser["purchase"]["login"]["用户名输入框"]
+rpa.lib.browser.purchase["login"]["用户名输入框"]
+
+# 形态四：id 引用（回放日志 / 精准定位，永不受重命名影响）
+rpa.click(rpa.lib.get("tgt_000001"))
+```
+
+#### 9.2.2 对象视图（GroupView / ElementProxy）
+
+- `lib.browser` / `lib.desktop` / `lib.image` 返回 **`GroupView`**；任意深度的分组都可以
+  用属性链下钻，叶子返回 `Target`。
+- `rpa.elements` 是**绑定会话的同构视图**，叶子返回 **`ElementProxy`**（`click` / `input`
+  / `read` / `query` / `bind`；其余属性透传给 `Target`，所以 `el.name` 依然可用）。
+- 名称不是合法 Python 标识符（含 `-`、空格）或与 `groups()/targets()/target()/ref`
+  同名时，用 `group["名称"]` 或 `group.target("名称")`。
+- 找不到时的报错自带上下文：`AttributeError: browser/purchase has no child named 'nope';
+  groups=['login'] targets=[...]`，不用翻文档猜。
+- `GroupView` 同时提供 `groups()` / `targets()` / `all_targets()` / `len()` / `in`，可用于
+  写"遍历某分组下所有元素"的脚本。
+
+### 9.2.1 重命名与移动（用户需求）
+
+```python
+# 重命名：更新记录 name 字段 + 分组索引，热重载后立即生效
+rpa.lib.rename("browser/purchase/login/用户名输入框", "采购登录账号框")
+rpa.click("browser/purchase/login/采购登录账号框")      # 用新名调用
+
+# 移动分组：定位不受影响（组织与定位解耦）
+rpa.lib.move("browser/purchase/login/采购登录账号框", "browser/prod/login")
+```
+
+重命名语义：
+
+- **id 永不变**：形态三（id 引用）与历史回放日志永远不受重命名影响。
+- **旧名默认失效**：Target 信封预留可选 `aliases` 数组，旧名可登记为别名保持向后
+  兼容；不登记则强制引用方更新（避免别名无限膨胀）。
+- **同分组内名称唯一**：违反在加载期报错，不把歧义留到运行时。
+- **trade-off**：形态一（字符串引用）与重命名天然耦合。流程脚本建议把常用引用
+  变量化一处定义（`LOGIN = "browser/purchase/login/用户名输入框"`），重命名后只改一处。
+
+
+### 9.3 加载器（ElementLibrary）职责
+
+1. **懒加载 + 缓存（两层）**：第一层内存 LRU（进程内，Target 按需加载）；
+   第二层**库编译缓存**——首次全库扫描后把 Target 字典编译为单一缓存文件
+   （`.cache/library.bin`，git ignore），此后启动 = 一次文件读入；各 YAML 的 mtime
+   作为失效键（stat 校验极快），仅变更文件局部重编译。效果：N 次文件 IO + N 次
+   YAML 解析 → 1 次读缓存。抓取器 / rename / move 写入后自动重编译。
+   （缓存层与存储格式解耦：JSON 存储同样受益。）
+2. **热重载**：文件 mtime 变化即失效缓存（重命名 / 手改 YAML 立即生效，注释保留）。
+3. **唯一性约束**：同分组内名称唯一（重名在加载时报错，而非运行时歧义）。
+4. **结构规范校验**：加载期校验 kind 一级合法、文件命名规范（`tgt_*.yaml`）、
+   schema（pydantic）——不合规即报错定位，防止手工乱放。
+5. **导入导出**：见 §9.5（标准化唯一通道）。
+6. **健康检查**：提供 `rpa.lib.audit()`——扫描全库，报告截图缺失 / 模板文件不存在 /
+   策略链为空 / 别名指向失效 / 结构漂移（疑似手工拷贝）等坏记录。
+
+### 9.4 抓取器 = 库的写入口
+
+三库各配一个抓取器（浏览器 Playwright codegen 增强 / 桌面 UIA 点选 / 图片框选），
+**所有元素记录默认经抓取器产生**（自动补全 capture 环境信息，存入用户指定的自定义
+分组）；手工编辑 YAML 是合法的调优手段（含写注释），但结构性操作（建组 / 迁移 /
+导入导出）应走标准化工具。
+
+### 9.5 导出 / 导入（跨项目复用）—— 标准化唯一通道
+
+**原则：库的迁移与共享必须经标准化工具（CLI / API 同一实现），禁止手工拷贝
+`library/` 目录**——手工拷贝无法保证 id 全局唯一、跨元素引用一致与结构规范；
+`audit()` 会检出此类结构漂移。
+
+API 形态：
+
+```python
+# 导出：分组（或整库）打包 zip——YAML + shots/ + tpl/ 资产自洽
+rpa.lib.export("browser/purchase", "purchase_lib.zip")
+
+# 导入：在另一个项目挂到指定分组下
+rpa.lib.import_("purchase_lib.zip", group="browser/shared/purchase")
+```
+
+CLI 形态（typer 驱动，供脚本 / CI / 不写代码的同事使用）：
+
+```
+elementrpa lib export browser/purchase -o purchase_lib.zip
+elementrpa lib import purchase_lib.zip --group browser/shared/purchase
+elementrpa lib audit
+elementrpa lib list / tree / rename / move / new-group
+```
+
+- **导出包结构**：原目录结构 + `manifest.yaml`（包格式版本、元素清单、文件 SHA256
+  校验和、导出时间）——导入先验完整性，损坏即拒收。
+- **id 重映射（导入的关键设计）**：导入时检测与目标库 id 冲突 → 整包 id 映射到
+  新 id 段，并**同步更新包内跨元素引用**（如浏览器元素策略链中的
+  `{engine: "image", ref: "tgt_xxx"}` 及 aliases）→ 导入后引用关系无损。
+- **重复导入防护**：默认拒绝覆盖同名分组，`conflict="merge|skip|overwrite"`
+  可选合并策略（merge 按 id 去重，内容以新包为准）。
+- **capture 环境随包迁移**：采集时间 / DPI / 应用版本等溯源信息一并带走。
+
+## 10. GUI 元素选择器（ElementPicker）
+
+> 即路线图 P3「抓取器」的完整形态：**元素库管理 + 抓取 + 验证高亮**，一体化桌面工具。
+
+### 10.1 功能清单（用户需求）
+
+1. 打开 / 选择项目目录 → 查看其 `library/` 元素库（树形浏览）
+2. 元素五操作：**查看 / 抓取 / 保存 / 修改 / 删除**（修改含重命名、策略链编辑、
+   YAML 源码编辑——注释保留）
+3. 分组管理：新建分组 / 重命名分组 / 导入 / 导出
+4. **验证元素**：按策略链实际 resolve；验证存在 → **高亮元素区域**；状态栏提示
+   **匹配到的元素个数**、命中策略序号、耗时
+
+### 10.2 界面布局（三栏 + 状态栏）
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ 工具栏: 项目目录 · [抓取:浏览器] [抓取:桌面] [抓取:图片] · 导入导出 · 刷新 │
+├────────────┬─────────────────────────────────────────────┤
+│ 元素库树     │ 元素详情 / 编辑                                 │
+│ ▾ browser  │  元信息（id / kind / 采集时间）                  │
+│  ▾ purchase  │  策略链表（引擎 · 值 · 实时匹配数 · 勾选启用）      │
+│    ▾ login │  YAML 源码编辑（mono 字体，注释保留）             │
+│ ▾ desktop  │  [验证元素] [保存] [删除]                         │
+│ ▾ image    │  截图预览（capture.screenshot）                  │
+├────────────┴─────────────────────────────────────────────┤
+│ 状态栏: ✓ 验证通过 · 匹配 1 个元素 · 命中策略 #1 (role) · 320ms  │
+└──────────────────────────────────────────────────────────┘
+```
+
+### 10.3 技术选型（高亮与 GUI 界面分开决策）
+
+**A. 屏幕高亮（已定）：Tkinter 叠层，零第三方依赖。**
+
+- 实现（`picker/highlight.py` 的 `ScreenHighlighter`）：四条细边框 + 一块半透明填充的
+  无边框置顶 `Toplevel` 窗口（overrideredirect + topmost + alpha），2 秒后自动销毁。
+- 关键认知：**高亮是独立的视觉层，与界面框架解耦**——浏览器/桌面/图片元素共用同一
+  组件，只需给出屏幕矩形。
+- 备选（记录在案）：ctypes 调 Win32 分层透明窗（`WS_EX_LAYERED|TRANSPARENT` +
+  `SetLayeredWindowAttributes`）——若将来 GUI 换框架或需要逐帧更新再采用。
+- `SetProcessDpiAwareness` / 坐标换算在 desktop driver 阶段统一处理（浏览器元素
+  高亮走 Playwright 原生 `locator.highlight()`，不占屏幕坐标）。
+
+**B. GUI 界面框架（已定）：Tkinter（标准库，零依赖）。**
+
+- `ttk.Treeview` 做库树（browser/desktop/image 分组着色）、`ttk.Notebook` 做
+  详情/YAML 双视图、`Text` + mono 字体做 YAML 源码编辑（保留注释）、`ttk.Button`
+  触发验证/保存/删除。
+- 界面朴素是可接受代价：ElementPicker 是开发期辅助工具，非交付终端用户的产品界面。
+- GUI 层与 service 层解耦（按钮调用 `lib.*` 同一批方法）：将来如需升级界面
+  （PySide6 / Web UI），内核零改动。
+- 备选（记录在案，当前不采用）：PySide6（~150MB，界面最优）、Web UI
+  （FastAPI + 浏览器，最灵活但需写前后端）。
+
+### 10.4 三种元素的高亮方案（核心技术点）
+
+| 元素类型 | 高亮实现 | 匹配个数 |
+|------|------|------|
+| 浏览器 | **Playwright 原生 `locator.highlight()`**（页面内绿色 outline），**2 秒后自动 `hide_highlight()` 清除** | `locator.count()` |
+| 桌面（UIA） | UIA 取控件 `BoundingRectangle` → **Win32 分层透明窗（ctypes，零依赖）画框**（同样 2 秒自动消失） | `find_all` 结果数 |
+| 图片 | OpenCV 模板匹配 → 截图预览上标注匹配框（GUI 内展示）+ 同一 Win32 分层窗画屏幕框 | NMS 去重后的匹配点数 |
+
+**高亮时长约定**：`HIGHLIGHT_MS = 2000`（`picker/app.py`）。验证连续触发时先取消上一个
+定时器再用新句柄重新计时，避免"旧定时器把新高亮提前关掉"；`shutdown()` 会清理定时器并
+主动熄灭残留高亮。之所以要主动清除：Playwright 的 highlight 走 CDP Overlay（不是 DOM
+节点），不加 `hide_highlight()` 会一直停在页面上。
+
+验证语义与 §6 对齐：匹配 1 个 = 绿色通过；**匹配 0 个 = LocateTimeout（红）；
+匹配 >1 个：`expect: one` → 歧义警告（黄）；`expect: many` → 正常（绿，显示
+「匹配 N 个 · 可循环操作」）**——strictness 原则在 GUI 的即时反馈，但集合型元素
+（§5.1）不受 strict 限制。
+
+### 10.5 抓取流程（以浏览器为例）
+
+1. 用户点「抓取:浏览器」→ 选择器连接 CDP（路径 A）挂到当前 tab
+2. 注入 pick 脚本：鼠标 hover 即时描边候选元素；点击选中 → 回传该元素的
+   **多引擎定位候选**（role / text / label / css / xpath）+ 元素截图
+3. GUI 弹出候选策略表：每个候选**实时显示匹配数**（count()），按匹配数与引擎
+   优先级排序，用户勾选要保存的策略 → 组成策略链
+4. 命名 + 选分组 → 保存为 `tgt_*.yaml`（capture 环境自动补全）→ 树即时刷新
+
+桌面抓取：鼠标位置 → `ElementFromPoint`（UIA）→ hover 红框 → 点选 → dump
+AutomationId / Name / ClassName / 控件路径为候选策略。图片抓取：框选屏幕区域 →
+存模板 + 记录 DPI。
+
+### 10.6 架构关系
+
+- 选择器**复用**库加载器（§9.3）与 driver 层（P2），不另起一套——GUI 只是
+  ElementLibrary + drivers 的一个前端。
+- CLI（§9.5 的 `elementrpa lib ...`）与 GUI 共用同一 service 层：GUI 按钮调用的
+  就是 `lib.rename()` / `lib.export()` 等同一批方法。
+
+

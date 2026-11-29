@@ -1,0 +1,26 @@
+# 参数化示例：订单号来自运行时数据（Excel 行 / 上一步读取结果 / 用户输入）
+# 用法：rpa.click("browser/poc/orders/订单行-编辑按钮", params={"order_no": "SO-20261129-002"})
+id: tgt_000007
+name: 订单行-编辑按钮
+kind: browser
+expect: one
+created_at: "2026-11-29T13:20:00+08:00"
+tags: [PoC, 参数化, 动态行]
+capture:
+  app_version: "Chrome 158.0.8127.37"
+  captured_at: 2026-11-29
+params:
+  - name: order_no
+    label: 订单号
+    example: SO-20261129-002
+    required: true
+    description: 表格首列文本，用于锁定到具体一行
+context:
+  url_pattern: "file://*/poc/browser_poc/dynamic_page.html*"
+strategies:
+  # 行锚点：先按首列文本锁定行，再取该行内的「编辑」按钮——订单号变了，只换参数不换元素
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]//button[normalize-space()='编辑']"
+  # 兜底：该行内的任何按钮（结构变化时仍可能命中）
+  - engine: xpath
+    value: "//tr[td[1][contains(normalize-space(),'{{order_no}}')]]//button"

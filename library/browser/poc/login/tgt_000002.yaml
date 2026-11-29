@@ -1,0 +1,20 @@
+# 用户名输入框 —— label 语义最直接，role / css 兜底
+id: tgt_000002
+name: 用户名输入框
+kind: browser
+expect: one
+created_at: "2026-11-29T06:20:00+08:00"
+tags: [PoC, 登录]
+capture:
+  app_version: "Chrome 158.0.8127.37"
+  captured_at: 2026-11-29
+  note: 手工编写（M5 GUI 抓取器完成后由抓取器生成）
+context:
+  url_pattern: "file://*/poc/browser_poc/test_page.html*"
+strategies:
+  - engine: label
+    value: 用户名
+  - engine: role
+    value: { role: textbox, name: 用户名 }
+  - engine: css
+    value: "#username"

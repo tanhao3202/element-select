@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>elementSelect PoC dynamic list</title>
+<style>
+  body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; margin: 32px; color: #1f2328; }
+  h1 { font-size: 20px; }
+  table { border-collapse: collapse; margin-top: 16px; }
+  th, td { border: 1px solid #d0d7de; padding: 8px 14px; font-size: 14px; }
+  th { background: #f6f8fa; text-align: left; }
+  button { padding: 5px 12px; font-size: 13px; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .55; }
+  .done { color: #1a7f37; font-weight: 600; }
+  .hint { color: #57606a; font-size: 13px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<h1>订单列表（动态数据 PoC）</h1>
+<p class="hint">每行的订单号都不同，元素库用 <code>{{order_no}}</code> 参数定位到指定行。</p>
+
+<table id="orders">
+  <thead>
+    <tr><th>订单号</th><th>客户</th><th>状态</th><th>操作</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>SO-20261129-001</td><td>杭州甲公司</td>
+      <td class="status">待处理</td>
+      <td><button type="button" onclick="edit(this)">编辑</button></td>
+    </tr>
+    <tr>
+      <td>SO-20261129-002</td><td>苏州乙公司</td>
+      <td class="status">待处理</td>
+      <td><button type="button" onclick="edit(this)">编辑</button></td>
+    </tr>
+    <tr>
+      <td>SO-20261129-003</td><td>宁波丙公司</td>
+      <td class="status">待处理</td>
+      <td><button type="button" onclick="edit(this)">编辑</button></td>
+    </tr>
+    <tr>
+      <td>SO-20261130-004</td><td>合肥丁公司</td>
+      <td class="status">待处理</td>
+      <td><button type="button" onclick="edit(this)">编辑</button></td>
+    </tr>
+  </tbody>
+</table>
+
+<p class="hint" id="log">尚未操作</p>
+
+<script>
+  function edit(button) {
+    const row = button.closest("tr");
+    const orderNo = row.cells[0].textContent.trim();
+    const status = row.querySelector(".status");
+    status.textContent = "已编辑";
+    status.classList.add("done");
+    button.disabled = true;
+    button.textContent = "已编辑";
+    document.getElementById("log").textContent = "已编辑：" + orderNo;
+  }
+</script>
+</body>
+</html>
