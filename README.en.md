@@ -1,36 +1,80 @@
 # elementSelect
 
-#### Description
-{**When you're done, you can delete the content in this README and update the file with details for others getting started with your repository**}
+> A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
+> applications and image regions are all modelled as **locatable targets** with one shared API.
 
-#### Software Architecture
-Software architecture description
+**Status: v0.1.0** — the browser path is usable end to end (element library + kernel +
+Tkinter picker + grabbing + parameterised locators). Desktop / image drivers are on the roadmap.
 
-#### Installation
+## Features
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+- **Three libraries** — `browser` / `desktop` / `image`, sharing one `Target` model
+- **Strategy chain** — `role → text → label → placeholder → css → xpath → test_id`,
+  first match wins, fall back on failure
+- **YAML library** — one file per element, free-form ASCII group directories, rename,
+  mtime hot reload, `audit()`
+- **Parameterised locators** — `{{order_no}}` placeholders rendered before resolve,
+  multiple parameters, defaults, XPath quote-safe substitution
+- **Match modes** — `exact / contains / regex / glob` for text-like engines
+- **Collections** — `expect: many` + lazy `query()` with `mutation_safe` iteration
+- **Object-style access** — `rpa.elements.browser.poc.login.登录按钮.click()`
+- **GUI picker** — browse, edit, verify with 2-second highlight, grab candidates in page
 
-#### Instructions
+## Quick start
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+Requires Python ≥ 3.11, [uv](https://docs.astral.sh/uv/) and Chrome.
 
-#### Contribution
+```bash
+uv sync                                        # create .venv + install deps
+poc/browser_poc/start_chrome_debug.bat         # Chrome with CDP on 127.0.0.1:9222
+uv run pytest -q                               # 62 tests (integration tests skip without CDP)
+uv run python examples/params_quickstart.py    # parameterised locator demo
+uv run elementrpa-picker --project .           # open the element picker
+```
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+## Example
 
+```yaml
+# library/browser/poc/orders/tgt_000007.yaml
+id: tgt_000007
+name: 订单行-编辑按钮
+kind: browser
+params:
+  - name: order_no
+strategies:
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]//button[normalize-space()='编辑']"
+```
 
-#### Gitee Feature
+```python
+from elementrpa import RPA
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+with RPA(".") as rpa:
+    rpa.click("browser/poc/orders/订单行-编辑按钮", params={"order_no": "SO-20261129-002"})
+    rpa.elements.browser.poc.login.登录按钮.click()
+```
+
+## Documentation
+
+Chinese documentation lives in [`docs/`](docs/):
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture and technology choices
+- [`docs/DESIGN.md`](docs/DESIGN.md) — schemas, action contracts, library design
+- [`docs/PROGRESS.md`](docs/PROGRESS.md) — decisions and milestone status
+- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — iteration change log
+
+## Roadmap
+
+- [x] Browser: library + strategy-chain driver + parameterisation + collections + object API
+- [x] GUI picker: browse / edit / verified highlight / browser grabbing
+- [ ] CLI and library export/import (`elementrpa lib export/import/audit/tree`)
+- [ ] Desktop driver (pywinauto / UIA), SAP GUI Scripting
+- [ ] Image driver (mss + OpenCV template matching)
+- [ ] Flow runner, reporting, Chrome-extension bridge (path B)
+
+## Known limitations
+
+- Desktop / image drivers are not implemented yet
+- `css` / `xpath` do not support `match`; browsers implement XPath 1.0 only (no `matches()`)
+- Rewriting the strategy chain may drop YAML comments attached to that block (ruamel limitation)
+- Automating elevated windows requires an equally elevated runner (Windows UIPI)

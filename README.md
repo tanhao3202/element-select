@@ -1,39 +1,131 @@
 # elementSelect
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+> 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
+> 用同一套 API 完成点击、录入、读取与断言。
 
-#### 软件架构
-软件架构说明
+当前版本 **v0.1.0**：浏览器链路已可用（元素库 + 内核 + GUI 选择器 + 抓取 + 参数化），
+桌面 / 图片库按路线图推进中。
 
+## 特性
 
-#### 安装教程
+- **三库一体**：`browser` / `desktop` / `image` 三类元素库，共用同一套 Target 模型与动作语义
+- **定位策略链**：`role → text → label → placeholder → css → xpath → test_id`，逐级降级，首个命中生效
+- **元素库**：YAML 单元素单文件、分组任意嵌套（目录名 ASCII）、重命名、mtime 热重载、`audit()` 体检
+- **参数化定位**：策略值里写 `{{order_no}}`，运行时注入；支持多参数、默认值、XPath 引号安全
+- **通配匹配**：`match: exact / contains / regex / glob`（text / label / placeholder / role）
+- **集合操作**：`expect: many` + `query()` 惰性集合，`mutation_safe` 反向遍历避免索引漂移
+- **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
+- **GUI 选择器**：库树浏览、属性与策略链编辑、页面高亮验证（2 秒自动消失）、浏览器抓取（候选策略自动勾选）
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 快速开始
 
-#### 使用说明
+环境：Python ≥ 3.11（开发用 3.13）+ [uv](https://docs.astral.sh/uv/) + 已安装的 Chrome。
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+```bash
+# 1. 安装依赖（创建 .venv 并安装）
+uv sync
 
-#### 参与贡献
+# 2. 以调试模式启动 Chrome（CDP 9222，独立 profile）
+poc/browser_poc/start_chrome_debug.bat
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+# 3. 跑测试（无 Chrome 时集成用例自动跳过）
+uv run pytest -q
 
+# 4. 跑示例：参数化定位一张订单表
+uv run python examples/params_quickstart.py
 
-#### 特技
+# 5. 打开元素选择器
+uv run elementrpa-picker --project .
+```
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+## 最小示例
+
+元素记录（`library/browser/poc/orders/tgt_000007.yaml`）：
+
+```yaml
+id: tgt_000007
+name: 订单行-编辑按钮
+kind: browser
+expect: one
+params:
+  - name: order_no
+    label: 订单号
+    example: SO-20261129-002
+strategies:
+  - engine: xpath
+    value: "//tr[td[1][normalize-space()='{{order_no}}']]//button[normalize-space()='编辑']"
+```
+
+脚本：
+
+```python
+from elementrpa import RPA
+
+with RPA(".") as rpa:                       # 自动加载 ./library
+    rpa.goto("file:///.../dynamic_page.html")
+
+    # 路径式引用 + 运行时参数
+    rpa.click("browser/poc/orders/订单行-编辑按钮", params={"order_no": "SO-20261129-002"})
+    print(rpa.read("browser/poc/orders/订单行-状态", params={"order_no": "SO-20261129-002"}))
+
+    # 对象式引用（带动作的代理）
+    rpa.elements.browser.poc.login.登录按钮.click()
+    rpa.el("browser/poc/orders/订单行-编辑按钮").bind(order_no="SO-20261129-003").click()
+
+    # 集合：先取列表，再循环（边删边遍历用 mutation_safe）
+    rows = rpa.query("browser/poc/tasks/处理按钮")
+    for handle in rows.iter(mutation_safe=True):
+        rpa.click(handle)
+```
+
+## 目录结构
+
+```
+elementSelect/
+├── src/elementrpa/
+│   ├── core/        数据模型（Target / Strategy / ParamSpec）、错误体系、参数渲染
+│   ├── library/     YAML 元素库加载器、索引、热重载、GroupView 对象视图
+│   ├── drivers/     浏览器 driver（Playwright / CDP）、pick 注入脚本
+│   ├── actions/     RPA 门面：click / input / read / query、ElementProxy
+│   └── picker/      Tkinter 元素选择器（GUI）
+├── library/         元素库（本项目示例）：browser/poc/{login,tasks,orders}
+├── examples/        端到端示例
+├── tests/           单元 + 真实 Chrome 集成 + GUI 闭环（62 项）
+├── docs/            架构、设计、进度、变更说明
+└── poc/             PoC 资产：测试页、动态页、调试启动脚本、演示脚本
+```
+
+## 文档
+
+| 文档 | 内容 |
+|------|------|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 总体架构、底层选型、浏览器接管 A/B 路径、风险清单 |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 2026-11-29 迭代变更说明（含破坏性迁移步骤） |
+
+## 路线图
+
+- [x] 浏览器：元素库 + 策略链 driver + 参数化 + 集合 + 对象 API
+- [x] GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
+- [ ] CLI 与库导出导入（`elementrpa lib export/import/audit/tree`）
+- [ ] 抓取时保存元素截图、`url_pattern` 校验、断线自愈
+- [ ] 桌面 driver（pywinauto / UIA）、SAP（GUI Scripting）
+- [ ] 图片 driver（mss + OpenCV 模板匹配）
+- [ ] 流程编排 / 运行报告、路径 B 扩展桥
+
+## 已知限制
+
+- 桌面 / 图片 driver 尚未实现，对应元素只能存储、不能验证与执行
+- `css` / `xpath` 策略不支持 `match`；浏览器仅实现 XPath 1.0（无 `matches()`）
+- 结构化重写策略链时，紧贴 `strategies:` 的 YAML 注释可能丢失（ruamel 限制），维护笔记建议写文件头部
+- 操作管理员权限窗口需要执行器具备同等权限（Windows UIPI）
+
+## 测试
+
+```bash
+uv run pytest -q        # 62 passed（无 CDP 时集成用例 skip）
+uvx ruff check src tests examples
+```
+
+集成测试依赖 `poc/browser_poc/start_chrome_debug.bat` 启动的调试 Chrome（127.0.0.1:9222）。

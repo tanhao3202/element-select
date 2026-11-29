@@ -20,6 +20,8 @@
 | 2026-11-29 | 新增**参数化元素**：`params` 声明 + 策略值 `{{name}}` 占位符，resolve 前渲染；`MissingParam` 错误；`match: exact/contains/regex/glob` 匹配模式；GUI 参数试值区 | 用户需求：属性值按规律变化时如何传值再识别（DESIGN.md §5.2） |
 | 2026-11-29 | 参数化补充：**多参数**同时传入（缺失一次报全）；**XPath 引号安全**（占位符连同引号整体替换，含引号值走 `concat()`）；通配符适用矩阵（css/xpath 不支持 `match`，浏览器仅 XPath 1.0 无 `matches()`） | 用户追问：多参数怎么办 / 是否支持通配符查找 |
 | 2026-11-30 | **建立 git 仓库并完成首次提交**（基线 v0.1.0）；`.gitignore` 排除 `.venv/`、`__pycache__`、`.cache/`、`.ruff_cache/`、Chrome 调试 profile、临时截图（`poc/*.png|*.bmp`） | 用户要求保存进度 |
+| 2026-11-30 | 推送 Gitee 并**以合并方式**接入远端初始 README（未 force push）；本地分支改名 `master` 对齐远端默认分支 | 用户指定远端地址；远端已有 Initial commit，避免覆盖 |
+| 2026-11-30 | **README 替换为项目说明**（中英双版）：特性、快速开始、最小示例、目录结构、文档索引、路线图、已知限制 | Gitee 模板文案无实际信息 |
 
 ## 里程碑
 
