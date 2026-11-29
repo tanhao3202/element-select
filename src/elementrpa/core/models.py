@@ -86,13 +86,35 @@ class Capture(BaseModel):
 
 
 class BrowserContext(BaseModel):
-    """Scope constraints for browser targets."""
+    """Scope constraints for browser targets.
+
+    Attributes:
+        url_pattern: Scope captured by the picker (``scheme://host/path``); when
+            set and ``strict_url`` is true, the driver refuses to act on a
+            different page (see :class:`~elementrpa.core.errors.ContextMismatch`).
+        strict_url: Disable the URL guard for intentionally cross-page targets.
+        frame_path: iframe selectors from outermost to innermost. A string is
+            split on ``>`` (e.g. ``"#outer > iframe.inner"``); a list is used
+            as-is.
+        shadow_host_path: Reserved for shadow-DOM hosts (not enforced yet).
+    """
 
     model_config = ConfigDict(extra="allow")
 
     url_pattern: str | None = None
-    frame_path: str | None = None
+    strict_url: bool = True
+    frame_path: str | list[str] | None = None
     shadow_host_path: str | None = None
+
+    @property
+    def frame_selectors(self) -> list[str]:
+        """Normalise ``frame_path`` into a selector list (outermost first)."""
+        raw = self.frame_path
+        if raw is None:
+            return []
+        if isinstance(raw, str):
+            return [part.strip() for part in raw.split(">") if part.strip()]
+        return [str(part).strip() for part in raw if str(part).strip()]
 
 
 class Strategy(BaseModel):

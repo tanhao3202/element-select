@@ -3,8 +3,9 @@
 > A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
 > applications and image regions are all modelled as **locatable targets** with one shared API.
 
-**Status: v0.1.0** — the browser path is usable end to end (element library + kernel +
-Tkinter picker + grabbing + parameterised locators). Desktop / image drivers are on the roadmap.
+**Status: v0.2.0** — the browser path is deliverable end to end (element library + kernel +
+CLI + Tkinter picker + grabbing + parameterised locators + import/export). Desktop / image
+drivers are on the roadmap.
 
 ## Features
 
@@ -13,10 +14,14 @@ Tkinter picker + grabbing + parameterised locators). Desktop / image drivers are
   first match wins, fall back on failure
 - **YAML library** — one file per element, free-form ASCII group directories, rename,
   mtime hot reload, `audit()`
+- **Portable library** — CLI export/import (zip + SHA256 manifest + id remapping)
 - **Parameterised locators** — `{{order_no}}` placeholders rendered before resolve,
   multiple parameters, defaults, XPath quote-safe substitution
 - **Match modes** — `exact / contains / regex / glob` for text-like engines
-- **Collections** — `expect: many` + lazy `query()` with `mutation_safe` iteration
+- **Collections** — `expect: many` + lazy `query()`, `filter()`, `texts(scroll_collect=True)`,
+  `mutation_safe` iteration
+- **Resilience** — `url_pattern` page guard (`ContextMismatch`), reconnect-once on CDP loss,
+  `wait` / `assert_that` / `scroll`, `switch_tab()`, nested iframe `frame_path`
 - **Object-style access** — `rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI picker** — browse, edit, verify with 2-second highlight, grab candidates in page
 
@@ -27,9 +32,11 @@ Requires Python ≥ 3.11, [uv](https://docs.astral.sh/uv/) and Chrome.
 ```bash
 uv sync                                        # create .venv + install deps
 poc/browser_poc/start_chrome_debug.bat         # Chrome with CDP on 127.0.0.1:9222
-uv run pytest -q                               # 62 tests (integration tests skip without CDP)
+uv run pytest -q                               # 98 tests (integration tests skip without CDP)
 uv run python examples/params_quickstart.py    # parameterised locator demo
 uv run elementrpa-picker --project .           # open the element picker
+uv run elementrpa lib audit                    # library health check
+uv run elementrpa lib export browser/poc/orders -o orders.zip
 ```
 
 ## Example
@@ -61,20 +68,24 @@ Chinese documentation lives in [`docs/`](docs/):
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture and technology choices
 - [`docs/DESIGN.md`](docs/DESIGN.md) — schemas, action contracts, library design
 - [`docs/PROGRESS.md`](docs/PROGRESS.md) — decisions and milestone status
-- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — iteration change log
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — task backlog with dependencies and acceptance criteria
+- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — versioned change log
 
 ## Roadmap
 
-- [x] Browser: library + strategy-chain driver + parameterisation + collections + object API
-- [x] GUI picker: browse / edit / verified highlight / browser grabbing
-- [ ] CLI and library export/import (`elementrpa lib export/import/audit/tree`)
-- [ ] Desktop driver (pywinauto / UIA), SAP GUI Scripting
-- [ ] Image driver (mss + OpenCV template matching)
-- [ ] Flow runner, reporting, Chrome-extension bridge (path B)
+- [x] v0.1.0 Browser: library + strategy-chain driver + parameterisation + collections + object API
+- [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
+- [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
+- [ ] v0.3.0 Desktop driver (pywinauto / UIA), SAP GUI Scripting
+- [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
+- [ ] v0.5.0 Flow runner, data-driven runs, reporting
+- [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 
 ## Known limitations
 
 - Desktop / image drivers are not implemented yet
 - `css` / `xpath` do not support `match`; browsers implement XPath 1.0 only (no `matches()`)
+- `texts(scroll_collect=True)` de-duplicates by text, so identical rows collapse
 - Rewriting the strategy chain may drop YAML comments attached to that block (ruamel limitation)
+- Import `overwrite` only covers same-group/same-id; use `merge` for copies
 - Automating elevated windows requires an equally elevated runner (Windows UIPI)

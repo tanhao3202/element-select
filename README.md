@@ -3,19 +3,24 @@
 > 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
 > 用同一套 API 完成点击、录入、读取与断言。
 
-当前版本 **v0.1.0**：浏览器链路已可用（元素库 + 内核 + GUI 选择器 + 抓取 + 参数化），
-桌面 / 图片库按路线图推进中。
+当前版本 **v0.2.0**：浏览器链路已可交付（元素库 + 内核 + CLI + GUI 选择器 + 抓取 + 参数化 +
+库导入导出），桌面 / 图片库按路线图推进中。
 
 ## 特性
 
 - **三库一体**：`browser` / `desktop` / `image` 三类元素库，共用同一套 Target 模型与动作语义
 - **定位策略链**：`role → text → label → placeholder → css → xpath → test_id`，逐级降级，首个命中生效
 - **元素库**：YAML 单元素单文件、分组任意嵌套（目录名 ASCII）、重命名、mtime 热重载、`audit()` 体检
+- **库资产化**：CLI 导入/导出（zip + manifest SHA256 + id 重映射），跨项目复用元素库
 - **参数化定位**：策略值里写 `{{order_no}}`，运行时注入；支持多参数、默认值、XPath 引号安全
 - **通配匹配**：`match: exact / contains / regex / glob`（text / label / placeholder / role）
-- **集合操作**：`expect: many` + `query()` 惰性集合，`mutation_safe` 反向遍历避免索引漂移
+- **集合操作**：`expect: many` + `query()` 惰性集合，`filter()` 先筛、`texts(scroll_collect)` 收全量、
+  `mutation_safe` 反向遍历避免索引漂移
+- **健壮性**：`url_pattern` 错页守卫（`ContextMismatch`）、CDP 断线自动重连一次、
+  `wait` / `assert_that` / `scroll`、多标签 `switch_tab()`、嵌套 iframe `frame_path`
 - **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
-- **GUI 选择器**：库树浏览、属性与策略链编辑、页面高亮验证（2 秒自动消失）、浏览器抓取（候选策略自动勾选）
+- **GUI 选择器**：库树浏览、属性与策略链编辑、页面高亮验证（2 秒自动消失）、浏览器抓取
+  （候选策略自动勾选 + 元素截图入库）
 
 ## 快速开始
 
@@ -36,6 +41,12 @@ uv run python examples/params_quickstart.py
 
 # 5. 打开元素选择器
 uv run elementrpa-picker --project .
+
+# 6. 库管理（列表 / 体检 / 导出导入）
+uv run elementrpa lib list
+uv run elementrpa lib audit
+uv run elementrpa lib export browser/poc/orders -o orders.zip
+uv run elementrpa lib import orders.zip --group browser/shared/orders
 ```
 
 ## 最小示例
@@ -86,13 +97,15 @@ elementSelect/
 │   ├── core/        数据模型（Target / Strategy / ParamSpec）、错误体系、参数渲染
 │   ├── library/     YAML 元素库加载器、索引、热重载、GroupView 对象视图
 │   ├── drivers/     浏览器 driver（Playwright / CDP）、pick 注入脚本
-│   ├── actions/     RPA 门面：click / input / read / query、ElementProxy
-│   └── picker/      Tkinter 元素选择器（GUI）
+│   ├── actions/     RPA 门面：click / input / read / query / wait / assert_that、ElementProxy
+│   ├── picker/      Tkinter 元素选择器（GUI）
+│   ├── cli.py       命令行：elementrpa lib list/tree/audit/export/import/rename-group
+│   └── paths.py     项目根 ↔ library/ 路径约定
 ├── library/         元素库（本项目示例）：browser/poc/{login,tasks,orders}
 ├── examples/        端到端示例
-├── tests/           单元 + 真实 Chrome 集成 + GUI 闭环（62 项）
-├── docs/            架构、设计、进度、变更说明
-└── poc/             PoC 资产：测试页、动态页、调试启动脚本、演示脚本
+├── tests/           单元 + 真实 Chrome 集成 + GUI 闭环（98 项）
+├── docs/            架构、设计、待办（ROADMAP）、进度、变更说明
+└── poc/             PoC 资产：测试页、动态页、iframe/虚拟列表页、调试启动脚本、演示脚本
 ```
 
 ## 文档
@@ -103,15 +116,15 @@ elementSelect/
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | **待办清单**：任务 ID、依赖关系、验收标准、版本节奏 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 2026-11-29 迭代变更说明（含破坏性迁移步骤） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.2.0：CLI / 导入导出 / 守卫 / 自愈；v0.1.x 基线段） |
 
 ## 路线图
 
 完整清单（含依赖、验收标准、版本门禁）见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
-- [x] 浏览器：元素库 + 策略链 driver + 参数化 + 集合 + 对象 API
-- [x] GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
-- [ ] **v0.2.0** CLI 与库导出导入、抓取截图、`url_pattern` 校验、断线自愈、`wait` / 集合增强
+- [x] **v0.1.0** 浏览器：元素库 + 策略链 driver + 参数化 + 集合 + 对象 API
+- [x] **v0.1.0** GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
+- [x] **v0.2.0** CLI 与库导出导入、抓取截图、`url_pattern` 守卫、断线自愈、`wait` / 集合增强 / iframe
 - [ ] **v0.3.0** 桌面 driver（pywinauto / UIA）+ SAP scripting 开关确认
 - [ ] **v0.4.0** 图片 driver（mss + OpenCV）+ 三库策略链贯通 + SAP driver
 - [ ] **v0.5.0** 流程编排 / 数据驱动 / 运行报告
@@ -121,13 +134,15 @@ elementSelect/
 
 - 桌面 / 图片 driver 尚未实现，对应元素只能存储、不能验证与执行
 - `css` / `xpath` 策略不支持 `match`；浏览器仅实现 XPath 1.0（无 `matches()`）
+- `texts(scroll_collect=True)` 按文本去重，完全相同的行会合并
 - 结构化重写策略链时，紧贴 `strategies:` 的 YAML 注释可能丢失（ruamel 限制），维护笔记建议写文件头部
+- 导入 `overwrite` 仅支持同分组同 id；跨分组同 id 请用 `merge`
 - 操作管理员权限窗口需要执行器具备同等权限（Windows UIPI）
 
 ## 测试
 
 ```bash
-uv run pytest -q        # 62 passed（无 CDP 时集成用例 skip）
+uv run pytest -q        # 98 passed（无 CDP 时集成用例 skip）
 uvx ruff check src tests examples
 ```
 

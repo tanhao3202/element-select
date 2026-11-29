@@ -22,7 +22,7 @@
 | 阶段 | 任务数 | 已完成 | 目标版本 |
 |------|------|------|------|
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
-| P0 浏览器链路收尾 | 10 | 0 | **v0.2.0** |
+| P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 0 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0 | v1.0.0 |
@@ -76,32 +76,46 @@ B-05 ── PROD-01 ── PROD-02
 - 泳道 D（图片）：IMG-01 → IMG-02/03（与 C 无依赖，可换人并行）
 - 泳道 E（外部确认）：SAP-00 立刻发函，不占开发人力
 
-## 4. P0 · 浏览器链路收尾（目标 v0.2.0）
+## 4. P0 · 浏览器链路收尾（v0.2.0 已完成）
 
 不做完这些，当前状态只能"演示"，不能"交付"。
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | LIB-01 | **CLI 骨架**：`elementrpa` 入口 + `lib` 子命令组 + 全局 `--project` | B-04 | S | `elementrpa lib list` 可列出库；库不存在时报错含路径与创建提示；`--help` 中文可读 |
-| [ ] | LIB-02 | **库导出**：分组/整库 → zip + `manifest.yaml`（逐文件 SHA256） | LIB-01 | M | 导出包解压自洽（YAML + shots/ + tpl/）；manifest 校验失败可复现；重复导出同内容哈希稳定 |
-| [ ] | LIB-03 | **库导入**：id 冲突整包重映射 + 跨元素引用同步修正 | LIB-02 | M | 目标库已有同 id 时全部映射到新 id 段，策略链里的 `ref` 与 aliases 同步改写；损坏包拒收；`--conflict` 支持 skip / merge / overwrite |
-| [ ] | LIB-04 | **库运维命令**：`audit` / `tree` / `rename-group` | LIB-01 | S | `audit` 检出截图缺失、模板不存在、空策略链、非法目录；有问题时退出码非 0 |
-| [ ] | CAP-01 | **抓取保存截图**：写入 `shots/tgt_xxx.png` + `capture.screenshot` | B-08 | S | 抓取入库后文件存在、audit 不再报缺失；截图含元素本身（非整页） |
-| [ ] | BR-01 | **`url_pattern` 生效**：定位前校验当前页面 | B-05 | S | 页面不匹配时抛 `ContextMismatch`（新错误类型）而非误点；`strict_url: false` 可关闭 |
-| [ ] | BR-02 | **断线自愈**：`ContextGone` 后自动重连一次 | B-05 | M | 关闭并重启调试 Chrome 后，一次调用内自动恢复；仍失败时报错含"检查 9222 端口 / profile"提示 |
-| [ ] | BR-03 | **`wait` / `assert_that` / `scroll`** | B-05 | S | 三 API 可按 DESIGN §5 签名调用；`wait` 的 appear / disappear / enabled / stable 四种状态均有测试；`assert_that` 失败抛独立错误 |
-| [ ] | BR-04 | **集合增强**：`query().filter()` / `texts(scroll_collect=True)` | B-05 | M | 虚拟滚动列表能收集全量文本；`filter(has_text=)` 先筛后计数；空结果行为明确（返回空集合而非异常） |
-| [ ] | BR-05 | **多标签页 / iframe 指定** | B-05 | M | 可按 title/url 选 tab（默认仍取活动页）；`frame_path` 生效并支持嵌套；跨 frame 元素可点击 |
+| [x] | LIB-01 | **CLI 骨架**：`elementrpa` 入口 + `lib` 子命令组 + 全局 `--project` | B-04 | S | `elementrpa lib list` 可列出库；库不存在时报错含路径与创建提示；`--help` 中文可读 |
+| [x] | LIB-02 | **库导出**：分组/整库 → zip + `manifest.yaml`（逐文件 SHA256） | LIB-01 | M | 导出包解压自洽（YAML + shots/ + tpl/）；manifest 校验失败可复现；重复导出同内容哈希稳定 |
+| [x] | LIB-03 | **库导入**：id 冲突整包重映射 + 跨元素引用同步修正 | LIB-02 | M | 目标库已有同 id 时全部映射到新 id 段，策略链 `ref` 与截图文件名同步改写；损坏包拒收；`--conflict` 支持 skip / merge / overwrite |
+| [x] | LIB-04 | **库运维命令**：`audit` / `tree` / `rename-group` | LIB-01 | S | `audit` 检出截图缺失、空策略链、悬空引用；有问题时退出码非 0；`tree` 显示中文标题 |
+| [x] | LIB-05 | **分组标题**：`_group.yaml` 的 `title` 在库层与 CLI 生效 | B-04 | S | `group_title()` 可读；`elementrpa lib tree` 显示「PoC 验证 (poc)」；GUI 树显示见 UX-03 |
+| [x] | CAP-01 | **抓取保存截图**：写入 `shots/tgt_xxx.png` + `capture.screenshot` | B-08 | S | 抓取入库后文件存在、audit 不再报缺失；截图含元素本身（非整页） |
+| [x] | BR-01 | **`url_pattern` 生效**：定位前校验当前页面 | B-05 | S | 页面不匹配时抛 `ContextMismatch`（新错误类型）而非误点；`strict_url: false` 可关闭 |
+| [x] | BR-02 | **断线自愈**：`ContextGone` 后自动重连一次 | B-05 | M | 关闭并重启调试 Chrome 后，一次调用内自动恢复；仍失败时报错含"检查 9222 端口 / profile"提示 |
+| [x] | BR-03 | **`wait` / `assert_that` / `scroll`** | B-05 | S | 三 API 可按 DESIGN §5 签名调用；`wait` 的 appear / disappear / enabled / disabled / stable 均有测试；`assert_that` 失败抛独立错误 |
+| [x] | BR-04 | **集合增强**：`query().filter()` / `texts(scroll_collect=True)` | B-05 | M | 虚拟滚动列表能收集全量文本；`filter(has_text=)` 先筛后计数；空结果行为明确（返回空集合而非异常） |
+| [x] | BR-05 | **多标签页 / iframe 指定** | B-05 | M | 可按 title/url 选 tab（默认仍取活动页）；`frame_path` 生效并支持嵌套；跨 frame 元素可点击 |
+
+**P0 验收证据（2026-11-30，98 项测试全绿）**
+
+| 任务 | 证据 |
+|------|------|
+| LIB-01/04/05 | `tests/test_cli.py`（9 项：list / tree / audit / rename-group / 缺库退码 2） |
+| LIB-02/03 | `tests/test_export_import.py`（13 项：往返、id 重映射 + 跨元素 ref、截图改名、merge/skip/overwrite、校验和/未列文件/路径穿越拒收） |
+| CAP-01 | `create_target(screenshot=…)` / `attach_screenshot()` 单测 + 选择器抓取流程接入；`rpa.screenshot()` 返回真实 PNG（集成） |
+| BR-01 | `test_url_guard_*`（拦截 / `strict_url:false` / glob） |
+| BR-02 | `test_reconnect_after_driver_close` 复用同一 driver 重新 attach |
+| BR-03 | `test_wait_*` / `test_assert_that_*` / `test_scroll_direction_and_element` |
+| BR-04 | `test_collection_filter`；`test_texts_scroll_collect_virtual_list`（60 行虚拟滚动全量收集） |
+| BR-05 | `test_nested_iframe_locator`（两层 iframe 输入读回）；`test_switch_tab_and_list` |
 
 **实现注记**
 
-- LIB-02/03 是本阶段唯一有"数据正确性"风险的部分：**id 重映射必须在一个事务里完成**
-  （先算映射表 → 改所有引用 → 再落盘），中途失败要回滚整个目录，不能留半套。
-- LIB-04 的 `audit` 已有库层实现（`ElementLibrary.audit()`），CLI 只是包装 +
-  补充"结构漂移"检测（目录名不合规、`tgt_*.yaml` 命名不符）。
-- BR-01 的错误类型要先进 `errors.py` 与 `DESIGN.md §6`，再实现；否则调用方无法区分
-  "没找到" 与 "开错页面"。
-- BR-02 的重连**只重试一次**：无限重连会掩盖真实故障；失败信息必须给出可执行的下一步。
+- LIB-02/03：**id 重映射在一个计划里完成**（先算映射表 → 改所有引用 → 再落盘）；
+  写盘阶段用 `.import-<uuid>/` 暂存 + 原文件备份，失败回滚，校验阶段不产生任何写入。
+- `merge` 是**安全默认**：冲突 id 一律重映射（副本），不覆盖现有元素；`overwrite` 只允许
+  同分组同 id，避免制造重复 id / 重名。与早期设计稿的"merge 按 id 覆盖"不同，理由是不丢数据。
+- BR-01 的错误类型 `ContextMismatch` 与 `AssertionFailed` 已进 `errors.py` 与 DESIGN §6。
+- BR-02 的重连**只重试一次**：无限重连会掩盖真实故障；失败信息保留 CDP 地址与启动脚本提示。
+- BR-05 的 `frame_path` 支持字符串（`>` 分隔）与列表两种写法，逐层 `frame_locator`。
 
 ## 5. P1 · 三库补齐（目标 v0.3.0 / v0.4.0）
 
@@ -186,7 +200,7 @@ B-05 ── PROD-01 ── PROD-02
 | 版本 | 内容 | 门禁 |
 |------|------|------|
 | v0.1.0 | 浏览器基线（已发布） | 62 测试绿 + ruff 干净 + tag |
-| v0.2.0 | P0 全部：CLI / 导入导出 / 截图 / URL 守卫 / 自愈 / wait 等 | P0 勾满；新增测试覆盖导入导出往返（export → import → 元素可用）；CHANGELOG 写明破坏性变更（若有） |
+| v0.2.0 | P0 全部：CLI / 导入导出 / 截图 / URL 守卫 / 自愈 / wait / 集合增强 / iframe（已发布） | P0 勾满；新增测试覆盖导入导出往返（export → import → 元素可用）；CHANGELOG 写明破坏性变更（若有） |
 | v0.3.0 | 桌面 driver + 桌面抓取/验证 + SAP-00 | 真实业务软件实测通过（不是记事本）；SAP-00 有书面结论 |
 | v0.4.0 | 图片 driver + 三库策略链贯通 + SAP driver | 同一流程中三库元素混用跑通；DPI 125%/150% 实测 |
 | v0.5.0 | 流程执行 + 数据驱动 + 报告 | 端到端流程在真实系统跑通并产出报告 |

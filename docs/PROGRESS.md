@@ -23,6 +23,11 @@
 | 2026-11-30 | 推送 Gitee 并**以合并方式**接入远端初始 README（未 force push）；本地分支改名 `master` 对齐远端默认分支 | 用户指定远端地址；远端已有 Initial commit，避免覆盖 |
 | 2026-11-30 | **README 替换为项目说明**（中英双版）：特性、快速开始、最小示例、目录结构、文档索引、路线图、已知限制 | Gitee 模板文案无实际信息 |
 | 2026-11-30 | **待办清单固化为 `docs/ROADMAP.md`**：任务 ID + 勾选框 + 依赖图 + 验收标准 + 版本门禁；待办以 ROADMAP 为准，PROGRESS 只记已完成与决策 | 口头清单无法追踪依赖，也无法判断"做完" |
+| 2026-11-30 | **v0.2.0 完成 P0 全部 11 项**：CLI（6 命令）· 导入导出（manifest+SHA256+id 重映射）· 抓取截图 · URL 守卫 · 断线自愈 · wait/assert/scroll · 集合增强 · 多标签/iframe · 分组标题 | 按 ROADMAP 顺序自主开发；98 项测试全绿 |
+| 2026-11-30 | 导入冲突语义定为 **merge=安全重映射**（不覆盖，冲突 id 全部改新 id + 引用/截图同步改名，同名加 ` (2)`）；`overwrite` 仅同分组同 id | 早期设计稿写"merge 按 id 覆盖"，实现时判断"不丢用户数据"优先；已回写 DESIGN §9.5 |
+| 2026-11-30 | `url_pattern` 守卫**默认开启**（`strict_url: true`），错页抛 `ContextMismatch`；有意跨页可关 | 防止同选择器在错页误点，是安全项而非便利项 |
+| 2026-11-30 | 断线自愈**只重试一次**，失败信息保留 CDP 地址与启动脚本 | 无限重连会掩盖真实故障 |
+| 2026-11-30 | `texts(scroll_collect=True)` 采用**按文本去重**收集 | 虚拟列表无法可靠区分同文本行；逐项操作仍走 `nth(i)`，限制已写入 DESIGN §5.1 |
 
 ## 里程碑
 
@@ -44,6 +49,11 @@
         **XPath 引号安全**（值含引号自动改引号类型 / `concat()`）；示例库 `订单列表`
         （tgt_000007 参数化按钮 / tgt_000009 双参数 / tgt_000010 通配符）；
         `tests/test_render.py` + `tests/test_params_integration.py`（11 项真实页面验证）
+  - [x] **浏览器链路收尾（2026-11-30，P0 / v0.2.0）**：CLI 六命令（`lib` 子命令组）+
+        库导入导出（manifest + SHA256 + id 重映射 + 事务回滚）+ 抓取截图 + `url_pattern`
+        守卫（`ContextMismatch`）+ 断线重连一次 + `wait`/`assert_that`/`scroll` +
+        `query().filter()`/`texts(scroll_collect)` + 多标签 `switch_tab` + `frame_path`；
+        新增 36 项测试（CLI 9 / 导入导出 13 / 浏览器扩展 14）
   - [ ] desktop driver（pywinauto）
   - [ ] image driver（OpenCV）
   - [ ] 编译缓存 `.cache/library.bin`（性能优化项，见 DESIGN.md §9.3）
@@ -105,20 +115,30 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 62 项全绿**（单元 + 真实 Chrome 集成 + GUI 闭环），ruff 0 告警。
-- **变更说明**：`docs/CHANGELOG.md`（2026-11-29 迭代：参数化 / 高亮 2s / ASCII 路径 /
-  对象访问，含破坏性变更迁移步骤与文件级清单）。
-- **版本管理**：git 仓库（默认分支 **`master`**，与 Gitee 远端一致）；基线提交 `03325c5`
-  （tag `v0.1.0`）；已推送至 `https://gitee.com/tanhao3202/element-select.git`
-  （远端 master = `091efe4`，含 Gitee 初始 README 的合并且未强制推送）。
-  `.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
+- **测试总计 98 项全绿**（单元 + 真实 Chrome 集成 + GUI 闭环），ruff 0 告警。
+- **v0.2.0 已完成（2026-11-30）**：P0 全部 11 项（见 ROADMAP §4 验收证据）。
+  - CLI：`elementrpa lib list/tree/audit/export/import/rename-group`（缺库退出码 2，
+    audit 有问题退出码 1）
+  - 库资产化：导出 zip（manifest 逐文件 SHA256）→ 导入（id 冲突整包重映射 +
+    `strategies[].ref` / 截图文件名同步；merge/skip/overwrite；校验失败零写入）
+  - 浏览器健壮性：URL 守卫、断线自愈一次、`wait`/`assert_that`/`scroll`、
+    集合 `filter`/`scroll_collect`、多标签与嵌套 iframe
+  - 抓取入库自动存 `shots/<id>.png`；修复默认分组中文导致保存失败
+    （`browser/抓取` → `browser/grab`）
+- **变更说明**：`docs/CHANGELOG.md`（v0.2.0 章节：CLI / 导入导出 / 守卫 / 自愈 /
+  wait 等，含兼容性说明与文件级清单；v0.1.x 基线段保留在后半部分）。
+- **版本管理**：git 仓库（默认分支 **`master`**，与 Gitee 远端一致）；tag `v0.1.0`
+  （基线 `03325c5`）、`v0.2.0`（P0 完成）；已推送至
+  `https://gitee.com/tanhao3202/element-select.git`（含 Gitee 初始 README 的合并，
+  全程未强制推送）。`.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
 
 ## 下一步
 
 待办与依赖以 **`docs/ROADMAP.md`** 为准，此处只列当前起手顺序：
 
-1. **v0.2.0（P0）**：`LIB-01` CLI 骨架 → `LIB-02/04` 导出与运维命令 → `LIB-03` 导入；
-   并行 `BR-01`（URL 守卫）、`CAP-01`（抓取截图）
-2. **v0.3.0**：`DESK-01/02` 桌面 driver；同时发出 `SAP-00` scripting 开关确认
-3. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通
+1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入（先拿真实业务软件试，别只测记事本）→
+   `DESK-02` desktop driver → `DESK-03/04` 抓取与高亮；同时发 `SAP-00` scripting
+   开关确认函（外部阻塞项，越早越好）
+2. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通；`SAP-01/02`（若 SAP-00 通过）
+3. **v0.5.0**：`RUN-01~05` 流程执行 / 数据驱动 / 报告
 4. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3

@@ -2,7 +2,9 @@
 
 from elementrpa.core.errors import (
     ActionFailed,
+    AssertionFailed,
     ContextGone,
+    ContextMismatch,
     DuplicateName,
     ElementRPAError,
     EnvironmentMismatch,
@@ -33,9 +35,11 @@ from elementrpa.core.result import ActionResult
 __all__ = [
     "ActionFailed",
     "ActionResult",
+    "AssertionFailed",
     "BrowserContext",
     "Capture",
     "ContextGone",
+    "ContextMismatch",
     "DuplicateName",
     "ElementRPAError",
     "Engine",

@@ -65,6 +65,37 @@ class ContextGone(ElementRPAError):
     """The window / tab / session the target lives in disappeared."""
 
 
+class ContextMismatch(ElementRPAError):
+    """The active page is not the one the target was captured on.
+
+    Raised when a target declares ``context.url_pattern`` and the current tab
+    does not fall inside that scope. Acting anyway would click whatever happens
+    to sit at the same selector on a different page (DESIGN.md §2).
+    """
+
+    def __init__(self, target_name: str, expected: str, actual: str) -> None:
+        super().__init__(
+            f"target {target_name!r} belongs to {expected!r}, "
+            f"but the active page is {actual!r}\n"
+            "  → switch to the right page, update context.url_pattern, "
+            "or set context.strict_url: false to disable the guard"
+        )
+        self.target_name = target_name
+        self.expected = expected
+        self.actual = actual
+
+
+class AssertionFailed(ElementRPAError):
+    """A ``wait`` / ``assert_that`` condition did not hold before the timeout."""
+
+    def __init__(self, target_name: str, condition: str, detail: str) -> None:
+        super().__init__(
+            f"assertion failed for {target_name!r}: {condition}\n  {detail}"
+        )
+        self.target_name = target_name
+        self.condition = condition
+
+
 class ActionFailed(ElementRPAError):
     """The element was located but the action could not be performed."""
 

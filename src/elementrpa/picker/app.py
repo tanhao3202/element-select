@@ -923,7 +923,7 @@ class ElementPickerApp:
                 parts = key.split("/")
                 if parts[0] == "browser" and len(parts) > 2:
                     groups.add("/".join(parts[:-1]))
-        groups.add("browser/抓取")
+        groups.add("browser/grab")
         return sorted(groups)
 
     def _suggest_group(self) -> str:
@@ -931,7 +931,7 @@ class ElementPickerApp:
             parts = self.current_ref.split("/")
             if len(parts) > 2:
                 return "/".join(parts[:-1])
-        return "browser/抓取"
+        return "browser/grab"
 
     def _save_grabbed(
         self, name: str, group: str, expect_value: str, strategies: list[dict[str, Any]]
@@ -964,8 +964,17 @@ class ElementPickerApp:
             strategies=[Strategy(**item) for item in strategies],
         )
 
+        # Capture the element itself before writing: the screenshot is what makes
+        # a broken selector diagnosable later (roadmap CAP-01).
+        shot: bytes | None = None
+        if self._driver is not None:
+            try:
+                shot = self._driver.screenshot(target, timeout_ms=3000)
+            except ElementRPAError:
+                shot = None
+
         try:
-            created = self.library.create_target(group, target)
+            created = self.library.create_target(group, target, screenshot=shot)
         except ElementRPAError as exc:
             messagebox.showerror("保存失败", str(exc), parent=self.root)
             self._set_status("保存失败", "error")
@@ -974,8 +983,10 @@ class ElementPickerApp:
         ref = f"{group.strip('/')}/{created.name}"
         self._refresh_tree()
         self._select_ref(ref)
+        shot_note = "，已存截图" if shot else "，截图失败（元素仍可用）"
         self._set_status(
-            f"已入库：{created.name}（{len(created.strategies)} 条策略 · id={created.id}）",
+            f"已入库：{created.name}（{len(created.strategies)} 条策略 · "
+            f"id={created.id}{shot_note}）",
             "ok",
         )
 

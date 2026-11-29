@@ -34,6 +34,7 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
   "kind": "browser",
   "context": {
     "url_pattern": "https://erp.example.com/login*",
+    "strict_url": true,
     "frame_path": null,
     "shadow_host_path": null
   },
@@ -55,9 +56,14 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
 
 - **selector 引擎顺序即优先级**：role/text 语义化、最抗 DOM 重构；css/xpath 兜底；
   最后可挂图片策略（引用图片库 target id）形成跨库降级。
-- **url_pattern 限定作用域**：防止同名 selector 在错误页面误命中（安全域校验）。
-- **iframe / shadow DOM 穿透**：Playwright 原生支持，schema 需保留 frame_path 与
-  shadow_host_path 字段（多数场景为 null）。
+- **url_pattern 限定作用域（v0.2.0 已生效）**：定位前校验当前页；不匹配抛
+  `ContextMismatch`（**不降级、不误点**）。匹配规则：含 `*` / `?` 按 glob 全串匹配，
+  否则以 `scheme://host/path` 为前缀域（`/orders` 覆盖 `/orders/42?tab=1`）。
+  有意跨页的元素设 `strict_url: false` 关闭守卫。
+- **iframe 穿透（v0.2.0 已实现）**：`frame_path` 是从外到内的选择器列表；字符串用
+  `>` 分隔（`"#outer > iframe.inner"`），列表形式等价。driver 逐层 `frame_locator`，
+  无需 `switch_to_frame`。
+- **shadow_host_path** 字段保留（尚未强制校验）。
 - **assertions 声明前置条件**：action 执行前统一校验，避免"点了但控件 disabled"的假成功。
 
 ## 3. 桌面元素库 schema（kind = desktop）
@@ -146,13 +152,15 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
 ## 5. Action 语义层接口契约（伪签名）
 
 ```
-click(target, *, button="left", double=False, timeout=10s) -> ActionResult
-input(target, text, *, mode="clipboard"|"keyboard", clear=True, timeout=10s) -> ActionResult
-read(target, *, timeout=10s) -> str
-wait(target, *, state="appear"|"disappear"|"enabled"|"stable", timeout=30s) -> None
-assert_that(target, condition, *, timeout=10s) -> None
-scroll(target_or_direction, amount) -> None
-query(target, *, filter=None) -> ElementCollection        # 集合查询（见 §5.1）
+click(target, *, button="left", double=False, timeout=10s, params=None) -> ActionResult
+input(target, text, *, mode="clipboard"|"keyboard", clear=True, timeout=10s, params=None) -> ActionResult
+read(target, *, timeout=10s, params=None) -> str
+wait(target, *, state="appear"|"disappear"|"enabled"|"disabled"|"stable", timeout=30s, params=None) -> None
+assert_that(target, condition, *, value=None, timeout=10s, params=None) -> None
+scroll(target_or_direction, amount=500) -> None
+query(target, *, timeout=10s, params=None) -> ElementCollection   # 集合查询（见 §5.1）
+screenshot(target, *, timeout=10s) -> bytes                       # 元素截图（抓取溯源）
+switch_tab(*, title=None, url=None, index=None) -> None           # 多标签页
 ```
 
 ### 5.1 集合型元素与循环操作（多目标场景）
@@ -167,10 +175,16 @@ RPA 高频需求（表格逐行处理、列表逐个点击）需要「先取列�
 ElementCollection:
     count() -> int                 # 当前匹配数（每次实时查询）
     nth(i) -> Handle               # 每次按最新 DOM 重新 resolve（防 stale）
-    iter() -> Iterator[Handle]     # 逐项惰性产出
-    texts() -> list[str]           # 批量读取（浏览器 driver 走 all_inner_texts，一次往返）
-    filter(**kwargs) -> ElementCollection
+    iter(mutation_safe=False)      # 逐项惰性产出；True 时反向遍历防索引漂移
+    texts(scroll_collect=False)    # 批量读取；True 时滚动收集虚拟列表全量文本
+    filter(has_text=None, has_not_text=None) -> ElementCollection
 ```
+
+- **`assert_that` 支持的 condition**：`exists` / `not_exists` / `visible` / `hidden` /
+  `enabled` / `disabled` / `text_contains` / `text_equals` / `value_equals` /
+  `count` / `count_at_least`（轮询至超时，失败抛 `AssertionFailed`）。
+- **`texts(scroll_collect=True)` 的已知限制**：按文本去重，完全相同的两行会合并为一条；
+  这也是它只作为"批量读取快路径"、不替代逐项 `nth(i)` 的原因。
 
 - **循环安全模式（写入设计，driver 实现须遵守）**：
   - 边遍历边删除场景：禁止用 `range(count)` 正序索引（删除会致索引漂移）；
@@ -559,8 +573,17 @@ elementrpa lib list / tree / rename / move / new-group
 - **id 重映射（导入的关键设计）**：导入时检测与目标库 id 冲突 → 整包 id 映射到
   新 id 段，并**同步更新包内跨元素引用**（如浏览器元素策略链中的
   `{engine: "image", ref: "tgt_xxx"}` 及 aliases）→ 导入后引用关系无损。
-- **重复导入防护**：默认拒绝覆盖同名分组，`conflict="merge|skip|overwrite"`
-  可选合并策略（merge 按 id 去重，内容以新包为准）。
+- **冲突策略（v0.2.0 实现）**：
+  - `merge`（默认，安全）：与目标库冲突的 id **整包重映射**到新 id 段，包内
+    `strategies[].ref`、`capture.screenshot` 文件名同步改写；同名元素自动追加
+    ` (2)` 后缀。**不丢任何已有数据**，重复导入得到一份副本。
+  - `skip`：id 或同名冲突的元素跳过，其余按原 id 导入；全部跳过时返回"0 导入 / N 跳过"
+    而非报错。
+  - `overwrite`：**仅同一分组内同 id** 直接覆盖（保留 id 与文件位置）；id 存在于其他分组
+    或同名不同 id 时报错并提示改用 merge——避免制造重复 id / 重名。
+- **导入事务性**：先校验 manifest + 全部 SHA256 与文件清单（多/少文件都拒收），再在
+  `library/.import-<uuid>/` 暂存，逐文件 `os.replace` 并备份原文件；写盘失败回滚新建文件、
+  恢复备份。校验阶段失败不产生任何写入。
 - **capture 环境随包迁移**：采集时间 / DPI / 应用版本等溯源信息一并带走。
 
 ## 10. GUI 元素选择器（ElementPicker）
@@ -643,6 +666,9 @@ elementrpa lib list / tree / rename / move / new-group
 3. GUI 弹出候选策略表：每个候选**实时显示匹配数**（count()），按匹配数与引擎
    优先级排序，用户勾选要保存的策略 → 组成策略链
 4. 命名 + 选分组 → 保存为 `tgt_*.yaml`（capture 环境自动补全）→ 树即时刷新
+5. **元素截图落盘（v0.2.0 已实现）**：入库前按候选策略定位并 `locator.screenshot()`，
+   写入 `<分组>/shots/<id>.png`，`capture.screenshot` 指向相对路径；截图失败不阻断入库，
+   `audit()` 会把它列为待补项。
 
 桌面抓取：鼠标位置 → `ElementFromPoint`（UIA）→ hover 红框 → 点选 → dump
 AutomationId / Name / ClassName / 控件路径为候选策略。图片抓取：框选屏幕区域 →

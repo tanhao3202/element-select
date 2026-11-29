@@ -1,4 +1,214 @@
-# 变更说明 · 2026-11-29
+# 变更说明
+
+## v0.2.0 · 2026-11-30 — 库资产化与浏览器链路收尾
+
+**范围**：路线图 P0 全部 11 项（LIB-01~05 / CAP-01 / BR-01~05）。
+**主题**：CLI 与库导入导出 · 抓取截图 · URL 守卫 · 断线自愈 · `wait`/`assert_that`/`scroll` ·
+集合增强 · 多标签与 iframe。
+**验证**：`98 passed`（单元 + 真实 Chrome 集成 + GUI），`ruff` 0 告警。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | CLI：`elementrpa lib list/tree/audit/export/import/rename-group` | 新功能 | 否 |
+| B | 库导出/导入：zip + `manifest.yaml`（SHA256）+ id 重映射 | 新功能 | 否 |
+| C | 抓取时保存元素截图（`shots/<id>.png` + `capture.screenshot`） | 新功能 | 否（字段早已存在） |
+| D | `url_pattern` 真正生效，错页抛 `ContextMismatch` | **行为收紧** | **是**（见 §2） |
+| E | `ContextGone` 后自动重连一次 | 行为变更 | 否 |
+| F | `wait` / `assert_that` / `scroll` 落地 | 新功能 | 否 |
+| G | 集合增强：`query().filter()` / `texts(scroll_collect=True)` | 新功能 | 否 |
+| H | 多标签 `switch_tab()` / iframe `frame_path` 生效 | 新功能 | 否 |
+| I | 分组标题：`_group.yaml.title` 在库层与 CLI `tree` 生效 | 新功能 | 否 |
+| J | 修复选择器抓取默认分组为中文导致保存必然失败 | 修复 | 否 |
+
+### 2. 兼容性说明（只有 D 需要注意）
+
+带 `context.url_pattern` 的元素，**现在会在定位前校验当前页面**；不匹配直接抛
+`ContextMismatch`，而不是继续尝试策略链（旧行为可能误点同选择器的别页元素）。
+
+三种处理方式：
+
+```python
+# 1) 切到正确的标签页（推荐）
+rpa.switch_tab(url="erp.example.com/orders")
+rpa.click("browser/erp/orders/编辑按钮")
+
+# 2) 修正元素记录的 url_pattern
+# 3) 有意跨页的元素，关闭守卫
+```
+
+```yaml
+context:
+  url_pattern: "https://erp.example.com/orders"
+  strict_url: false
+```
+
+匹配规则：含 `*` / `?` 按 glob 全串匹配；否则以 `scheme://host/path` 为前缀域
+（`/orders` 覆盖 `/orders/42?tab=1`，不含查询串）。
+
+其余均为增量：库格式、YAML schema、现有 API 签名不变。
+
+### 3. 功能明细
+
+#### 3.1 CLI（`elementrpa`）
+
+```
+elementrpa --project D:\proj lib list [group] [--json]
+elementrpa --project D:\proj lib tree [group]
+elementrpa --project D:\proj lib audit
+elementrpa --project D:\proj lib export browser/poc/orders -o orders.zip
+elementrpa --project D:\proj lib import orders.zip --group browser/shared/orders
+elementrpa --project D:\proj lib rename-group browser/poc/login browser/poc/signin
+```
+
+- 全局 `--project` 接受项目根或 `library/` 自身；缺库时退出码 **2** 并给出创建提示。
+- `audit` 有问题时退出码 **1**（可用于 CI 门禁）。
+- `tree` 显示 `中文标题 (ascii目录名)`；`list --json` 便于脚本消费。
+
+#### 3.2 导出包结构
+
+```
+orders.zip
+├── manifest.yaml            # format / version / root / created_at / target_count / files[]
+└── payload/
+    └── browser/poc/orders/
+        ├── _group.yaml
+        ├── tgt_000007.yaml
+        └── shots/tgt_000007.png
+```
+
+`manifest.yaml` 逐文件记录 `sha256` 与 `size`；导入时**先全量校验再写盘**——校验和、
+文件清单多/少、路径穿越（`..`、绝对路径、反斜杠）任一不通过即整包拒收。
+
+#### 3.3 导入语义
+
+| 模式 | id 冲突 | 同名冲突 | 适用 |
+|------|------|------|------|
+| `merge`（默认） | 整包重映射到新 id 段，`strategies[].ref` 与 `shots/<id>.png` 同步改名 | 追加 ` (2)` 后缀 | 安全复制，不丢数据 |
+| `skip` | 跳过该元素 | 跳过 | 只补齐缺失元素 |
+| `overwrite` | 同分组同 id 直接覆盖；跨分组同 id 报错 | 不同 id 报错 | 更新自己维护的分组 |
+
+写盘使用 `library/.import-<uuid>/` 暂存 + 原文件备份，失败回滚；校验阶段零写入。
+
+#### 3.4 抓取截图（CAP-01）
+
+入库前按候选策略定位并截图，写入 `<分组>/shots/<新id>.png`，`capture.screenshot` 指向
+相对路径。截图失败不阻断入库，但 `audit` 会列为待补项。
+
+#### 3.5 断线自愈（BR-02）
+
+`locate` 内捕获 `ContextGone` → `close` + `connect` **重试一次** → 仍失败则抛出，
+错误信息保留 CDP 地址与 `start_chrome_debug.bat` 提示。不做无限重连，避免掩盖故障。
+
+#### 3.6 `wait` / `assert_that` / `scroll`
+
+```python
+rpa.wait("browser/erp/list/加载完成", state="appear", timeout_ms=30_000)
+rpa.wait("browser/erp/list/加载中", state="disappear")
+rpa.assert_that("browser/erp/list/订单行", "count_at_least", value=1)
+rpa.assert_that("browser/erp/list/保存按钮", "enabled")
+rpa.scroll("down", 600)                       # 滚轮
+rpa.scroll("browser/erp/list/第20行")          # 滚动到元素可见
+```
+
+`assert_that` 支持：`exists` / `not_exists` / `visible` / `hidden` / `enabled` /
+`disabled` / `text_contains` / `text_equals` / `value_equals` / `count` /
+`count_at_least`；超时抛 `AssertionFailed`（与 `LocateTimeout` 区分）。
+
+#### 3.7 集合增强
+
+```python
+rows = rpa.query("browser/erp/list/订单行")
+pending = rows.filter(has_text="待处理")
+for handle in pending.iter(mutation_safe=True):
+    rpa.click(handle)
+
+texts = rows.texts(scroll_collect=True)   # 虚拟滚动：滚动收集
+```
+
+`scroll_collect` 会滚动最近的滚动容器（无则滚窗口），按文本去重——**完全相同的两行会
+合并**，这是该快路径的已知限制，逐项处理仍用 `nth(i)`。
+
+#### 3.8 多标签与 iframe
+
+```python
+rpa.switch_tab(url="dynamic_page")          # 或 title= / index=
+rpa.click("browser/erp/list/编辑")
+```
+
+```yaml
+context:
+  frame_path: "#outer > iframe.inner"       # 或 ["#outer", "iframe.inner"]
+```
+
+逐层 `frame_locator`，支持嵌套，无需 `switch_to_frame`。
+
+### 4. 文件级变更
+
+**新增**
+
+| 文件 | 内容 |
+|------|------|
+| `src/elementrpa/cli.py` | typer CLI：6 个 `lib` 子命令 |
+| `src/elementrpa/paths.py` | 项目根 ↔ `library/` 解析（API/CLI 共用） |
+| `tests/test_cli.py` | 9 项：list/tree/audit/export/import/skip/损坏包/rename/缺库 |
+| `tests/test_export_import.py` | 13 项：往返、重映射+跨元素引用、截图改名、三种冲突、校验和/路径/清单拒收 |
+| `tests/test_browser_extras.py` | 14 项：URL 守卫、wait/assert、filter、虚拟滚动、嵌套 iframe、多标签、重连、截图、scroll |
+| `poc/browser_poc/virtual_list.html` | 60 行虚拟滚动测试页 |
+| `poc/browser_poc/frame_page.html` / `outer_frame.html` / `inner_frame.html` | 两层 iframe 测试页 |
+
+**修改**
+
+| 文件 | 变更 |
+|------|------|
+| `library/library.py` | `export` / `import_` / `ImportResult` / `group_title` / `rename_group` / `create_target(screenshot=)` / `attach_screenshot` / `ref_of` |
+| `drivers/browser.py` | URL 守卫、重连、`use_tab`/`tabs`、`frame_path`、`wait`/`assert_that`/`scroll`/`screenshot`、`filter`/`scroll_collect` |
+| `actions/api.py` | 门面新增 `wait`/`assert_that`/`scroll`/`screenshot`/`switch_tab`/`tabs`；`ElementProxy` 同步 |
+| `core/errors.py` | `ContextMismatch`、`AssertionFailed`（并补回误删的 `ActionFailed`） |
+| `core/models.py` | `BrowserContext.strict_url`、`frame_path: str \| list[str]`、`frame_selectors` |
+| `picker/app.py` | 抓取入库写截图；默认分组 `browser/抓取` → `browser/grab`（原值违反 ASCII 规则，保存必失败） |
+| `pyproject.toml` | `elementrpa` 入口；版本 0.2.0 |
+
+### 5. 验证结果
+
+```
+$ uv run pytest -q
+98 passed in 40.77s
+
+$ uvx ruff check src tests examples poc
+All checks passed!
+```
+
+关键实测：
+
+- 虚拟滚动：初始仅渲染 13 行 → `texts(scroll_collect=True)` 收集 **60/60**；
+- 嵌套 iframe：`frame_path=["#outer", "#inner"]` 输入后读回「帧内文本」；
+- URL 守卫：在 `dynamic_page.html` 上点 `test_page.html` 的元素 → `ContextMismatch`；
+- 导入重映射：5 个元素 id 全部改名，`strategies[].ref` 与截图文件名同步，`audit` 干净。
+
+### 6. 已知限制
+
+1. BR-02 的"杀掉 Chrome 再启动"场景**未自动化**（会中断用户浏览器），当前测试覆盖
+   `close() → locate()` 的重连路径；建议发布前手工做一次重启验证。
+2. `texts(scroll_collect=True)` 按文本去重，完全相同的行会合并。
+3. `overwrite` 只允许同分组同 id；跨分组同 id 会报错，请用 `merge`。
+4. 桌面 / 图片 driver 仍未实现（v0.3.0 / v0.4.0），对应元素只能存储、不能执行。
+5. `frame_path` 只接受 CSS 选择器；xpath 定位 iframe 需自行转成 CSS 或等后续扩展。
+
+### 7. 升级步骤
+
+```bash
+uv sync                                  # 注册新的 elementrpa 命令
+uv run elementrpa lib audit              # 确认库健康
+uv run elementrpa lib list               # 确认元素可读
+```
+
+无需迁移库文件；旧元素如因 URL 守卫失败，按 §2 处理。
+
+---
+
+## v0.1.x · 2026-11-29（浏览器基线）
 
 **范围**：浏览器元素库从"能跑通"推进到"可日常使用"的第三轮迭代。
 **主题**：参数化定位 · 验证高亮 `2s` 自动消失 · 存储路径 ASCII 化 · 对象式访问 API。
@@ -6,7 +216,7 @@
 
 ---
 
-## 1. 概览
+### 1. 概览
 
 | # | 变更 | 类型 | 是否破坏兼容 |
 |---|------|------|------|
@@ -19,9 +229,9 @@
 
 ---
 
-## 2. 破坏性变更与迁移（升级前必读）
+### 2. 破坏性变更与迁移（升级前必读）
 
-### 2.1 分组目录必须是 ASCII
+#### 2.1 分组目录必须是 ASCII
 
 - 规则：目录名匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；元素文件名固定 `tgt_NNNNNN.yaml`。
 - 校验点：库扫描（`_load_file`）、`create_target`、GUI「新建分组」。
@@ -40,14 +250,14 @@ library/browser/poc/                 # 目录：ASCII
 └── orders/
 ```
 
-### 2.2 引用字符串中的分组段变为 ASCII
+#### 2.2 引用字符串中的分组段变为 ASCII
 
 ```diff
 - rpa.click("browser/采购系统/登录页/登录按钮")
 + rpa.click("browser/purchase/login/登录按钮")      # 分组 ASCII，元素名仍可中文
 ```
 
-### 2.3 迁移步骤
+#### 2.3 迁移步骤
 
 ```bash
 # 1) 目录改名（示例）
@@ -70,9 +280,9 @@ uv run elementrpa-picker --project .
 
 ---
 
-## 3. 功能变更明细
+### 3. 功能变更明细
 
-### 3.1 参数化定位（A）
+#### 3.1 参数化定位（A）
 
 **数据结构**（`core/models.py`）
 
@@ -133,7 +343,7 @@ rpa.read("browser/poc/orders/订单行-按客户与状态",
 **GUI**：详情面板新增「参数试值」区——按 `params` 声明生成输入框；编辑稿里出现但未声明的
 占位符也会列出（标注"保存时自动登记"），保存时自动补 `ParamSpec`。
 
-### 3.2 验证高亮改为 2 秒自动消失（B）
+#### 3.2 验证高亮改为 2 秒自动消失（B）
 
 - `HIGHLIGHT_MS = 2000`（`picker/app.py`）；`highlight()` 后 `root.after` 调
   `locator.hide_highlight()`。
@@ -142,7 +352,7 @@ rpa.read("browser/poc/orders/订单行-按客户与状态",
 - 原因：Playwright 的高亮走 **CDP Overlay**（不是 DOM 节点），不主动 `hide_highlight()`
   会一直停在页面上。
 
-### 3.3 对象式访问（D）
+#### 3.3 对象式访问（D）
 
 ```python
 # 形态一：路径字符串（不变）
@@ -170,9 +380,9 @@ rpa.click(rpa.lib.get("tgt_000001"))
 
 ---
 
-## 4. 文件级变更
+### 4. 文件级变更
 
-### 新增
+#### 新增
 
 | 文件 | 说明 |
 |------|------|
@@ -190,7 +400,7 @@ rpa.click(rpa.lib.get("tgt_000001"))
 | `examples/params_quickstart.py` | 参数化端到端示例 |
 | `docs/CHANGELOG.md` | 本文 |
 
-### 修改
+#### 修改
 
 | 文件 | 变更 |
 |------|------|
@@ -215,7 +425,7 @@ rpa.click(rpa.lib.get("tgt_000001"))
 
 ---
 
-## 5. 验证结果
+### 5. 验证结果
 
 ```bash
 uv run pytest -q
@@ -236,7 +446,7 @@ GUI 实测状态栏：`验证通过：匹配 1 个 · 命中策略 #0 (xpath) ·
 
 ---
 
-## 6. 已知限制
+### 6. 已知限制
 
 1. `css` / `xpath` 不支持 `match`；浏览器无 XPath 2.0 的 `matches()`。
 2. 结构化重写策略链时，**紧贴 `strategies:` 的 YAML 注释可能丢失**（ruamel 能力边界）；
@@ -248,7 +458,7 @@ GUI 实测状态栏：`验证通过：匹配 1 个 · 命中策略 #0 (xpath) ·
 
 ---
 
-## 7. 后续建议
+### 7. 后续建议
 
 - `elementrpa lib` CLI（`export/import/audit/list/tree/rename-group`）——目前这些能力只有库层
   方法与 GUI 入口，缺命令行通道。

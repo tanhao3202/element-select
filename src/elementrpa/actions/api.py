@@ -19,6 +19,7 @@ from elementrpa.drivers.browser import (
     BrowserHandle,
 )
 from elementrpa.library.library import ElementLibrary, GroupView
+from elementrpa.paths import resolve_library_root
 
 
 class ElementProxy:
@@ -73,27 +74,25 @@ class ElementProxy:
         """Return a lazy collection (see :meth:`RPA.query`)."""
         return self._rpa.query(self._target, **kwargs)
 
+    def wait(self, state: str = "appear", **kwargs: Any) -> None:
+        """Wait for a state (see :meth:`RPA.wait`)."""
+        return self._rpa.wait(self._target, state=state, **kwargs)
+
+    def assert_that(self, condition: str, **kwargs: Any) -> None:
+        """Assert a condition (see :meth:`RPA.assert_that`)."""
+        return self._rpa.assert_that(self._target, condition, **kwargs)
+
+    def screenshot(self, **kwargs: Any) -> bytes:
+        """Capture the element as PNG (see :meth:`RPA.screenshot`)."""
+        return self._rpa.screenshot(self._target, **kwargs)
+
+    def scroll(self, amount: int = 500) -> None:
+        """Bring this element into view and scroll by ``amount`` (see :meth:`RPA.scroll`)."""
+        self._rpa.scroll(self._target, amount)
+
     def bind(self, **params: Any) -> ElementProxy:
         """Return a copy with ``{{name}}`` parameters pre-filled."""
         return ElementProxy(self._rpa, render_target(self._target, params))
-
-
-def _resolve_library_root(base: Path) -> Path:
-    """Resolve the actual ``library/`` directory from a project root.
-
-    Args:
-        base: Project root, or the ``library`` directory itself.
-
-    Returns:
-        The path to the library directory (existence is validated by
-        :class:`ElementLibrary`).
-    """
-    candidate = base / "library"
-    if candidate.is_dir():
-        return candidate
-    if base.name == "library" and base.is_dir():
-        return base
-    return candidate
 
 
 class RPA:
@@ -119,7 +118,7 @@ class RPA:
         cdp_url: str = DEFAULT_CDP_URL,
     ) -> None:
         base = Path(project_root) if project_root is not None else Path.cwd()
-        self.lib = ElementLibrary(_resolve_library_root(base))
+        self.lib = ElementLibrary(resolve_library_root(base))
         self._driver = BrowserDriver(cdp_url)
         self.cdp_url = cdp_url
 
@@ -270,6 +269,82 @@ class RPA:
         if isinstance(resolved, BrowserHandle):
             raise TypeError("query() expects a library target, not a resolved handle")
         return self.browser.query(resolved, timeout_ms=timeout_ms, params=params)
+
+    def wait(
+        self,
+        target: Any,
+        *,
+        state: str = "appear",
+        timeout_ms: int | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        """Wait until a target appears / disappears / is enabled / is stable."""
+        self.browser.wait(
+            self._to_target(target), state=state, timeout_ms=timeout_ms, params=params
+        )
+
+    def assert_that(
+        self,
+        target: Any,
+        condition: str,
+        *,
+        value: Any | None = None,
+        timeout_ms: int | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        """Assert a condition on a target (``exists`` / ``visible`` / ``count`` …)."""
+        self.browser.assert_that(
+            self._to_target(target),
+            condition,
+            value=value,
+            timeout_ms=timeout_ms,
+            params=params,
+        )
+
+    def scroll(self, target_or_direction: Any, amount: int = 500) -> None:
+        """Scroll the page (``"down"``) or bring an element into view."""
+        if isinstance(target_or_direction, str) and target_or_direction.lower() in (
+            "up",
+            "down",
+            "left",
+            "right",
+        ):
+            self.browser.scroll(target_or_direction, amount)
+            return
+        self.browser.scroll(self._to_target(target_or_direction), amount)
+
+    def screenshot(
+        self,
+        target: Any,
+        *,
+        timeout_ms: int | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> bytes:
+        """Capture a target as PNG bytes (used by the picker's grab flow)."""
+        return self.browser.screenshot(
+            self._resolve(target), timeout_ms=timeout_ms, params=params
+        )
+
+    def switch_tab(
+        self,
+        *,
+        title: str | None = None,
+        url: str | None = None,
+        index: int | None = None,
+    ) -> None:
+        """Select the tab later actions operate on."""
+        self.browser.use_tab(title=title, url=url, index=index)
+
+    def tabs(self) -> list[dict[str, str]]:
+        """Describe the open tabs (title + url)."""
+        return self.browser.tabs()
+
+    def _to_target(self, target: Any) -> Target:
+        """Resolve a reference that must be a library target (not a handle)."""
+        resolved = self._resolve(target)
+        if isinstance(resolved, BrowserHandle):
+            raise TypeError("this action needs a library target, not a resolved handle")
+        return resolved
 
     def goto(self, url: str) -> None:
         """Navigate the active tab."""

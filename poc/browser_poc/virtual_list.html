@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>虚拟滚动列表 - elementRPA PoC</title>
+  <style>
+    body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; padding: 24px; }
+    #list { height: 240px; overflow-y: auto; border: 1px solid #d0d7de; border-radius: 6px; width: 360px; }
+    .vrow { padding: 8px 12px; border-bottom: 1px solid #eaeef2; }
+    .vrow:nth-child(odd) { background: #f6f8fa; }
+    .hint { color: #57606a; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>虚拟滚动列表</h1>
+  <p class="hint">容器只渲染可视区域内的行，用于验证 texts(scroll_collect=True) 能否收集全量。</p>
+  <div id="list" role="list" aria-label="虚拟列表"></div>
+  <p>共 <strong id="total">0</strong> 行</p>
+  <script>
+    const TOTAL = 60;
+    const list = document.getElementById('list');
+    const rowHeight = 37;
+    const buffer = 6;
+    let rendered = new Set();
+
+    function render() {
+      const first = Math.max(0, Math.floor(list.scrollTop / rowHeight) - buffer);
+      const last = Math.min(TOTAL, Math.ceil((list.scrollTop + list.clientHeight) / rowHeight) + buffer);
+      for (let i = first; i < last; i += 1) {
+        if (rendered.has(i)) continue;
+        const row = document.createElement('div');
+        row.className = 'vrow';
+        row.setAttribute('role', 'listitem');
+        row.textContent = 'Item ' + String(i + 1).padStart(2, '0');
+        row.style.position = 'absolute';
+        row.style.top = (i * rowHeight) + 'px';
+        row.style.left = '0';
+        row.style.right = '0';
+        list.appendChild(row);
+        rendered.add(i);
+      }
+    }
+
+    const spacer = document.createElement('div');
+    spacer.style.height = (TOTAL * rowHeight) + 'px';
+    spacer.style.position = 'relative';
+    list.appendChild(spacer);
+    list.style.position = 'relative';
+    document.getElementById('total').textContent = TOTAL;
+
+    // Recycle rows: keep the DOM small, like a real virtual list.
+    list.addEventListener('scroll', () => {
+      const first = Math.floor(list.scrollTop / rowHeight) - buffer;
+      if (first > buffer * 2) {
+        list.querySelectorAll('.vrow').forEach((node) => node.remove());
+        rendered = new Set();
+      }
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>

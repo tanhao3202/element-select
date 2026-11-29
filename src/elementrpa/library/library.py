@@ -19,11 +19,18 @@ Reference forms (DESIGN.md §9.2)::
 
 from __future__ import annotations
 
+import hashlib
 import io
+import os
 import re
+import shutil
+import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from pathlib import Path
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedSeq
@@ -36,6 +43,41 @@ TARGET_GLOB = "tgt_*.yaml"
 
 #: Directory segments must be ASCII and shell/git friendly.
 GROUP_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+#: Export archive format markers (DESIGN.md §9.5).
+EXPORT_FORMAT = "elementrpa-library"
+EXPORT_FORMAT_VERSION = 1
+CONFLICT_MODES = ("merge", "skip", "overwrite")
+
+
+@dataclass
+class ImportResult:
+    """Summary of one :meth:`ElementLibrary.import_` call."""
+
+    archive: Path
+    root: str
+    imported: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    id_map: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def remapped(self) -> int:
+        """Number of ids that had to be reassigned (merge / collision)."""
+        return sum(1 for old, new in self.id_map.items() if old != new)
+
+    def __len__(self) -> int:
+        return len(self.imported)
+
+
+@dataclass
+class _PlannedTarget:
+    """One target scheduled for import (before anything is written)."""
+
+    raw: Any
+    old_id: str
+    new_id: str
+    name: str
+    dest_group: str
 
 
 class ElementLibrary:
@@ -55,7 +97,11 @@ class ElementLibrary:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
         if not self.root.is_dir():
-            raise LibraryError(f"library root does not exist: {self.root}")
+            raise LibraryError(
+                f"library root does not exist: {self.root}\n"
+                "  → create it and add browser/ desktop/ image/ groups "
+                "(or run: elementrpa lib --help)"
+            )
 
         self._yaml = YAML()
         self._yaml.preserve_quotes = True
@@ -271,6 +317,76 @@ class ElementLibrary:
             if ref.startswith(base + "/")
         ]
 
+    def group_title(self, prefix: str) -> str | None:
+        """Return the human-readable title declared in ``<prefix>/_group.yaml``.
+
+        Directory names are ASCII by rule, so the Chinese label lives in the
+        optional ``title`` field next to the group (DESIGN.md §9.1).
+
+        Args:
+            prefix: Group path such as ``"browser/poc/login"``.
+
+        Returns:
+            The title, or ``None`` when the file is absent / has no title.
+        """
+        parts = [part for part in prefix.strip("/").split("/") if part]
+        if not parts:
+            return None
+        path = self.root.joinpath(*parts) / "_group.yaml"
+        if not path.is_file():
+            return None
+        try:
+            data = self._yaml.load(path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001 - a broken title must not break the tree
+            return None
+        title = data.get("title") if isinstance(data, Mapping) else None
+        return str(title).strip() or None if title is not None else None
+
+    def rename_group(self, old: str, new: str) -> Path:
+        """Rename (move) a group directory, keeping its targets and assets.
+
+        References are derived from the directory path, and cross-element
+        references use ids, so nothing else needs rewriting.
+
+        Args:
+            old: Existing group path (``browser/poc/login``).
+            new: New group path, same kind, must not exist.
+
+        Returns:
+            The new directory path.
+
+        Raises:
+            LibraryError: On invalid paths, kind mismatch, existing target,
+                or when moving a group into itself.
+        """
+        old_parts = self.check_group_path(old)
+        new_parts = self.check_group_path(new)
+        if len(old_parts) < 2 or len(new_parts) < 2:
+            raise LibraryError(
+                "cannot rename a kind root; pass a group path such as browser/poc/login"
+            )
+        if old_parts[0] != new_parts[0]:
+            raise LibraryError(
+                f"kind mismatch: {old!r} is {old_parts[0]}, {new!r} is {new_parts[0]}"
+            )
+
+        old_dir = self.root.joinpath(*old_parts)
+        new_dir = self.root.joinpath(*new_parts)
+        if not old_dir.is_dir():
+            raise LibraryError(f"group does not exist: {old!r}")
+        if new_dir.exists():
+            raise LibraryError(f"destination already exists: {new!r}")
+        if new_dir.is_relative_to(old_dir):
+            raise LibraryError(f"cannot move {old!r} into itself ({new!r})")
+
+        try:
+            new_dir.parent.mkdir(parents=True, exist_ok=True)
+            old_dir.rename(new_dir)
+        except OSError as exc:
+            raise LibraryError(f"cannot rename {old_dir} -> {new_dir}: {exc}") from exc
+        self.refresh()
+        return new_dir
+
     @property
     def browser(self) -> GroupView:
         """Object view over the browser library."""
@@ -330,6 +446,24 @@ class ElementLibrary:
             raise TargetNotFound(str(ref))
         return path
 
+    def ref_of(self, ref: str | Target) -> str:
+        """Return the ``kind/group/name`` reference of a target.
+
+        Args:
+            ref: Target reference (path string / id / Target).
+
+        Returns:
+            The canonical reference string.
+
+        Raises:
+            TargetNotFound: When the target does not exist.
+        """
+        target = self.get(ref)
+        path = self._files.get(target.id)
+        if path is None:
+            raise TargetNotFound(str(ref))
+        return self._ref_of_file.get(str(path), f"{self._group_key(path)}/{target.name}")
+
     # -------------------------------------------------------------------- write
 
     def refresh(self) -> None:
@@ -345,12 +479,21 @@ class ElementLibrary:
                 max_number = max(max_number, int(match.group(1)))
         return f"tgt_{max_number + 1:06d}"
 
-    def create_target(self, group: str, target: Target) -> Target:
+    def create_target(
+        self,
+        group: str,
+        target: Target,
+        *,
+        screenshot: bytes | None = None,
+    ) -> Target:
         """Create a new target file under ``group`` (``kind/group[/subgroup]``).
 
         Args:
-            group: Group path, e.g. ``"browser/采购系统/登录页"``.
+            group: Group path, e.g. ``"browser/purchase/login"``.
             target: Target payload; an empty ``id`` triggers auto-allocation.
+            screenshot: Optional PNG bytes of the element. When given, the file
+                is stored as ``shots/<id>.png`` and referenced from
+                ``capture.screenshot`` (DESIGN.md §9.3).
 
         Returns:
             The created target (now indexed).
@@ -387,6 +530,17 @@ class ElementLibrary:
 
         data = target.model_dump(mode="json", exclude_none=True)
         data["id"] = new_id
+        if screenshot:
+            shot_name = f"shots/{new_id}.png"
+            shot_path = folder / shot_name
+            try:
+                shot_path.parent.mkdir(parents=True, exist_ok=True)
+                shot_path.write_bytes(screenshot)
+            except OSError as exc:
+                raise LibraryError(f"cannot write screenshot {shot_path}: {exc}") from exc
+            capture = data.get("capture") or {}
+            capture["screenshot"] = shot_name
+            data["capture"] = capture
         path = folder / f"{new_id}.yaml"
         self._write_yaml(data, path)
         return self._load_file(path)
@@ -417,6 +571,38 @@ class ElementLibrary:
         self._drop_file_index(path)
         self._mtimes.pop(str(path), None)
         return path
+
+    def attach_screenshot(self, ref: str | Target, png: bytes) -> Target:
+        """Store a screenshot for an existing target and reference it in YAML.
+
+        Args:
+            ref: Target reference (path string / id / Target).
+            png: PNG bytes captured from the live element.
+
+        Returns:
+            The reloaded target with ``capture.screenshot`` pointing at the file.
+
+        Raises:
+            LibraryError: When the image cannot be written.
+        """
+        target = self.get(ref)
+        path = self.path_of(target)
+        shot_name = f"shots/{target.id}.png"
+        shot_path = path.parent / shot_name
+        try:
+            shot_path.parent.mkdir(parents=True, exist_ok=True)
+            shot_path.write_bytes(png)
+        except OSError as exc:
+            raise LibraryError(f"cannot write screenshot {shot_path}: {exc}") from exc
+
+        data = self._yaml.load(path.read_text(encoding="utf-8"))
+        capture = data.get("capture")
+        if not isinstance(capture, Mapping):
+            capture = {}
+            data["capture"] = capture
+        capture["screenshot"] = shot_name
+        self._write_yaml(data, path)
+        return self._load_file(path)
 
     def validate_text(self, text: str) -> Target:
         """Validate raw YAML text as a target document.
@@ -572,6 +758,447 @@ class ElementLibrary:
         except OSError as exc:
             tmp.unlink(missing_ok=True)
             raise LibraryError(f"cannot write {path}: {exc}") from exc
+
+    # ------------------------------------------------------------ export/import
+
+    def export(self, group: str | None, destination: str | Path) -> Path:
+        """Package a group (or the whole library) into a portable zip.
+
+        The archive is self-contained: ``manifest.yaml`` (format version,
+        per-file SHA256, element count) plus ``payload/`` holding the original
+        directory tree, screenshots and template images (DESIGN.md §9.5).
+
+        Args:
+            group: Group path to export, or ``None``/``""`` for the whole library.
+            destination: Target zip path (``.zip`` is appended when missing).
+
+        Returns:
+            The written archive path.
+
+        Raises:
+            LibraryError: When the group is missing, empty, or the zip cannot
+                be written.
+        """
+        root_key = ""
+        if group:
+            parts = self.check_group_path(group)
+            root_key = "/".join(parts)
+            base = self.root.joinpath(*parts)
+            if not base.is_dir():
+                raise LibraryError(f"group does not exist: {group!r}")
+        else:
+            base = self.root
+
+        files = [
+            path
+            for path in sorted(base.rglob("*"))
+            if path.is_file() and self._is_exportable(path)
+        ]
+        if not files:
+            raise LibraryError(f"nothing to export under {root_key or 'library root'}")
+
+        dest = Path(destination)
+        if dest.suffix.lower() != ".zip":
+            dest = dest.with_name(dest.name + ".zip")
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise LibraryError(f"cannot create {dest.parent}: {exc}") from exc
+
+        entries = [
+            {
+                "path": f"payload/{path.relative_to(self.root).as_posix()}",
+                "sha256": _sha256_file(path),
+                "size": path.stat().st_size,
+            }
+            for path in files
+        ]
+        manifest = {
+            "format": EXPORT_FORMAT,
+            "format_version": EXPORT_FORMAT_VERSION,
+            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "source_project": str(self.root.parent),
+            "root": root_key,
+            "target_count": sum(
+                1
+                for path in files
+                if path.name.startswith("tgt_") and path.suffix == ".yaml"
+            ),
+            "files": entries,
+        }
+        stream = io.StringIO()
+        self._yaml.dump(manifest, stream)
+
+        try:
+            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.yaml", stream.getvalue())
+                for path in files:
+                    archive.write(
+                        path, f"payload/{path.relative_to(self.root).as_posix()}"
+                    )
+        except OSError as exc:
+            dest.unlink(missing_ok=True)
+            raise LibraryError(f"cannot write archive {dest}: {exc}") from exc
+        return dest
+
+    def _is_exportable(self, path: Path) -> bool:
+        """Return False for temp files, derived indexes and dot-directories."""
+        rel = path.relative_to(self.root)
+        if any(part.startswith(".") for part in rel.parts):
+            return False
+        return not (path.name.endswith(".tmp") or path.name == "_index.yaml")
+
+    def import_(
+        self,
+        archive: str | Path,
+        *,
+        group: str | None = None,
+        conflict: str = "merge",
+    ) -> ImportResult:
+        """Import a package produced by :meth:`export` (DESIGN.md §9.5).
+
+        Conflict semantics:
+
+        - ``merge`` (default, safe): colliding ids are remapped to a fresh id
+          range and every intra-package reference follows the new id; clashing
+          names get a `` (2)`` suffix. Nothing already in the library is lost.
+        - ``skip``: targets whose id (or name) already exists are skipped.
+        - ``overwrite``: same-id targets inside the same group are replaced;
+          ids living in another group are rejected (would create duplicates).
+
+        Args:
+            archive: Zip produced by :meth:`export`.
+            group: Destination group (``browser/shared/purchase``); defaults to
+                the package's recorded root.
+            conflict: ``merge`` / ``skip`` / ``overwrite``.
+
+        Returns:
+            Import summary (imported refs, skipped refs, id mapping).
+
+        Raises:
+            LibraryError: On a corrupt package, checksum mismatch, unsafe path,
+                invalid YAML, or a conflict that cannot be resolved.
+        """
+        if conflict not in CONFLICT_MODES:
+            raise LibraryError(
+                f"invalid conflict mode {conflict!r}; expected one of {CONFLICT_MODES}"
+            )
+        # Re-scan first: the caller may have edited the library on disk since the
+        # instance was created, and id planning must see the real current state.
+        self.refresh()
+        source = Path(archive)
+        blobs, package_root = self._read_package(source)
+
+        if group is not None:
+            dest_root = tuple(self.check_group_path(group))
+            if not package_root:
+                raise LibraryError(
+                    "this package contains the whole library; import it without --group"
+                )
+            if package_root.split("/")[0] != dest_root[0]:
+                raise LibraryError(
+                    f"kind mismatch: package is {package_root.split('/')[0]!r}, "
+                    f"destination is {dest_root[0]!r}"
+                )
+        else:
+            dest_root = tuple(package_root.split("/")) if package_root else ()
+        if dest_root:
+            self.check_group_path("/".join(dest_root))
+
+        planned, skipped = self._plan_import(
+            blobs, package_root, dest_root, conflict
+        )
+        if not planned and not skipped:
+            raise LibraryError(f"package {source} contains no importable targets")
+
+        id_map: dict[str, str] = {}
+        for item in planned:
+            id_map.setdefault(item.old_id, item.new_id)
+
+        writes: dict[str, bytes] = {}
+        for item in planned:
+            raw = item.raw
+            raw["id"] = item.new_id
+            raw["name"] = item.name
+            for strategy in raw.get("strategies") or []:
+                if not isinstance(strategy, Mapping):
+                    continue
+                ref = strategy.get("ref")
+                if isinstance(ref, str) and ref in id_map:
+                    strategy["ref"] = id_map[ref]
+            capture = raw.get("capture")
+            if isinstance(capture, Mapping) and capture.get("screenshot"):
+                shot = str(capture["screenshot"])
+                renamed = _renamed_shot(shot, item.old_id, item.new_id)
+                if renamed != shot:
+                    capture["screenshot"] = renamed
+            writes[f"{item.dest_group}/{item.new_id}.yaml"] = self._dump_text(
+                raw
+            ).encode("utf-8")
+
+        for path, data in blobs.items():
+            rel = PurePosixPath(path).relative_to("payload").parts
+            dest_parts = _destination_parts(rel, package_root, dest_root)
+            name = dest_parts[-1]
+            if name == "_group.yaml":
+                dest_rel = "/".join(dest_parts)
+                if conflict != "overwrite" and (self.root / dest_rel).exists():
+                    continue
+                writes[dest_rel] = data
+                continue
+            if name.startswith("tgt_") and name.endswith(".yaml"):
+                continue  # rewritten above (id/ref/name may change)
+            if dest_parts[-2:-1] == ("shots",):
+                stem, suffix = PurePosixPath(name).stem, PurePosixPath(name).suffix
+                new_id = id_map.get(stem)
+                if new_id and new_id != stem:
+                    dest_parts = (*dest_parts[:-1], f"{new_id}{suffix}")
+            writes["/".join(dest_parts)] = data
+
+        if writes:
+            self._commit_import(writes)
+        imported = [f"{item.dest_group}/{item.name}" for item in planned]
+        return ImportResult(
+            archive=source,
+            root="/".join(dest_root),
+            imported=imported,
+            skipped=skipped,
+            id_map=id_map,
+        )
+
+    def _read_package(self, source: Path) -> tuple[dict[str, bytes], str]:
+        """Read and fully verify a package before any write happens."""
+        try:
+            with zipfile.ZipFile(source) as archive:
+                names = archive.namelist()
+                for name in names:
+                    _check_member_name(name)
+                if "manifest.yaml" not in names:
+                    raise LibraryError(
+                        f"invalid package {source}: manifest.yaml is missing"
+                    )
+                try:
+                    manifest = (
+                        self._yaml.load(archive.read("manifest.yaml").decode("utf-8"))
+                        or {}
+                    )
+                except Exception as exc:
+                    raise LibraryError(
+                        f"invalid manifest in {source}: {exc}"
+                    ) from exc
+
+                if manifest.get("format") != EXPORT_FORMAT:
+                    raise LibraryError(
+                        f"not an elementrpa library package: format="
+                        f"{manifest.get('format')!r}"
+                    )
+                version = int(manifest.get("format_version") or 0)
+                if version != EXPORT_FORMAT_VERSION:
+                    raise LibraryError(
+                        f"unsupported package version {version}; "
+                        f"this build reads version {EXPORT_FORMAT_VERSION}"
+                    )
+
+                entries = manifest.get("files")
+                if not isinstance(entries, list) or not entries:
+                    raise LibraryError(f"manifest in {source} lists no files")
+                listed: dict[str, Mapping[str, Any]] = {}
+                for entry in entries:
+                    path = str(entry.get("path") or "")
+                    if not path.startswith("payload/"):
+                        raise LibraryError(
+                            f"manifest entry outside payload/: {path!r}"
+                        )
+                    listed[path] = entry
+
+                payload = {
+                    name
+                    for name in names
+                    if name.startswith("payload/") and not name.endswith("/")
+                }
+                if payload != set(listed):
+                    missing = sorted(set(listed) - payload)
+                    extra = sorted(payload - set(listed))
+                    raise LibraryError(
+                        "package contents do not match manifest "
+                        f"(missing={missing[:3]}, unlisted={extra[:3]})"
+                    )
+
+                blobs: dict[str, bytes] = {}
+                for path, entry in listed.items():
+                    data = archive.read(path)
+                    digest = _sha256_bytes(data)
+                    expected = str(entry.get("sha256") or "")
+                    if digest != expected:
+                        raise LibraryError(
+                            f"checksum mismatch for {path}: "
+                            f"expected {expected[:12]}…, got {digest[:12]}…"
+                        )
+                    blobs[path] = data
+                return blobs, str(manifest.get("root") or "").strip("/")
+        except zipfile.BadZipFile as exc:
+            raise LibraryError(f"not a zip archive: {source}") from exc
+        except OSError as exc:
+            raise LibraryError(f"cannot read package {source}: {exc}") from exc
+
+    def _plan_import(
+        self,
+        blobs: Mapping[str, bytes],
+        package_root: str,
+        dest_root: tuple[str, ...],
+        conflict: str,
+    ) -> tuple[list[_PlannedTarget], list[str]]:
+        """Decide destination group, id and name for every target in a package."""
+        planned: list[_PlannedTarget] = []
+        skipped: list[str] = []
+        used_ids = set(self._by_id)
+        seen_package_ids: set[str] = set()
+        next_number = self._max_id_number()
+        taken_names: dict[str, set[str]] = {}
+
+        def alloc_id() -> str:
+            nonlocal next_number
+            while True:
+                next_number += 1
+                candidate = f"tgt_{next_number:06d}"
+                if candidate not in used_ids:
+                    return candidate
+
+        for path in sorted(blobs):
+            name = PurePosixPath(path).name
+            if not (name.startswith("tgt_") and name.endswith(".yaml")):
+                continue
+            try:
+                raw = self._yaml.load(blobs[path].decode("utf-8")) or {}
+                target = Target.model_validate(raw)
+            except Exception as exc:
+                raise LibraryError(f"invalid target in package: {path}: {exc}") from exc
+
+            rel = PurePosixPath(path).relative_to("payload").parts
+            dest_parts = _destination_parts(rel, package_root, dest_root)
+            dest_group = "/".join(dest_parts[:-1])
+            if not dest_group:
+                raise LibraryError(f"target outside a group in package: {path}")
+            self.check_group_path(dest_group)
+
+            names = taken_names.setdefault(
+                dest_group, {item.name for item in self.child_targets(dest_group)}
+            )
+            old_id = target.id
+            duplicate = old_id in seen_package_ids
+            collision = old_id in used_ids or duplicate
+
+            if collision and conflict == "skip":
+                skipped.append(f"{dest_group}/{target.name}")
+                seen_package_ids.add(old_id)
+                continue
+
+            if collision and conflict == "overwrite":
+                existing = self._files.get(old_id)
+                existing_group = (
+                    existing.parent.relative_to(self.root).as_posix()
+                    if existing is not None
+                    else ""
+                )
+                if existing_group != dest_group:
+                    raise LibraryError(
+                        f"id {old_id!r} already exists in {existing_group!r}; "
+                        "overwrite only works inside the same group — "
+                        "use --conflict merge to import as a copy"
+                    )
+                new_id = old_id
+            elif collision:
+                new_id = alloc_id()
+            else:
+                new_id = old_id
+
+            new_name = target.name
+            if new_name in names:
+                existing = next(
+                    (
+                        item
+                        for item in self.child_targets(dest_group)
+                        if item.name == new_name
+                    ),
+                    None,
+                )
+                same_target = existing is not None and existing.id == new_id
+                if same_target and conflict != "skip":
+                    new_name = target.name  # overwriting the same element
+                elif conflict == "skip":
+                    skipped.append(f"{dest_group}/{target.name}")
+                    seen_package_ids.add(old_id)
+                    continue
+                elif conflict == "merge":
+                    new_name = _unique_name(new_name, names)
+                else:
+                    raise LibraryError(
+                        f"name {new_name!r} already exists in {dest_group!r} "
+                        "with a different id — use --conflict merge"
+                    )
+
+            planned.append(
+                _PlannedTarget(
+                    raw=raw,
+                    old_id=old_id,
+                    new_id=new_id,
+                    name=new_name,
+                    dest_group=dest_group,
+                )
+            )
+            used_ids.add(new_id)
+            seen_package_ids.add(old_id)
+            names.add(new_name)
+
+        return planned, skipped
+
+    def _max_id_number(self) -> int:
+        """Highest numeric part of the existing ``tgt_NNNNNN`` ids."""
+        highest = 0
+        for target_id in self._by_id:
+            match = re.fullmatch(r"tgt_(\d+)", target_id)
+            if match:
+                highest = max(highest, int(match.group(1)))
+        return highest
+
+    def _commit_import(self, writes: Mapping[str, bytes]) -> None:
+        """Write staged files, backing up originals so failures can roll back."""
+        if not writes:
+            raise LibraryError("package contains no importable files")
+        stage = self.root / f".import-{uuid4().hex}"
+        new_root = stage / "new"
+        backup_root = stage / "backup"
+        moved: list[Path] = []
+        backups: list[tuple[Path, Path]] = []
+        try:
+            for rel_dest, data in writes.items():
+                staged = new_root / rel_dest
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(data)
+
+            for rel_dest in sorted(writes):
+                dest = self.root / rel_dest
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if dest.exists():
+                    backup = backup_root / rel_dest
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(dest, backup)
+                    backups.append((dest, backup))
+                os.replace(new_root / rel_dest, dest)
+                moved.append(dest)
+        except OSError as exc:
+            for path in moved:
+                path.unlink(missing_ok=True)
+            for dest, backup in reversed(backups):
+                try:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(backup, dest)
+                except OSError:  # pragma: no cover - best effort rollback
+                    pass
+            raise LibraryError(f"import failed while writing files: {exc}") from exc
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        self.refresh()
 
     # -------------------------------------------------------------------- audit
 
@@ -734,6 +1361,81 @@ class GroupView:
             f"GroupView(ref={self.ref!r}, groups={self.groups()}, "
             f"targets={[t.name for t in self.targets()]})"
         )
+
+
+def _sha256_bytes(data: bytes) -> str:
+    """Return the hex SHA256 of ``data``."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    """Return the hex SHA256 of a file, streamed in 1 MiB chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _check_member_name(name: str) -> None:
+    """Reject zip members that could escape the library directory.
+
+    Raises:
+        LibraryError: On absolute paths, ``..`` segments or backslashes.
+    """
+    parts = PurePosixPath(name).parts
+    if name.startswith("/") or ".." in parts or "\\" in name:
+        raise LibraryError(f"unsafe path in package: {name!r}")
+
+
+def _destination_parts(
+    rel: Sequence[str],
+    package_root: str,
+    dest_root: Sequence[str],
+) -> tuple[str, ...]:
+    """Map a payload-relative path to its destination path inside the library.
+
+    Args:
+        rel: Path parts relative to ``payload/`` (filename included).
+        package_root: Group root recorded in the manifest (``""`` for whole library).
+        dest_root: Destination group parts (may be empty).
+
+    Returns:
+        Destination parts including the filename.
+
+    Raises:
+        LibraryError: When the payload does not live under the recorded root.
+    """
+    if package_root:
+        root_parts = tuple(package_root.split("/"))
+        if tuple(rel[: len(root_parts)]) != root_parts:
+            raise LibraryError(
+                f"package path {('/'.join(rel))!r} is outside its root {package_root!r}"
+            )
+        rest = tuple(rel[len(root_parts) :])
+    else:
+        rest = tuple(rel)
+    return (*dest_root, *rest)
+
+
+def _renamed_shot(shot: str, old_id: str, new_id: str) -> str:
+    """Rename ``shots/<old_id>.png`` when an imported target gets a new id."""
+    if old_id == new_id:
+        return shot
+    path = PurePosixPath(shot)
+    if path.stem != old_id:
+        return shot
+    return str(path.with_name(f"{new_id}{path.suffix}"))
+
+
+def _unique_name(name: str, taken: set[str]) -> str:
+    """Return ``name`` or ``name (2)`` / ``(3)`` … not present in ``taken``."""
+    if name not in taken:
+        return name
+    index = 2
+    while f"{name} ({index})" in taken:
+        index += 1
+    return f"{name} ({index})"
 
 
 def _plain(value: Any) -> Any:

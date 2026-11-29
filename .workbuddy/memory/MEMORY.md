@@ -13,9 +13,12 @@
 - 元素库：`library/` 固定位置，**分组目录强制 ASCII**（中文放元素 `name` / `_group.yaml` `title`），
   元素记录 YAML，引用支持路径字符串 / 对象属性链（`lib.browser.poc.login.登录按钮`）/
   `rpa.elements.…click()` / id。
-- 版本管理：git（`master` 分支），基线 tag `v0.1.0`（commit `03325c5`）；远程
+- 版本管理：git（`master` 分支），已发布 `v0.1.0`、`v0.2.0`；远程
   `origin = https://gitee.com/tanhao3202/element-select.git`（已推送）。`.venv/`、缓存、
   Chrome 调试 profile、临时截图不入库。
+- 当前版本：**v0.2.0**（P0 完成：CLI `elementrpa lib …`、导入导出 + id 重映射、抓取截图、
+  `url_pattern` 守卫、断线自愈、`wait/assert_that/scroll`、集合增强、多标签/iframe）；
+  98 项测试全绿。下一步 v0.3.0：桌面 driver（DESK-01/02）+ SAP-00 开关确认。
 - 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`（**待办唯一权威**：
   任务 ID + 依赖 + 验收标准 + 版本门禁）、`docs/PROGRESS.md`（已完成与决策）、
   `docs/CHANGELOG.md`（迭代变更说明）。

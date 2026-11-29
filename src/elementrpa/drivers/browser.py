@@ -24,8 +24,14 @@ from playwright.sync_api import (
     Error as PlaywrightError,
 )
 
-from elementrpa.core.errors import ActionFailed, ContextGone, LocateTimeout
-from elementrpa.core.models import Engine, Expect, MatchMode, Strategy, Target
+from elementrpa.core.errors import (
+    ActionFailed,
+    AssertionFailed,
+    ContextGone,
+    ContextMismatch,
+    LocateTimeout,
+)
+from elementrpa.core.models import Engine, Expect, Kind, MatchMode, Strategy, Target
 from elementrpa.core.render import render_target
 from elementrpa.core.result import ActionResult
 from elementrpa.drivers.pick_script import PICK_SCRIPT
@@ -105,6 +111,43 @@ def _glob_to_regex(pattern: str) -> str:
     return "^" + "".join(parts) + "$"
 
 
+def _url_matches(pattern: str, url: str) -> bool:
+    """Return whether ``url`` falls inside the scope recorded by the picker.
+
+    ``*`` / ``?`` in the pattern are treated as globs; otherwise the comparison
+    is exact on ``scheme://host/path`` and also accepts deeper paths below it
+    (``…/orders`` covers ``…/orders/42?tab=1``).
+
+    Args:
+        pattern: ``context.url_pattern`` value.
+        url: The active page URL.
+
+    Returns:
+        True when the page is inside the target's scope.
+    """
+    if "*" in pattern or "?" in pattern:
+        return re.fullmatch(_glob_to_regex(pattern), url) is not None
+    base = url.split("#", 1)[0].split("?", 1)[0]
+    expected = pattern.rstrip("/")
+    return base == expected or base.startswith(expected + "/")
+
+
+def _is_context_gone(exc: Exception) -> bool:
+    """Heuristically detect a dead CDP connection / closed tab."""
+    message = str(exc).lower()
+    return any(
+        marker in message
+        for marker in (
+            "target page, context or browser has been closed",
+            "target closed",
+            "has been closed",
+            "browser has disconnected",
+            "connection closed",
+            "websocket",
+        )
+    )
+
+
 class BrowserHandle:
     """A resolved element bound to a live Playwright locator.
 
@@ -182,9 +225,88 @@ class BrowserCollection:
             matched=1,
         )
 
-    def texts(self) -> list[str]:
-        """Read all matched texts in one round-trip (fast path for listings)."""
-        return self._locator.all_inner_texts()
+    def texts(self, *, scroll_collect: bool = False, max_rounds: int = 200) -> list[str]:
+        """Read matched texts (one round-trip by default).
+
+        Args:
+            scroll_collect: Keep scrolling the nearest scrollable ancestor (or
+                the window) and collect newly revealed rows — the workaround for
+                virtualised lists that only render the visible window.
+            max_rounds: Safety cap for the scroll loop.
+
+        Returns:
+            Texts in page order, de-duplicated. Identical rows (same text) are
+            collapsed, which is the documented limitation of this fast path.
+        """
+        if not scroll_collect:
+            return self._locator.all_inner_texts()
+
+        seen: dict[str, None] = {}
+        for _ in range(max_rounds):
+            for text in self._locator.all_inner_texts():
+                seen.setdefault(text, None)
+            if not self._scroll_step():
+                break
+            self._driver.page.wait_for_timeout(120)
+        return list(seen)
+
+    def _scroll_step(self) -> bool:
+        """Scroll one screen forward inside the collection's container.
+
+        Returns:
+            True when the container actually moved (more rows may be pending).
+        """
+        script = """
+        el => {
+          let node = el;
+          while (node && node !== document.body) {
+            const style = getComputedStyle(node);
+            if (/(auto|scroll)/.test(style.overflowY) &&
+                node.scrollHeight > node.clientHeight + 4) {
+              const before = node.scrollTop;
+              node.scrollTop = Math.min(
+                node.scrollHeight,
+                node.scrollTop + node.clientHeight * 0.9
+              );
+              return node.scrollTop !== before;
+            }
+            node = node.parentElement;
+          }
+          const before = window.scrollY;
+          window.scrollBy(0, window.innerHeight * 0.9);
+          return window.scrollY !== before;
+        }
+        """
+        try:
+            if self._locator.count() == 0:
+                return False
+            return bool(self._locator.first.evaluate(script))
+        except PlaywrightError:
+            return False
+
+    def filter(
+        self,
+        *,
+        has_text: str | None = None,
+        has_not_text: str | None = None,
+    ) -> BrowserCollection:
+        """Narrow the collection with Playwright's built-in ``filter``.
+
+        Args:
+            has_text: Keep items containing this text (or matching a regex).
+            has_not_text: Drop items containing this text.
+
+        Returns:
+            A new lazy collection over the filtered set.
+        """
+        kwargs: dict[str, Any] = {}
+        if has_text is not None:
+            kwargs["has_text"] = has_text
+        if has_not_text is not None:
+            kwargs["has_not_text"] = has_not_text
+        locator = self._locator.filter(**kwargs) if kwargs else self._locator
+        return BrowserCollection(self._driver, locator, self._target)
+
 
     def __len__(self) -> int:
         return self.count()
@@ -237,8 +359,26 @@ class BrowserDriver:
         self.default_timeout_ms = default_timeout_ms
         self._pw = None
         self._browser: Browser | None = None
+        self._active_page: Page | None = None
 
     # ------------------------------------------------------------- lifecycle
+
+    def _ensure_browser(self) -> Browser:
+        """Return a live connection, reconnecting once when it dropped.
+
+        Returns:
+            The connected browser.
+
+        Raises:
+            ContextGone: When the CDP endpoint cannot be reached.
+        """
+        if self._browser is not None and self._browser.is_connected():
+            return self._browser
+        if self._browser is not None:
+            self.close()
+        self.connect()
+        assert self._browser is not None
+        return self._browser
 
     def connect(self) -> None:
         """Attach to the debugging browser (idempotent).
@@ -261,32 +401,118 @@ class BrowserDriver:
 
     def close(self) -> None:
         """Detach from the browser and stop Playwright (Chrome keeps running)."""
+        self._active_page = None
         if self._browser is not None:
             try:
                 self._browser.close()
+            except PlaywrightError:  # already disconnected
+                pass
             finally:
                 self._browser = None
         if self._pw is not None:
-            self._pw.stop()
-            self._pw = None
+            try:
+                self._pw.stop()
+            finally:
+                self._pw = None
+
+    def _reconnect(self) -> None:
+        """Drop the broken connection and attach again (single attempt)."""
+        self.close()
+        try:
+            self.connect()
+        except ContextGone as exc:
+            raise ContextGone(
+                f"browser connection lost and reconnect failed: {exc}"
+            ) from exc
 
     @property
     def context(self) -> BrowserContext:
         """The first browser context (default profile context)."""
-        if self._browser is None:
-            self.connect()
-        assert self._browser is not None
-        if self._browser.contexts:
-            return self._browser.contexts[0]
-        return self._browser.new_context()
+        browser = self._ensure_browser()
+        if browser.contexts:
+            return browser.contexts[0]
+        return browser.new_context()
 
     @property
     def page(self) -> Page:
-        """The most recently opened tab (creates one when none exists)."""
+        """The active tab (explicit via :meth:`use_tab`, else the last opened)."""
+        if self._active_page is not None:
+            try:
+                if not self._active_page.is_closed():
+                    return self._active_page
+            except PlaywrightError:
+                pass
+            self._active_page = None
         ctx = self.context
         if ctx.pages:
             return ctx.pages[-1]
         return ctx.new_page()
+
+    def tabs(self) -> list[dict[str, str]]:
+        """Describe the currently open tabs (title + url)."""
+        described: list[dict[str, str]] = []
+        for page in self.context.pages:
+            try:
+                described.append({"title": page.title(), "url": page.url})
+            except PlaywrightError:
+                described.append({"title": "", "url": ""})
+        return described
+
+    def use_tab(
+        self,
+        *,
+        title: str | None = None,
+        url: str | None = None,
+        index: int | None = None,
+    ) -> Page:
+        """Select the tab subsequent actions operate on.
+
+        Args:
+            title: Case-insensitive substring of the tab title.
+            url: Case-insensitive substring of the tab URL.
+            index: Zero-based tab index (takes precedence over title/url).
+
+        Returns:
+            The selected page.
+
+        Raises:
+            ActionFailed: When no tab matches (message lists the open tabs).
+        """
+        pages = self.context.pages
+        if not pages:
+            raise ActionFailed("no open tab in the attached browser")
+
+        if index is not None:
+            if index < 0 or index >= len(pages):
+                raise ActionFailed(
+                    f"tab index {index} out of range (open tabs: {len(pages)})"
+                )
+            chosen = pages[index]
+        else:
+            needle_title = (title or "").lower()
+            needle_url = (url or "").lower()
+            chosen = None
+            for page in pages:
+                try:
+                    page_title = page.title().lower()
+                except PlaywrightError:
+                    page_title = ""
+                if needle_title and needle_title not in page_title:
+                    continue
+                if needle_url and needle_url not in page.url.lower():
+                    continue
+                chosen = page
+                break
+            if chosen is None:
+                listed = ", ".join(
+                    f"{i}: {item['title']!r} {item['url']}" for i, item in enumerate(self.tabs())
+                )
+                raise ActionFailed(
+                    f"no tab matched title={title!r} url={url!r}; open tabs: {listed}"
+                )
+
+        self._active_page = chosen
+        return chosen
 
     def goto(self, url: str) -> Page:
         """Navigate the active tab to ``url`` and return the page."""
@@ -294,6 +520,8 @@ class BrowserDriver:
         try:
             page.goto(url)
         except PlaywrightError as exc:
+            if _is_context_gone(exc):
+                raise ContextGone(f"navigation to {url!r} lost the tab: {exc}") from exc
             raise ContextGone(f"navigation to {url!r} failed: {exc}") from exc
         return page
 
@@ -322,11 +550,12 @@ class BrowserDriver:
         except re.error as exc:
             raise ActionFailed(f"invalid {strategy.match.value} pattern {raw!r}: {exc}") from exc
 
-    def _build_locator(self, strategy: Strategy) -> Locator:
+    def _build_locator(self, strategy: Strategy, root: Any | None = None) -> Locator:
         """Map one strategy to a Playwright locator.
 
         Args:
             strategy: Strategy from the target chain (already parameter-rendered).
+            root: Page or FrameLocator to search in; defaults to the active page.
 
         Returns:
             A locator (not yet resolved).
@@ -335,7 +564,7 @@ class BrowserDriver:
             ActionFailed: For engines the browser driver cannot handle, or when
                 a match mode is not applicable to the engine.
         """
-        page = self.page
+        scope = root if root is not None else self.page
         engine = strategy.engine
         value = strategy.value
         pattern = self._match_pattern(strategy)
@@ -354,13 +583,13 @@ class BrowserDriver:
                 kwargs.setdefault("exact", True)
             elif strategy.match is MatchMode.CONTAINS:
                 kwargs.setdefault("exact", False)
-            return page.get_by_role(**kwargs)
+            return scope.get_by_role(**kwargs)
 
         if engine in (Engine.TEXT, Engine.LABEL, Engine.PLACEHOLDER):
             getter = {
-                Engine.TEXT: page.get_by_text,
-                Engine.LABEL: page.get_by_label,
-                Engine.PLACEHOLDER: page.get_by_placeholder,
+                Engine.TEXT: scope.get_by_text,
+                Engine.LABEL: scope.get_by_label,
+                Engine.PLACEHOLDER: scope.get_by_placeholder,
             }[engine]
             if pattern is not None:
                 return getter(pattern)
@@ -370,21 +599,78 @@ class BrowserDriver:
             if pattern is not None:
                 raise ActionFailed(
                     f"css does not support match: {strategy.match.value}; "
-                    "use engine 'xpath' with matches() or switch to text/role"
+                    "use attribute prefixes ([id^=…]) or switch to text/role"
                 )
-            return page.locator(f"css={value}")
+            return scope.locator(f"css={value}")
         if engine is Engine.XPATH:
             if pattern is not None:
                 raise ActionFailed(
                     f"xpath does not support match: {strategy.match.value}; "
                     "write the predicate directly in the XPath expression"
                 )
-            return page.locator(f"xpath={value}")
+            return scope.locator(f"xpath={value}")
         if engine is Engine.TEST_ID:
-            return page.get_by_test_id(str(value))
+            return scope.get_by_test_id(str(value))
         raise ActionFailed(
             f"engine {engine.value!r} is not supported by the browser driver "
             "(image engines are resolved by the image library driver)"
+        )
+
+    def _root_for(self, target: Target) -> Any:
+        """Return the page or nested FrameLocator a target lives in.
+
+        ``context.frame_path`` lists iframe selectors outermost-first; each one
+        becomes a ``frame_locator`` step, so nested frames need no switching.
+
+        Args:
+            target: Target whose ``context.frame_path`` is honoured.
+
+        Returns:
+            A ``Page`` or ``FrameLocator`` accepted by :meth:`_build_locator`.
+        """
+        root: Any = self.page
+        context = target.context
+        for selector in context.frame_selectors if context else []:
+            root = root.frame_locator(selector)
+        return root
+
+    def check_url(self, target: Target) -> None:
+        """Enforce ``context.url_pattern`` before acting on a browser target.
+
+        Args:
+            target: Target about to be located.
+
+        Raises:
+            ContextMismatch: When the active page is outside the captured scope.
+        """
+        if target.kind is not Kind.BROWSER:
+            return
+        context = target.context
+        pattern = (context.url_pattern or "").strip() if context else ""
+        if not pattern or not context.strict_url:
+            return
+        actual = self.page.url
+        if not _url_matches(pattern, actual):
+            raise ContextMismatch(target.name, pattern, actual)
+
+    def _first_locator(self, target: Target) -> Locator:
+        """Build the first usable locator for a target (no match required).
+
+        Used by ``wait`` / ``assert_that`` where "zero matches" is a valid
+        starting state (e.g. waiting for something to disappear).
+
+        Raises:
+            ActionFailed: When no strategy can be turned into a locator.
+        """
+        root = self._root_for(target)
+        errors: list[str] = []
+        for index, strategy in enumerate(target.strategies):
+            try:
+                return self._build_locator(strategy, root=root)
+            except (ActionFailed, PlaywrightError) as exc:
+                errors.append(f"#{index} {strategy.engine.value}: {exc}")
+        raise ActionFailed(
+            f"no usable strategy for {target.name!r}:\n  " + "\n  ".join(errors)
         )
 
     def locate(
@@ -396,6 +682,9 @@ class BrowserDriver:
     ) -> BrowserHandle:
         """Resolve a target through its strategy chain with polling retry.
 
+        When the CDP connection dropped, the driver reconnects once and retries
+        the whole locate (roadmap BR-02) instead of failing every caller.
+
         Args:
             target: Target whose ``strategies`` are tried in order.
             timeout_ms: Locate timeout; defaults to the driver default.
@@ -406,20 +695,40 @@ class BrowserDriver:
 
         Raises:
             LocateTimeout: When every strategy failed until the timeout.
+            ContextMismatch: When ``context.url_pattern`` does not cover the page.
+            ContextGone: When the browser cannot be reached even after a retry.
             MissingParam: When a placeholder has no value and no default.
         """
         target = render_target(target, params)
         timeout_ms = timeout_ms or self.default_timeout_ms
+        last_error: ContextGone | None = None
+        for attempt in (0, 1):
+            try:
+                self.check_url(target)
+                return self._poll_locate(target, timeout_ms)
+            except ContextGone as exc:
+                last_error = exc
+                if attempt == 0:
+                    self._reconnect()
+        raise last_error or ContextGone("browser connection lost")
+
+    def _poll_locate(self, target: Target, timeout_ms: int) -> BrowserHandle:
+        """Try the strategy chain until a strategy matches or the timeout hits."""
         deadline = time.monotonic() + timeout_ms / 1000
         attempts: list[str] = []
+        root = self._root_for(target)
 
         while True:
             attempts.clear()
             for index, strategy in enumerate(target.strategies):
                 try:
-                    locator = self._build_locator(strategy)
+                    locator = self._build_locator(strategy, root=root)
                     matched = locator.count()
                 except PlaywrightError as exc:
+                    if _is_context_gone(exc):
+                        raise ContextGone(
+                            f"page/context closed while locating {target.name!r}: {exc}"
+                        ) from exc
                     attempts.append(f"#{index} {strategy.engine.value}: error {exc}")
                     continue
                 except ActionFailed as exc:
@@ -511,6 +820,8 @@ class BrowserDriver:
             else:
                 locator.click(button=button, timeout=timeout)
         except PlaywrightError as exc:
+            if _is_context_gone(exc):
+                raise ContextGone(f"click on {handle.name!r} lost the tab: {exc}") from exc
             raise ActionFailed(f"click on {handle.name!r} failed: {exc}") from exc
 
         return ActionResult(
@@ -549,6 +860,8 @@ class BrowserDriver:
             else:
                 locator.press_sequentially(text, timeout=timeout)
         except PlaywrightError as exc:
+            if _is_context_gone(exc):
+                raise ContextGone(f"input on {handle.name!r} lost the tab: {exc}") from exc
             raise ActionFailed(f"input on {handle.name!r} failed: {exc}") from exc
 
         return ActionResult(
@@ -579,7 +892,275 @@ class BrowserDriver:
                 return locator.input_value(timeout=timeout_ms or self.default_timeout_ms)
             return locator.inner_text(timeout=timeout_ms or self.default_timeout_ms)
         except PlaywrightError as exc:
+            if _is_context_gone(exc):
+                raise ContextGone(f"read on {handle.name!r} lost the tab: {exc}") from exc
             raise ActionFailed(f"read on {handle.name!r} failed: {exc}") from exc
+
+    def screenshot(
+        self,
+        target: Target | BrowserHandle,
+        *,
+        timeout_ms: int | None = None,
+        params: Mapping[str, Any] | None = None,
+    ) -> bytes:
+        """Capture the element itself as PNG bytes (roadmap CAP-01).
+
+        Args:
+            target: Library target or a pre-resolved handle.
+            timeout_ms: Locate/action timeout.
+            params: Values for ``{{name}}`` placeholders.
+
+        Returns:
+            PNG bytes of the element's bounding box.
+
+        Raises:
+            ActionFailed: When the element cannot be captured.
+        """
+        handle = target if isinstance(target, BrowserHandle) else self.locate(
+            target, timeout_ms=timeout_ms, params=params
+        )
+        locator, _ = self._sole(handle)
+        try:
+            return locator.screenshot(timeout=timeout_ms or self.default_timeout_ms)
+        except PlaywrightError as exc:
+            raise ActionFailed(
+                f"screenshot of {handle.name!r} failed: {exc}"
+            ) from exc
+
+    # ---------------------------------------------------------- waiting/asserts
+
+    def wait(
+        self,
+        target: Target,
+        *,
+        state: str = "appear",
+        timeout_ms: int | None = None,
+        params: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Wait until a target reaches ``state`` (roadmap BR-03).
+
+        Args:
+            target: Target to watch.
+            state: ``appear`` / ``disappear`` / ``enabled`` / ``disabled`` /
+                ``stable`` (also accepts Playwright's ``visible`` / ``hidden`` /
+                ``attached`` / ``detached``).
+            timeout_ms: Maximum wait.
+            params: Values for ``{{name}}`` placeholders.
+
+        Raises:
+            AssertionFailed: When the state is not reached in time.
+            ActionFailed: For an unknown state.
+        """
+        target = render_target(target, params)
+        timeout = timeout_ms or self.default_timeout_ms
+        self.check_url(target)
+        locator = self._first_locator(target).first
+        key = state.lower()
+
+        if key in ("appear", "visible", "attached", "hidden", "disappear", "detached"):
+            pw_state = {"appear": "visible", "disappear": "hidden"}.get(key, key)
+            try:
+                locator.wait_for(state=pw_state, timeout=timeout)  # type: ignore[arg-type]
+            except PlaywrightError as exc:
+                raise AssertionFailed(
+                    target.name,
+                    f"wait state={key}",
+                    f"not reached within {timeout}ms: {exc}",
+                ) from exc
+            return
+
+        if key not in ("enabled", "disabled", "stable"):
+            raise ActionFailed(
+                f"unknown wait state {state!r}; expected appear / disappear / "
+                "enabled / disabled / stable"
+            )
+
+        deadline = time.monotonic() + timeout / 1000
+        while True:
+            try:
+                if key == "enabled" and locator.is_enabled():
+                    return
+                if key == "disabled" and not locator.is_enabled():
+                    return
+                if key == "stable" and self._is_stable(locator):
+                    return
+            except PlaywrightError as exc:
+                if _is_context_gone(exc):
+                    raise ContextGone(f"wait on {target.name!r} lost the tab") from exc
+            if time.monotonic() >= deadline:
+                raise AssertionFailed(
+                    target.name,
+                    f"wait state={key}",
+                    f"not satisfied within {timeout}ms",
+                )
+            time.sleep(0.1)
+
+    def _is_stable(self, locator: Locator, *, interval_ms: int = 120) -> bool:
+        """Return True when the element's box did not move during one interval."""
+        try:
+            first = locator.bounding_box()
+            if first is None:
+                return False
+            time.sleep(interval_ms / 1000)
+            second = locator.bounding_box()
+        except PlaywrightError:
+            return False
+        if second is None:
+            return False
+        return all(abs(first[key] - second[key]) <= 1 for key in ("x", "y", "width", "height"))
+
+    def assert_that(
+        self,
+        target: Target,
+        condition: str,
+        *,
+        value: Any | None = None,
+        timeout_ms: int | None = None,
+        params: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Assert a condition on a target, polling until the timeout (BR-03).
+
+        Supported conditions: ``exists`` / ``not_exists`` / ``visible`` /
+        ``hidden`` / ``enabled`` / ``disabled`` / ``text_contains`` /
+        ``text_equals`` / ``value_equals`` / ``count`` / ``count_at_least``.
+
+        Args:
+            target: Target to inspect.
+            condition: Condition name (case-insensitive).
+            value: Expected value for the conditions that need one.
+            timeout_ms: Maximum wait for the condition to become true.
+            params: Values for ``{{name}}`` placeholders.
+
+        Raises:
+            AssertionFailed: When the condition does not hold in time.
+            ActionFailed: For an unknown condition or a missing ``value``.
+        """
+        target = render_target(target, params)
+        timeout = timeout_ms or self.default_timeout_ms
+        self.check_url(target)
+        locator = self._first_locator(target)
+        key = condition.lower()
+        known = {
+            "exists",
+            "not_exists",
+            "visible",
+            "hidden",
+            "enabled",
+            "disabled",
+            "text_contains",
+            "text_equals",
+            "value_equals",
+            "count",
+            "count_at_least",
+        }
+        if key not in known:
+            raise ActionFailed(
+                f"unknown condition {condition!r}; expected one of {sorted(known)}"
+            )
+        if key in {"text_contains", "text_equals", "value_equals", "count", "count_at_least"} and value is None:
+            raise ActionFailed(f"condition {key!r} needs value=...")
+
+        deadline = time.monotonic() + timeout / 1000
+        detail = ""
+        while True:
+            try:
+                detail = self._check_condition(locator, key, value)
+            except PlaywrightError as exc:
+                if _is_context_gone(exc):
+                    raise ContextGone(
+                        f"assertion on {target.name!r} lost the tab"
+                    ) from exc
+                detail = f"error: {exc}"
+            if detail == "":
+                return
+            if time.monotonic() >= deadline:
+                expected = key if value is None else f"{key}={value!r}"
+                raise AssertionFailed(target.name, expected, detail)
+            time.sleep(0.1)
+
+    def _check_condition(self, locator: Locator, key: str, value: Any) -> str:
+        """Return ``""`` when the condition holds, else a human description."""
+        count = locator.count()
+        if key == "exists":
+            return "" if count > 0 else "0 matches"
+        if key == "not_exists":
+            return "" if count == 0 else f"{count} matches"
+        if key == "count":
+            return "" if count == int(value) else f"count={count}, expected {value}"
+        if key == "count_at_least":
+            return "" if count >= int(value) else f"count={count}, expected >= {value}"
+        if count == 0:
+            return "0 matches"
+
+        first = locator.first
+        if key == "visible":
+            return "" if first.is_visible() else "element is not visible"
+        if key == "hidden":
+            return "" if not first.is_visible() else "element is visible"
+        if key == "enabled":
+            return "" if first.is_enabled() else "element is disabled"
+        if key == "disabled":
+            return "" if not first.is_enabled() else "element is enabled"
+        if key == "text_contains":
+            text = first.inner_text()
+            return "" if str(value) in text else f"text={text!r} does not contain {value!r}"
+        if key == "text_equals":
+            text = first.inner_text()
+            return "" if text == str(value) else f"text={text!r}, expected {value!r}"
+        if key == "value_equals":
+            actual = first.input_value()
+            return "" if actual == str(value) else f"value={actual!r}, expected {value!r}"
+        return f"unsupported condition {key!r}"
+
+    def scroll(
+        self,
+        target: Target | BrowserHandle | str,
+        amount: int = 500,
+    ) -> None:
+        """Scroll the page or bring an element into view (roadmap BR-03).
+
+        Args:
+            target: ``"up"`` / ``"down"`` / ``"left"`` / ``"right"`` for a wheel
+                scroll, or a target/handle to scroll into view (then wheel by
+                ``amount`` with the pointer over it).
+            amount: Pixels per wheel step.
+
+        Raises:
+            ActionFailed: When scrolling fails.
+        """
+        try:
+            if isinstance(target, str) and target.lower() in (
+                "up",
+                "down",
+                "left",
+                "right",
+            ):
+                page = self.page
+                size = page.viewport_size or {"width": 1280, "height": 800}
+                page.mouse.move(size["width"] / 2, size["height"] / 2)
+                dx, dy = {
+                    "down": (0, amount),
+                    "up": (0, -amount),
+                    "right": (amount, 0),
+                    "left": (-amount, 0),
+                }[target.lower()]
+                page.mouse.wheel(dx, dy)
+                return
+
+            if isinstance(target, str):
+                raise ActionFailed(
+                    f"unknown scroll direction {target!r}; "
+                    "expected up/down/left/right or a target"
+                )
+            handle = target if isinstance(target, BrowserHandle) else self.locate(target)
+            # Scrolling a collection is unambiguous: bring its first item into view.
+            locator = handle.locator.first
+            locator.scroll_into_view_if_needed(timeout=self.default_timeout_ms)
+            if amount:
+                locator.hover()
+                self.page.mouse.wheel(0, amount)
+        except PlaywrightError as exc:
+            raise ActionFailed(f"scroll failed: {exc}") from exc
 
     # --------------------------------------------------------------- picking
 
