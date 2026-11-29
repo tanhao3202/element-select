@@ -10,5 +10,11 @@
 - 项目：通用桌面自动化（RPA 式），三库架构（浏览器 / 桌面 / 图片元素库）+ 双轨定位。
 - 底层：Playwright / pywinauto(UIA)+pywin32(SAP) / OpenCV+mss。
 - 浏览器接管：路径 A（CDP 端口，PoC 用）→ 路径 B（扩展桥，产品化），终态混合双通道。
-- 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/PROGRESS.md`（进度以 PROGRESS 为准）。
+- 元素库：`library/` 固定位置，**分组目录强制 ASCII**（中文放元素 `name` / `_group.yaml` `title`），
+  元素记录 YAML，引用支持路径字符串 / 对象属性链（`lib.browser.poc.login.登录按钮`）/
+  `rpa.elements.…click()` / id。
+- 版本管理：git（`main` 分支），基线 tag `v0.1.0`（commit `03325c5`）；`.venv/`、缓存、
+  Chrome 调试 profile、临时截图不入库。
+- 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/PROGRESS.md`（进度以 PROGRESS 为准）、
+  `docs/CHANGELOG.md`（迭代变更说明）。
 - 详细日志见 `memory/2026-11-29.md`。
