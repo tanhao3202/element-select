@@ -16,6 +16,9 @@
 - 版本管理：git（`master` 分支），基线 tag `v0.1.0`（commit `03325c5`）；远程
   `origin = https://gitee.com/tanhao3202/element-select.git`（已推送）。`.venv/`、缓存、
   Chrome 调试 profile、临时截图不入库。
-- 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/PROGRESS.md`（进度以 PROGRESS 为准）、
+- 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`（**待办唯一权威**：
+  任务 ID + 依赖 + 验收标准 + 版本门禁）、`docs/PROGRESS.md`（已完成与决策）、
   `docs/CHANGELOG.md`（迭代变更说明）。
-- 详细日志见 `memory/2026-11-29.md`。
+- 当前版本节奏：v0.1.0 已发布（浏览器基线）→ v0.2.0 CLI/导入导出/截图/URL 守卫/自愈 →
+  v0.3.0 桌面 → v0.4.0 图片 + 三库贯通 → v0.5.0 流程执行 → v1.0.0 路径 B。
+- 详细日志见 `memory/2026-11-30.md`（最新）、`memory/2026-11-29.md`。

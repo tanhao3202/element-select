@@ -102,17 +102,20 @@ elementSelect/
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 总体架构、底层选型、浏览器接管 A/B 路径、风险清单 |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | **待办清单**：任务 ID、依赖关系、验收标准、版本节奏 |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 2026-11-29 迭代变更说明（含破坏性迁移步骤） |
 
 ## 路线图
 
+完整清单（含依赖、验收标准、版本门禁）见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+
 - [x] 浏览器：元素库 + 策略链 driver + 参数化 + 集合 + 对象 API
 - [x] GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
-- [ ] CLI 与库导出导入（`elementrpa lib export/import/audit/tree`）
-- [ ] 抓取时保存元素截图、`url_pattern` 校验、断线自愈
-- [ ] 桌面 driver（pywinauto / UIA）、SAP（GUI Scripting）
-- [ ] 图片 driver（mss + OpenCV 模板匹配）
-- [ ] 流程编排 / 运行报告、路径 B 扩展桥
+- [ ] **v0.2.0** CLI 与库导出导入、抓取截图、`url_pattern` 校验、断线自愈、`wait` / 集合增强
+- [ ] **v0.3.0** 桌面 driver（pywinauto / UIA）+ SAP scripting 开关确认
+- [ ] **v0.4.0** 图片 driver（mss + OpenCV）+ 三库策略链贯通 + SAP driver
+- [ ] **v0.5.0** 流程编排 / 数据驱动 / 运行报告
+- [ ] **v1.0.0** 路径 B 扩展桥、打包分发、CI
 
 ## 已知限制
 

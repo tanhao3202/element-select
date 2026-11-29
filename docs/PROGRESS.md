@@ -22,6 +22,7 @@
 | 2026-11-30 | **建立 git 仓库并完成首次提交**（基线 v0.1.0）；`.gitignore` 排除 `.venv/`、`__pycache__`、`.cache/`、`.ruff_cache/`、Chrome 调试 profile、临时截图（`poc/*.png|*.bmp`） | 用户要求保存进度 |
 | 2026-11-30 | 推送 Gitee 并**以合并方式**接入远端初始 README（未 force push）；本地分支改名 `master` 对齐远端默认分支 | 用户指定远端地址；远端已有 Initial commit，避免覆盖 |
 | 2026-11-30 | **README 替换为项目说明**（中英双版）：特性、快速开始、最小示例、目录结构、文档索引、路线图、已知限制 | Gitee 模板文案无实际信息 |
+| 2026-11-30 | **待办清单固化为 `docs/ROADMAP.md`**：任务 ID + 勾选框 + 依赖图 + 验收标准 + 版本门禁；待办以 ROADMAP 为准，PROGRESS 只记已完成与决策 | 口头清单无法追踪依赖，也无法判断"做完" |
 
 ## 里程碑
 
@@ -75,11 +76,12 @@
     typer 0.29.3 / pytest 9.2.0（dev）；锁文件 `uv.lock` 已生成
   - 注意：playwright 仅装 Python 包（用系统 Chrome 走 CDP，无需 `playwright install`
     下载浏览器）
-- 规划文档已就绪（均为设计稿，无任何可执行代码）：
+- 文档体系（四份，职责不重叠）：
   - `docs/ARCHITECTURE.md` — 总体架构、底层选型、A/B 路径、风险清单
-  - `docs/DESIGN.md` — 三库 YAML schema、Action 层接口、缓存层设计、PoC 验收标准、
-    阶段路线图
-  - `docs/PROGRESS.md` — 本文档
+  - `docs/DESIGN.md` — 三库 YAML schema、Action 接口、参数化、缓存层、GUI 设计
+  - `docs/ROADMAP.md` — **待办唯一权威**：任务 ID、依赖图、验收标准、版本门禁
+  - `docs/PROGRESS.md` — 本文档（决策记录 + 已完成状态）
+  - `docs/CHANGELOG.md` — 迭代变更说明
 - **M1 已完成**：浏览器路径 A PoC 6/6 通过（Chrome 158 实测，独立 profile 启动，
   CDP attach + role/label 定位 + 集合 count/nth 全部可用），验收记录
   `poc/browser_poc/RESULT.md`。
@@ -113,6 +115,10 @@
 
 ## 下一步
 
-1. **桌面 driver**：pywinauto(UIA) + 桌面元素抓取/验证（三库最后一块硬骨头）
-2. **image driver**：OpenCV 模板匹配 + mss 截图 + 框选抓取
-3. 编译缓存（`.cache/library.bin`）与 CLI（`elementrpa lib export/import/audit`）
+待办与依赖以 **`docs/ROADMAP.md`** 为准，此处只列当前起手顺序：
+
+1. **v0.2.0（P0）**：`LIB-01` CLI 骨架 → `LIB-02/04` 导出与运维命令 → `LIB-03` 导入；
+   并行 `BR-01`（URL 守卫）、`CAP-01`（抓取截图）
+2. **v0.3.0**：`DESK-01/02` 桌面 driver；同时发出 `SAP-00` scripting 开关确认
+3. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通
+4. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
