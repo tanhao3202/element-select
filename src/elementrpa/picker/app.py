@@ -1,10 +1,11 @@
 """ElementPicker GUI — Tkinter, zero extra dependencies (DESIGN.md §10).
 
-Layout: toolbar (project dir + grab buttons) / left library tree / right detail
-(meta + strategy chain + YAML source) / bottom status bar.
+Layout: three toolbar rows (project / library actions / search) · left library tree
+· right notebook (detail · YAML source · audit) · bottom status bar.
 
-v1 scope: browse, inspect, edit YAML, rename, delete, and **verify** elements
-(highlight + match count). Pick/capture flows land in the next iteration.
+Scope: browse + search, inspect, structured edit, YAML edit, rename, delete,
+verify (highlight + match count), browser grab, export/import, audit, and
+remembered window/column state.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from elementrpa.core.render import placeholders_in
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
 from elementrpa.picker.highlight import ScreenHighlighter
+from elementrpa.picker.state import PickerState
 
 FONT_UI = ("Microsoft YaHei UI", 9)
 FONT_SMALL = ("Consolas", 8)
@@ -68,11 +70,20 @@ class ElementPickerApp:
     Args:
         root: Tk root window.
         project_root: Project root containing ``library/`` (defaults to ``cwd``).
+        state_path: Where to persist window geometry / column widths. Defaults to
+            ``<project>/.cache/picker-ui.json``; pass an explicit path in tests.
     """
 
-    def __init__(self, root: tk.Tk, project_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        project_root: Path | None = None,
+        state_path: Path | None = None,
+    ) -> None:
         self.root = root
         self.project_root = Path(project_root) if project_root else Path.cwd()
+        self._state_path = Path(state_path) if state_path else None
+        self.state = PickerState.load(self._state_file())
         self.library: ElementLibrary | None = None
         self.current_ref: str | None = None
         self._current_target: Target | None = None
@@ -81,26 +92,74 @@ class ElementPickerApp:
         self.highlighter = ScreenHighlighter(root)
         self._highlight_job: str | None = None
         self._highlighted_locator: Any | None = None
+        self._audit_refs: dict[str, str] = {}
+        self._suspend_select = False
 
         root.title("elementSelect — 元素选择器")
-        root.geometry("1180x760")
+        root.geometry(self.state.geometry or "1180x760")
         root.minsize(980, 620)
 
         self._build_toolbar()
         self._build_body()
         self._build_statusbar()
         self._open_project(self.project_root)
+        self.root.after_idle(self._apply_state)
+
+    # ------------------------------------------------------------------ state
+
+    def _state_file(self) -> Path:
+        """Resolve the state file: explicit override or ``<project>/.cache``."""
+        if self._state_path is not None:
+            return self._state_path
+        return self.project_root / ".cache" / "picker-ui.json"
+
+    def _apply_state(self) -> None:
+        """Restore the sash and column widths once the window is realised."""
+        if self.state.sash is not None:
+            try:
+                self.paned.sashpos(0, self.state.sash)
+            except tk.TclError:  # pragma: no cover - not realised yet
+                pass
+        for cid, width in self.state.columns.items():
+            try:
+                self.strategy_tree.column(cid, width=width)
+            except tk.TclError:  # pragma: no cover - widget destroyed
+                pass
+
+    def _capture_state(self) -> PickerState:
+        """Read the current window geometry / sash / column widths."""
+        geometry = None
+        try:
+            if self.root.winfo_width() > 400 and self.root.winfo_height() > 300:
+                geometry = self.root.winfo_geometry()
+        except tk.TclError:  # pragma: no cover - window destroyed
+            geometry = None
+        sash = None
+        try:
+            position = self.paned.sashpos(0)
+            if position > 0:
+                sash = position
+        except tk.TclError:  # pragma: no cover - not realised
+            sash = None
+        columns = dict(self.state.columns)
+        for cid in columns:
+            try:
+                columns[cid] = int(self.strategy_tree.column(cid, "width"))
+            except tk.TclError:  # pragma: no cover - widget destroyed
+                pass
+        return PickerState(geometry=geometry, sash=sash, columns=columns)
 
     # ---------------------------------------------------------------- building
 
     def _build_toolbar(self) -> None:
-        bar = ttk.Frame(self.root, padding=(10, 8))
+        # Row 1 — project directory (entry stretches, buttons stay right).
+        bar = ttk.Frame(self.root, padding=(10, 8, 10, 0))
         bar.pack(side="top", fill="x")
 
         ttk.Label(bar, text="项目目录:", font=FONT_UI).pack(side="left")
         self.project_var = tk.StringVar(value=str(self.project_root))
-        ttk.Entry(bar, textvariable=self.project_var, width=44).pack(
-            side="left", padx=(6, 4)
+        ttk.Entry(bar, textvariable=self.project_var, width=24).pack(
+            side="left", padx=(6, 6), fill="x", expand=True
         )
         ttk.Button(bar, text="浏览…", command=self._choose_project).pack(side="left")
         ttk.Button(
@@ -109,26 +168,64 @@ class ElementPickerApp:
             command=lambda: self._open_project(Path(self.project_var.get())),
         ).pack(side="left", padx=(6, 0))
 
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
+        # Row 2 — library actions (left) and grab actions (right).
+        bar2 = ttk.Frame(self.root, padding=(10, 6, 10, 0))
+        bar2.pack(side="top", fill="x")
 
-        ttk.Button(bar, text="新建分组", command=self._new_group).pack(side="left")
-        ttk.Button(bar, text="刷新", command=self._refresh_all).pack(
+        ttk.Button(bar2, text="新建分组", command=self._new_group).pack(side="left")
+        ttk.Button(bar2, text="刷新", command=self._refresh_all).pack(
             side="left", padx=4
         )
+        self._build_library_menu(bar2)
 
         ttk.Button(
-            bar, text="抓取: 图片", command=lambda: self._grab_notice("image")
+            bar2, text="抓取: 图片", command=lambda: self._grab_notice("image")
         ).pack(side="right")
         ttk.Button(
-            bar, text="抓取: 桌面", command=lambda: self._grab_notice("desktop")
+            bar2, text="抓取: 桌面", command=lambda: self._grab_notice("desktop")
         ).pack(side="right", padx=4)
-        ttk.Button(
-            bar, text="抓取: 浏览器", command=self._grab_browser
-        ).pack(side="right")
+        ttk.Button(bar2, text="抓取: 浏览器", command=self._grab_browser).pack(
+            side="right"
+        )
+
+        # Row 3 — search box + result counter.
+        bar3 = ttk.Frame(self.root, padding=(10, 6))
+        bar3.pack(side="top", fill="x")
+
+        ttk.Label(bar3, text="搜索:", font=FONT_UI).pack(side="left")
+        self.search_var = tk.StringVar()
+        self.search_entry = ttk.Entry(bar3, textvariable=self.search_var, width=26)
+        self.search_entry.pack(side="left", padx=(6, 4))
+        ttk.Button(bar3, text="清除", width=5, command=self._clear_search).pack(
+            side="left"
+        )
+        self.search_info = tk.StringVar(value="")
+        ttk.Label(
+            bar3, textvariable=self.search_info, font=FONT_UI, foreground=GROUP_COLOR
+        ).pack(side="left", padx=8)
+
+        self.search_var.trace_add("write", lambda *_: self._refresh_tree())
+        self.search_entry.bind("<Escape>", lambda _e: self._clear_search())
+
+    def _build_library_menu(self, parent: tk.Misc) -> None:
+        """Library operations menu (export / import / audit) — UX-02."""
+        button = ttk.Menubutton(parent, text="库操作 ▾")
+        menu = tk.Menu(button, tearoff=False)
+        menu.add_command(label="导出所选分组…", command=self._export_group)
+        menu.add_command(
+            label="导出整库…", command=lambda: self._export_group(whole=True)
+        )
+        menu.add_separator()
+        menu.add_command(label="导入 zip…", command=self._import_archive)
+        menu.add_separator()
+        menu.add_command(label="体检（audit）", command=self._run_audit)
+        button["menu"] = menu
+        button.pack(side="left", padx=(8, 0))
 
     def _build_body(self) -> None:
         paned = ttk.PanedWindow(self.root, orient="horizontal")
         paned.pack(side="top", fill="both", expand=True, padx=10, pady=(0, 6))
+        self.paned = paned
 
         left = ttk.Frame(paned)
         self.tree = ttk.Treeview(left, show="tree", selectmode="browse")
@@ -137,6 +234,8 @@ class ElementPickerApp:
         self.tree.pack(side="left", fill="both", expand=True)
         vbar.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Down>", lambda _e: self._move_selection(1))
+        self.tree.bind("<Up>", lambda _e: self._move_selection(-1))
         self.tree.tag_configure("group", foreground=GROUP_COLOR)
         self.tree.tag_configure("target", foreground=TARGET_COLOR)
         for kind, color in KIND_COLORS.items():
@@ -173,7 +272,41 @@ class ElementPickerApp:
         self.yaml_text.pack(side="left", fill="both", expand=True)
         ybar.pack(side="right", fill="y")
 
+        self._build_audit_tab()
+
         paned.add(right, weight=3)
+
+    def _build_audit_tab(self) -> None:
+        """Audit panel: problems listed, double-click jumps to the element."""
+        tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(tab, text="库体检")
+        self.audit_tab = tab
+
+        head = ttk.Frame(tab)
+        head.pack(fill="x", pady=(0, 6))
+        ttk.Button(head, text="体检", command=self._run_audit).pack(side="left")
+        self.audit_summary = tk.StringVar(value="尚未体检")
+        ttk.Label(
+            head,
+            textvariable=self.audit_summary,
+            font=FONT_UI,
+            foreground=GROUP_COLOR,
+        ).pack(side="left", padx=10)
+
+        wrap = ttk.Frame(tab)
+        wrap.pack(fill="both", expand=True)
+        self.audit_tree = ttk.Treeview(
+            wrap, columns=("no", "issue"), show="headings", height=12
+        )
+        self.audit_tree.heading("no", text="#")
+        self.audit_tree.heading("issue", text="问题（双击跳到元素）")
+        self.audit_tree.column("no", width=44, anchor="center", stretch=False)
+        self.audit_tree.column("issue", width=620, anchor="w")
+        abar = ttk.Scrollbar(wrap, orient="vertical", command=self.audit_tree.yview)
+        self.audit_tree.configure(yscrollcommand=abar.set)
+        self.audit_tree.pack(side="left", fill="both", expand=True)
+        abar.pack(side="right", fill="y")
+        self.audit_tree.bind("<Double-1>", self._on_audit_activate)
 
     def _build_detail_tab(self, parent: ttk.Frame) -> None:
         header = ttk.Frame(parent)
@@ -348,23 +481,130 @@ class ElementPickerApp:
         self._refresh_tree()
         self._set_status(f"已刷新 · {len(self.library.names())} 个元素", "idle")
 
+    # ------------------------------------------------- 库操作（UX-02：无命令行）
+
+    def _current_group(self) -> str | None:
+        """Group implied by the tree selection (``None`` = whole library)."""
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        iid = selection[0]
+        if iid.startswith("group:"):
+            return iid[len("group:"):] or None
+        if iid.startswith("target:"):
+            return iid[len("target:"):].rsplit("/", 1)[0] or None
+        return None
+
+    def _export_group(self, whole: bool = False) -> None:
+        """Export the selected group (or the whole library) through the library API."""
+        if self.library is None:
+            return
+        group = None if whole else self._current_group()
+        default_name = f"{(group or 'library').replace('/', '-')}-export.zip"
+        destination = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="导出元素库" + (f"（分组 {group}）" if group else "（整库）"),
+            defaultextension=".zip",
+            initialfile=default_name,
+            filetypes=[("Zip 包", "*.zip")],
+        )
+        if not destination:
+            return
+        try:
+            written = self.library.export(group, destination)
+        except ElementRPAError as exc:
+            messagebox.showerror("导出失败", str(exc), parent=self.root)
+            self._set_status(f"导出失败：{exc}", "error")
+            return
+        self._set_status(f"已导出 {group or '整库'} → {written}", "ok")
+
+    def _import_archive(self) -> None:
+        """Import a package into the library (merge = safe id remapping)."""
+        if self.library is None:
+            return
+        archive = filedialog.askopenfilename(
+            parent=self.root,
+            title="导入元素库（冲突默认安全重映射，不覆盖现有元素）",
+            filetypes=[("Zip 包", "*.zip")],
+        )
+        if not archive:
+            return
+        try:
+            result = self.library.import_(archive, conflict="merge")
+        except ElementRPAError as exc:
+            messagebox.showerror("导入失败", str(exc), parent=self.root)
+            self._set_status(f"导入失败：{exc}", "error")
+            return
+        self.library.refresh()
+        self._refresh_tree()
+        self._set_status(
+            f"已导入 {len(result.imported)} 个元素"
+            f" · 跳过 {len(result.skipped)}"
+            f" · 重映射 {result.remapped}",
+            "ok",
+        )
+
+    def _run_audit(self) -> None:
+        """Scan the library and list problems in the audit tab (LIB-04 reuse)."""
+        if self.library is None:
+            return
+        problems = self.library.audit()
+        self.audit_tree.delete(*self.audit_tree.get_children())
+        self._audit_refs = {}
+        for index, problem in enumerate(problems, start=1):
+            iid = f"issue-{index}"
+            self.audit_tree.insert("", "end", iid=iid, values=(index, problem))
+            target_id = problem.split(" ", 1)[0]
+            try:
+                self._audit_refs[iid] = self.library.ref_of(self.library.get(target_id))
+            except ElementRPAError:
+                continue  # problem is not tied to a single element
+        self.notebook.select(self.audit_tab)
+
+        if problems:
+            self.audit_summary.set(f"发现 {len(problems)} 个问题")
+            self._set_status(f"体检发现 {len(problems)} 个问题（双击可跳转）", "warn")
+        else:
+            self.audit_summary.set(f"体检通过 · {len(self.library.all_targets())} 个元素无问题")
+            self._set_status(f"体检通过 · {len(self.library.all_targets())} 个元素无问题", "ok")
+
+    def _on_audit_activate(self, _event: object = None) -> None:
+        """Jump from an audit row to the offending element."""
+        selection = self.audit_tree.selection()
+        if not selection:
+            return
+        ref = self._audit_refs.get(selection[0])
+        if ref:
+            self._select_ref(ref)
+
     def _refresh_tree(self) -> None:
+        """Rebuild the library tree, honouring the search box (UX-03 / UX-04)."""
+        if not hasattr(self, "tree"):
+            return  # a StringVar trace can fire before the body is built
         self.tree.delete(*self.tree.get_children())
         if self.library is None:
             return
 
-        for key in self.library.names():
+        refs = self.library.names()
+        query = self.search_var.get().strip().lower()
+        shown = 0
+        for key in refs:
+            if query and not self._matches_query(key, query):
+                continue
+            shown += 1
             parts = key.split("/")
             parent = ""
             for depth, part in enumerate(parts[:-1]):
                 gid = "group:" + "/".join(parts[: depth + 1])
                 if not self.tree.exists(gid):
+                    group_path = "/".join(parts[: depth + 1])
+                    title = self.library.group_title(group_path)
                     tag = f"kind-{parts[0]}" if depth == 0 else "group"
                     self.tree.insert(
                         parent,
                         "end",
                         iid=gid,
-                        text=part,
+                        text=f"{title} ({part})" if title else part,
                         open=True,
                         tags=(tag,),
                     )
@@ -373,9 +613,93 @@ class ElementPickerApp:
                 parent, "end", iid="target:" + key, text=parts[-1], tags=("target",)
             )
 
+        if query:
+            self.search_info.set(f"{shown}/{len(refs)} 个元素")
+        else:
+            self.search_info.set(f"{len(refs)} 个元素")
+
+        # Keep the current element visible without re-loading its detail (which
+        # would discard unsaved edits in the form).
+        if self.current_ref and self.tree.exists("target:" + self.current_ref):
+            iid = "target:" + self.current_ref
+            self._suspend_select = True
+            try:
+                self.tree.selection_set(iid)
+                self.tree.see(iid)
+            finally:
+                self._suspend_select = False
+
+    def _matches_query(self, ref: str, query: str) -> bool:
+        """Decide whether one element matches the search box.
+
+        Searched fields: reference path, name, id, tags, aliases, strategy
+        values and the Chinese titles of every ancestor group.
+
+        Args:
+            ref: Element reference such as ``browser/poc/login/登录按钮``.
+            query: Already lower-cased search text.
+
+        Returns:
+            ``True`` when any field contains ``query``.
+        """
+        if self.library is None:
+            return False
+        target = self.library.get(ref)
+        haystack: list[Any] = [
+            ref,
+            target.name,
+            target.id,
+            *target.tags,
+            *target.aliases,
+        ]
+        haystack += [str(s.ref or s.value or "") for s in target.strategies]
+        parts = ref.split("/")[:-1]
+        for depth in range(1, len(parts) + 1):
+            title = self.library.group_title("/".join(parts[:depth]))
+            if title:
+                haystack.append(title)
+        return any(query in str(item).lower() for item in haystack)
+
+    def _visible_targets(self) -> list[str]:
+        """Return the iids of every element currently shown in the tree."""
+        found: list[str] = []
+
+        def walk(node: str) -> None:
+            for child in self.tree.get_children(node):
+                if child.startswith("target:"):
+                    found.append(child)
+                walk(child)
+
+        walk("")
+        return found
+
+    def _move_selection(self, delta: int) -> str:
+        """Move the tree selection one element up/down (keyboard navigation)."""
+        items = self._visible_targets()
+        if not items:
+            return "break"
+        current = self.tree.selection()
+        if current and current[0] in items:
+            index = items.index(current[0]) + delta
+        else:
+            index = 0 if delta > 0 else len(items) - 1
+        index = max(0, min(len(items) - 1, index))
+        self._select_ref(items[index][len("target:"):])
+        return "break"
+
+    def _clear_search(self) -> None:
+        """Reset the search box and rebuild the full tree."""
+        if self.search_var.get():
+            self.search_var.set("")
+        else:
+            self._refresh_tree()
+        self.search_entry.focus_set()
+
     # -------------------------------------------------------------- selection
 
     def _on_tree_select(self, _event: object = None) -> None:
+        if self._suspend_select:
+            return
         selection = self.tree.selection()
         if not selection:
             return
@@ -435,6 +759,9 @@ class ElementPickerApp:
     def _select_ref(self, ref: str) -> None:
         """Select a target node programmatically (also loads its detail)."""
         iid = "target:" + ref
+        if not self.tree.exists(iid) and self.search_var.get():
+            # Hidden by the search filter — clear it rather than fail silently.
+            self._clear_search()
         if self.tree.exists(iid):
             self.tree.selection_set(iid)
             self.tree.see(iid)
@@ -1043,13 +1370,15 @@ class ElementPickerApp:
             pass
 
     def shutdown(self) -> None:
-        """Release GUI resources (highlight overlays, CDP connection)."""
+        """Release GUI resources and persist window/column state (UX-05)."""
         self._cancel_highlight_job()
         self._clear_highlight()
         self.highlighter.clear()
         if self._driver is not None:
             self._driver.close()
             self._driver = None
+        self.state = self._capture_state()
+        self.state.save(self._state_file())
 
     # -------------------------------------------------------------- status bar
 

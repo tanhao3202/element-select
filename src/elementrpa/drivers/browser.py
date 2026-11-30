@@ -242,11 +242,24 @@ class BrowserCollection:
             return self._locator.all_inner_texts()
 
         seen: dict[str, None] = {}
+        idle_rounds = 0
         for _ in range(max_rounds):
+            before = len(seen)
             for text in self._locator.all_inner_texts():
                 seen.setdefault(text, None)
+            gained = len(seen) > before
+
             if not self._scroll_step():
-                break
+                # The container cannot scroll any further. Virtualised lists may
+                # still be rendering the rows revealed by the previous step, so
+                # require two consecutive quiet passes before stopping.
+                idle_rounds += 1
+                if idle_rounds >= 2 and not gained:
+                    break
+                self._driver.page.wait_for_timeout(150)
+                continue
+
+            idle_rounds = 0
             self._driver.page.wait_for_timeout(120)
         return list(seen)
 
