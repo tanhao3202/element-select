@@ -1670,3 +1670,8 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 - **对用户是"一次性手工步骤"**：安装引导必须写清楚，否则用户会以为装完了其实没启用；
 - 双通道探测（PROD-02）要能识别"扩展没装/被禁用"，并降级到 CDP 或给出明确提示。
 
+**可加载性**：仓库里带 `config.js`（默认 `127.0.0.1:8765` + 固定 token），
+所以 `poc/browser_ext/` 本身就是可加载目录；`serve.py` 起桥、`--selftest` 自动验证
+（用仓库里的扩展副本拉一个 Chromium，`SELFTEST PASS` 才算通）。安装引导见
+`docs/EXTENSION_INSTALL.md`。
+

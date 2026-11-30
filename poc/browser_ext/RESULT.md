@@ -79,7 +79,21 @@
 - Chrome 重启后扩展仍在（已解压扩展会被记住），只有删目录/换机器才需要重装；
 - PROD-03 打包只需带 `extension/` 目录 + 一页引导，**不需要注册表或商店发布流程**。
 
-## 6. 边界（没做，别当成已完成）
+## 6. 现在就能手动装（2026-11-30 补）
+
+仓库里补了 `config.js`（默认 `http://127.0.0.1:8765` / `token=dev-poc`），
+所以 `poc/browser_ext/` **直接就是可加载的扩展目录**，不再需要先跑脚本生成配置。
+
+```bash
+python poc/browser_ext/serve.py                  # 起桥（保持窗口开着）
+# chrome://extensions → 开发者模式 → 加载已解压的扩展程序 → 选 poc/browser_ext
+python poc/browser_ext/serve.py --selftest --interactive   # 命令行里 poke 扩展
+```
+
+`--selftest` 实测：`SELFTEST PASS`，`find css #login-btn` → `count=1 rect=(344,217,68,36)`。
+安装与排障步骤见 `docs/EXTENSION_INSTALL.md`。
+
+## 7. 边界（没做，别当成已完成）
 
 - 没做 Native Messaging / 注册表 / 双通道探测（PROD-02）——**传输层是唯一还没产品化的部分**；
 - 没做 iframe 穿透与虚拟滚动收集（`texts(scroll_collect)`）；

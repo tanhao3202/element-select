@@ -139,7 +139,8 @@
         const wantedRole = norm(spec.role || spec.value || "");
         const wantedName = spec.name == null ? null : spec.name;
         return allElements().filter((el) => {
-          if (roleOf(el) !== wantedRole) return false;
+          // role 留空 = 不按 role 过滤，只按可及名称找（命令行调试用）
+          if (wantedRole && roleOf(el) !== wantedRole) return false;
           if (wantedName == null) return true;
           return textMatches(accessibleName(el), wantedName, spec.name_match || matchMode);
         });

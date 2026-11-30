@@ -35,8 +35,9 @@ CHROME_CANDIDATES = [
 sys.path.insert(0, str(EXT_SRC))
 sys.path.insert(0, str(ROOT / "src"))
 
-import bridge  # noqa: E402
-from elementrpa.library.library import ElementLibrary  # noqa: E402
+import bridge
+
+from elementrpa.library.library import ElementLibrary
 
 
 def chrome_path() -> str:
@@ -110,7 +111,7 @@ def launch(url: str) -> subprocess.Popen:
         # Chrome 137+ 在官方版里屏蔽了 --load-extension，需要显式关掉该开关
         "--disable-features=Translate,OptimizationHints,DisableLoadExtensionCommandLineSwitch",
         "--headless=new",
-        f"--enable-logging=stderr",
+        "--enable-logging=stderr",
         "--log-level=1",
         # 窗口故意开小：页面才会溢出，scroll 才测得出效果
         "--window-size=480,420",

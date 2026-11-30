@@ -22,7 +22,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urlparse
 
 #: Extensions allowed to be served to the test page.
@@ -90,7 +90,7 @@ class Bridge:
         self._httpd.shutdown()
         self._httpd.server_close()
 
-    def __enter__(self) -> Bridge:
+    def __enter__(self) -> Self:
         return self.start()
 
     def __exit__(self, *exc_info: object) -> None:
@@ -174,7 +174,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     server: ThreadingHTTPServer
 
-    def log_message(self, *args: Any) -> None:  # noqa: D102 - silence the default log
+    def log_message(self, *args: Any) -> None:
         return
 
     @property
@@ -204,7 +204,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/poll":
             if not self._authorised(parsed.query):
@@ -226,7 +226,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json({"error": "not found"}, status=404)
 
-    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_POST(self) -> None:
         # 先把请求体读干净再回包：否则客户端还在写、服务端已关连接，
         # Windows 上会变成 ConnectionAborted（偶发、只在测试里暴露）
         length = int(self.headers.get("Content-Length") or 0)
