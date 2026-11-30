@@ -2,8 +2,8 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（**v0.4.0 已发布**；三库可用；**P2：RUN-01 / RUN-05 ✅**，
-> RUN-02/03/04 待做；P3 产品化未开始；SAP 线暂缓）
+> 最后更新：2026-11-30（**v0.5.0 已发布**：三库 + 流程执行器 + 数据驱动 + JSON/HTML 报告
+> + 错误策略；P2 全部完成；下一步 P3 产品化；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -25,7 +25,7 @@
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
-| P2 执行层 | 5 | 2 | v0.5.0 |
+| P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
@@ -269,9 +269,9 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
 | [x] | RUN-01 | **流程/步骤模型 + 执行器**：步骤日志、失败截图、重试 | BR-02, CAP-01 | L | 一个 3 步流程（打开页 → 输入 → 点击）可跑通；每步记录耗时/命中策略；失败自动截图并继续/中止可配；重试次数与间隔可配 |
-| [ ] | RUN-02 | **数据驱动**：Excel / CSV 行 → `params` | B-06 | S | 读 xlsx 每行喂给参数化元素，循环执行；缺列时报错指明列名与行号 |
-| [ ] | RUN-03 | **运行报告**：JSON + HTML | RUN-01 | M | 报告含总耗时、每步状态、命中策略分布、失败截图链接；HTML 可离线打开 |
-| [ ] | RUN-04 | **错误策略落地**：重试曲线、`EnvironmentMismatch` 自动换模板 | RUN-01, IMG-01 | S | 图片元素在 DPI 不匹配时自动换变体而非直接失败；重试曲线（固定/指数）可配 |
+| [x] | RUN-02 | **数据驱动**：Excel / CSV 行 → `params` | B-06 | S | 读 xlsx 每行喂给参数化元素，循环执行；缺列时报错指明列名与行号 |
+| [x] | RUN-03 | **运行报告**：JSON + HTML | RUN-01 | M | 报告含总耗时、每步状态、命中策略分布、失败截图链接；HTML 可离线打开 |
+| [x] | RUN-04 | **错误策略落地**：重试曲线、`EnvironmentMismatch` 自动换模板 | RUN-01, IMG-01 | S | 图片元素在 DPI 不匹配时自动换变体而非直接失败；重试曲线（固定/指数）可配 |
 | [x] | RUN-05 | **`elementrpa run` 子命令** | RUN-01, LIB-01 | S | 命令行可执行流程文件并输出报告路径；退出码反映成败（CI 可用） |
 
 **RUN-01 / RUN-05 验收证据（2026-11-30，已完成）**
@@ -289,6 +289,19 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 流程不进元素索引 | `lib list` 不出现流程名；`lib audit` 输出「16 个元素 · 1 个流程无问题」 |
 | 测试 | `test_flows.py` 22 + `test_runner.py` 13 + `test_cli_run.py` 9 + `test_facade_screen.py` 15；全量 **265 passed / 35 skipped / 39 deselected**，`ruff` 0 |
 | 未覆盖 | 浏览器 3 步流程（本机无 CDP 会话）；`continue` 语义（用户决策暂不做）；HTML 报告（RUN-03） |
+
+**RUN-02 / RUN-03 / RUN-04 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 读 xlsx 每行喂参数，循环执行 | 真机 `run 数据-桌面计数 --data rows.csv`：2 行各跑一遍（2797 / 945ms）；xlsx 用例覆盖数字 `12`（不是 `12.0`）、日期、空单元格、命名工作表 |
+| 缺列报列名与行号 | `check_columns` 在任何动作前执行；错误含「数据缺少列：order（第 1 行就会用到）」+ 表头清单；CLI 退出码 2（`test_run_with_data_reports_a_missing_column_before_running`） |
+| 报告含总耗时 / 每步状态 / 命中策略分布 / 失败截图链接 | JSON：`elapsed_ms`、`steps[].status`、`steps[].engine`、`steps[].screenshot`；HTML：概要卡（步数/失败/跳过/重试）+「命中策略分布」+ 截图缩略 `<img>` |
+| HTML 可离线打开 | `render_html` 单文件、内联 CSS、无 `<script>`、无 `http(s)://`（`test_html_is_self_contained` 断言） |
+| 重试曲线可配 | `RetrySpec.delay_ms`：`none`/`linear`/`exponential` 三组断言 + `max_interval_ms` 截断；runner 实测 sleep 序列 `[0.1, 0.2]` |
+| DPI 不匹配自动适配 | `test_rescaled_match_is_flagged_degraded`：125% 屏幕 + 100% 模板 → 重采样命中，`degraded=True`，`last_note` 报「缩放漂移 100% → 125%」；关闭 `rescale` 或仍不中 → `EnvironmentMismatch` |
+| 测试 | `test_data.py` 17 + `test_report.py` 9 + `test_image_dpi.py` 6 + `test_runner.py` +8 + `test_cli_run.py` +5；全量 **313 passed / 35 skipped / 39 deselected（387 项）**，`ruff` 0 |
+| 未覆盖 | `.xls`（老二进制格式，需另存为 xlsx）；HTML 里的截图缩略未做点击放大；`on_error: continue` 按决策未做 |
 
 ## 7. P3 · 产品化（目标 v1.0.0）
 
@@ -354,7 +367,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | v0.2.1 | 选择器体验补齐（UX-02~05）+ `__version__` 动态化 + CI 闸门（已发布） | 113 项测试结果一致 + ruff 0 告警 + tag；CI 配置就绪（托管平台待接） |
 | v0.3.0 | 桌面 driver + 桌面抓取/验证（**并入 v0.4.0 发布**） | 真实业务软件实测通过（影刀设计器 252 控件 / 1128ms） |
 | **v0.4.0** | 桌面 + 图片两线合并：三库均可用 + 跨库兜底 + 抓取位置先验（**已发布 2026-11-30**，SAP driver 暂缓） | 三库元素各自真机闭环；DPI 125%/150% 实测**仍缺**（本机 100%）；`v0.2.1` 的 tag 已补打 |
-| v0.5.0 | 流程执行 + 数据驱动 + 报告 | 端到端流程在真实系统跑通并产出报告 |
+| **v0.5.0** | 流程执行 + 数据驱动 + JSON/HTML 报告 + 错误策略（**已发布 2026-11-30**） | 端到端流程在真实系统跑通并产出报告：`run 数据-桌面计数 --data rows.csv` → 2/2 行 ok，失败行带截图与退出码 1 |
 | v1.0.0 | 路径 B + 打包 + CI | 干净机器解压即用；双通道跑同一套测试 |
 
 发布动作固定：`uv run pytest -q` → `uvx ruff check src tests` → 更新 PROGRESS/CHANGELOG →

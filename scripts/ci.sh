@@ -24,7 +24,9 @@ else
 fi
 
 echo "==> 3/3 pytest (排除 gui / desktop；无 CDP 时 integration 自动 skip)"
-mkdir -p reports
-uv run --frozen pytest -q -m "not gui and not desktop and not screen" --junitxml=reports/junit-local.xml
+mkdir -p reports .cache/pt
+# --basetemp 放在项目内：临时目录可随手清理，也不会污染系统 temp
+uv run --frozen pytest -q -m "not gui and not desktop and not screen" \
+  --basetemp=.cache/pt --junitxml=reports/junit-local.xml
 
 echo "==> CI 闸门全部通过"

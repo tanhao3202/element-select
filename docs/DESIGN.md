@@ -1441,3 +1441,67 @@ HTML 报告属 RUN-03，JSON 字段先按上面定死，避免二次改格式。
 - **`wait` 的 state 按 kind 收窄**：浏览器支持 `appear/disappear/enabled/disabled/stable`，
   桌面与图片只支持 `appear` / `disappear`（像素与 UIA 都读不到 enabled 语义）；
 - **截图是证据不是断言**：不比对前后差异，只回答"当时长什么样"。
+
+
+### 16.8 数据驱动（RUN-02）
+
+```
+elementrpa run 登录并下单 --data orders.xlsx --sheet Sheet1 [--limit 20]
+```
+
+- **表头即变量名**：首行是列名，每行 → 一份 `vars`（与流程 `vars` 合并，**行值优先**）；
+- **CSV 用 `utf-8-sig`**：Excel 导出的 BOM 不该变成第一列的 `\ufeff`；所有值按文本读，
+  订单号 `0012` 不能变成 `12`；
+- **xlsx 用 `openpyxl(read_only=True, data_only=True)`**：只读不写；公式取缓存值；
+  空单元格按空串处理；
+- **缺列在跑之前就报**：流程里用到的 `{{vars.x}}` 不在表头 → `FlowInvalid`，
+  消息给出**列名、行号、表头清单**。跑完 20 行才发现少一列，等于白跑；
+- **行内失败默认中止整批**（与 §16.4 同一条策略）；报告保留已完成的行，
+  `--limit N` 给调试用（只跑前 N 行）；
+- **报告用 `rows[]`**：每行一份 `steps[]`；不带 `--data` 时仍是顶层 `steps`（旧格式不变）。
+
+### 16.9 报告（RUN-03）
+
+一次运行产出两件东西：`reports/<run-id>.json` 与 `reports/<run-id>.html`，
+失败截图在同名目录 `reports/<run-id>/step-<n>_<id>.png`。
+
+HTML 是**自包含**的：内联 CSS、无 JS、无 CDN、无外链字体，双击就能离线看。包含：
+
+| 区块 | 内容 |
+|------|------|
+| 概要 | 流程名、状态、开始时间、总耗时 |
+| 统计 | 步数 / 失败数 / 重试总次数 / **命中策略分布**（`engine` 计数） |
+| 明细 | 每步：状态徽章、action、target、attempts、elapsed、engine、matched、error、截图缩略 |
+| 数据驱动 | 按行分组的 `<details>` 折叠块，每行自己的状态与耗时 |
+
+**降级命中**（§16.10 的重采样）在明细里用橙色徽章标出来——报告的第一读者是排障的人，
+"这次是靠降级才点中的"必须一眼能看到。
+
+### 16.10 错误策略（RUN-04）
+
+**重试曲线**：
+
+```yaml
+defaults:
+  retry:
+    times: 3
+    interval_ms: 500
+    backoff: exponential     # none | linear | exponential
+    max_interval_ms: 8000
+```
+
+第 n 次重试（n 从 1 开始）等待：`none` → `interval_ms`；`linear` → `interval_ms × n`；
+`exponential` → `interval_ms × 2^(n-1)`；三者都被 `max_interval_ms` 截断。
+指数退避是为了"等界面自己缓过来"（弹窗动画、列表加载），而不是把失败堆在同一秒里。
+
+**环境漂移与图片降级**：
+
+- `ImageDriver` 把 `capture.dpi_scale` / `theme` 当作环境指纹；当前 `system_scale()` 与之
+  相差 **> 5%** 即视为**环境漂移**；
+- 全部变体按 §4 的顺序失败后，若存在环境漂移且 `template.value.rescale`（默认 `true`），
+  取**最接近**的变体按 `current / captured` 重采样，再匹配一次：
+  命中 → `ImageHandle(degraded=True)` + 警告「缩放 100%→125% 重采样命中，分数 0.83」；
+- 重采样仍不中 → `EnvironmentMismatch`：给出抓取时/当前缩放、主题，
+  以及"重新抓一份 125% 的变体"的具体建议；
+- **这与 §13.3「不缩放模板」不冲突**：那条说的是"挑变体时别拿缩放糊弄"，
+  这里是"没有对应变体时的最后手段"，且必须标注降级（分数通常低 0.05~0.15）。

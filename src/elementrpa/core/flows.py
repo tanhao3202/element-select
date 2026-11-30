@@ -19,7 +19,7 @@ import io
 import re
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ruamel.yaml import YAML
@@ -53,12 +53,35 @@ class StepAction(str, Enum):
 
 
 class RetrySpec(BaseModel):
-    """Retry policy: ``1 + times`` attempts, ``interval_ms`` apart."""
+    """Retry policy: ``1 + times`` attempts with a configurable curve.
+
+    ``none`` waits ``interval_ms`` every time; ``linear`` multiplies it by
+    the attempt number; ``exponential`` doubles it (DESIGN.md §16.10).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     times: int = Field(default=0, ge=0, le=10)
     interval_ms: int = Field(default=500, ge=0, le=60_000)
+    backoff: Literal["none", "linear", "exponential"] = "none"
+    max_interval_ms: int = Field(default=30_000, ge=0, le=600_000)
+
+    def delay_ms(self, attempt: int) -> int:
+        """Wait before retry number ``attempt`` (1-based), capped.
+
+        Args:
+            attempt: Which retry this is (1 = first retry).
+
+        Returns:
+            Milliseconds to sleep, never above ``max_interval_ms``.
+        """
+        if self.backoff == "linear":
+            raw = self.interval_ms * attempt
+        elif self.backoff == "exponential":
+            raw = self.interval_ms * 2 ** max(0, attempt - 1)
+        else:
+            raw = self.interval_ms
+        return min(raw, self.max_interval_ms)
 
 
 class FlowDefaults(BaseModel):
@@ -182,6 +205,17 @@ def step_placeholders(step: FlowStep) -> set[str]:
     found: set[str] = set()
     for value in (step.text, step.url, step.value, step.params):
         found |= placeholders_of(value)
+    return found
+
+
+def flow_var_names(flow: Flow) -> set[str]:
+    """Variables the flow reads as ``{{vars.x}}`` (data-driven column needs)."""
+    found: set[str] = set()
+    for step in flow.steps:
+        for name in step_placeholders(step):
+            parts = name.split(".")
+            if parts[0] == "vars" and len(parts) >= 2:
+                found.add(parts[1])
     return found
 
 

@@ -83,6 +83,12 @@
 | 2026-11-30 | 失败截图**先元素后全屏**，截图本身失败不影响失败结论 | 证据取不到只该丢证据，不能掩盖原始异常（否则排查会被"截图失败"带偏） |
 | 2026-11-30 | 桌面/图片的 `wait` 只收 `appear`/`disappear`，`assert_that` 不收文本类条件 | 像素与 UIA 没有可信的 enabled/文本语义；拒收并列出支持项，好过做一次假的比对 |
 | 2026-11-30 | 整串只有一个占位符时**保留类型**（`{{steps.rows.matched}}` → int） | 否则 `count` 比较要依赖字符串强转，`"3" == 3` 这种坑迟早踩到 |
+| 2026-11-30 | 数据列一律按**文本**读，CSV 用 `utf-8-sig` | `0012` 变成 `12`、BOM 变成列名里的 `\ufeff`，都是跑通之后才发现的静默错值；文本化能一次挡掉 |
+| 2026-11-30 | 缺列在**跑第一行之前**校验，退出码 2 | 跑完 20 行才发现少一列，等于白跑；错误里带列名、行号、表头清单 |
+| 2026-11-30 | HTML 报告**自包含**（内联 CSS、无 JS/CDN、截图相对路径） | 排障现场常常没网；整个 `reports/run-*` 目录能直接打包发给别人 |
+| 2026-11-30 | 重试曲线三档 `none/linear/exponential` + `max_interval_ms` | 三次重试挤在一秒里没有意义；指数退避是给"界面自己缓过来"留时间，同时避免无限拉长 |
+| 2026-11-30 | DPI 漂移时允许**重采样兜底**，但必须标 `degraded` | 与 §13.3「挑变体不缩放」不冲突：没有对应 DPI 的变体时重采样是唯一能命中的办法；冒充干净命中会让后续排障误判 |
+| 2026-11-30 | 重采样仍不中 → `EnvironmentMismatch`（而非普通超时） | "界面变了"和"换机器/换缩放"是两类问题，给的修复动作完全不同（重新框选 vs 改回缩放） |
 
 ## 里程碑
 
@@ -189,7 +195,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 339 项**（265 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
+- **测试总计 387 项**（313 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -217,6 +223,9 @@
   `rect=(172,165,266,189)` 与 UIA 一致、`score=1.000`；**最小化影刀后同一命令「未命中」**。
   依赖 `opencv-python-headless` + `mss`；抓屏前判 `GetForegroundWindow()==0`（锁屏会抓到全黑帧，
   黑模板与黑屏是满分假命中）。
+- **P2 全部完成（v0.5.0，2026-11-30 发布）**：`--data` 表格驱动（CSV/xlsx，缺列先报）、
+  JSON + 自包含 HTML 报告（命中策略分布 / 失败截图）、重试曲线三档、图片 DPI 漂移重采样兜底。
+  真机：`run 数据-桌面计数 --data rows.csv` → 2/2 行 ok；失败行带截图且退出码 1。
 - **RUN-01 / RUN-05 已完成（2026-11-30）**：`library/flows/*.yaml` 流程（10 种动作、两层渲染、
   加载期校验）+ `FlowRunner`（步骤日志 / 重试 / 失败截图 / abort）+ `elementrpa run`（JSON 报告、
   退出码 0/1/2）；桌面与图片补齐 `screenshot` / `wait` / `assert_that`。

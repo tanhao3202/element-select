@@ -542,6 +542,16 @@ def run_flow(
         list[str] | None,
         typer.Option("--var", "-v", help="覆盖流程变量：k=v，可重复"),
     ] = None,
+    data: Annotated[
+        Path | None,
+        typer.Option("--data", help="数据文件（.csv / .xlsx）：每行跑一次流程"),
+    ] = None,
+    sheet: Annotated[
+        str | None, typer.Option("--sheet", help="xlsx 的工作表名（默认活动表）")
+    ] = None,
+    limit: Annotated[
+        int | None, typer.Option("--limit", help="只跑前 N 行数据（调试用）")
+    ] = None,
     report_dir: Annotated[
         Path, typer.Option("--report-dir", help="报告与失败截图目录")
     ] = Path("reports"),
@@ -550,13 +560,15 @@ def run_flow(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="输出 JSON 结果")] = False,
 ) -> None:
-    """执行一个流程（library/flows/<name>.yaml），并写出 JSON 报告。
+    """执行一个流程（library/flows/<name>.yaml），写出 JSON + HTML 报告。
 
-    退出码：0 全通过 / 1 有步骤失败 / 2 流程文件或引用无效。
+    退出码：0 全通过 / 1 有步骤失败 / 2 流程文件、数据或引用无效。
 
     示例：`elementrpa run 登录并下单 -v user=demo`
+          `elementrpa run 登录并下单 --data orders.xlsx --limit 5`
     """
     from elementrpa import RPA
+    from elementrpa.core.data import read_table
     from elementrpa.core.errors import FlowInvalid
     from elementrpa.core.flows import FLOW_DIR, FlowLibrary
     from elementrpa.core.runner import FlowRunner
@@ -566,23 +578,58 @@ def run_flow(
     variables = _parse_vars(var or [])
     try:
         flow = flows.get(name)
+        table = read_table(data, sheet=sheet, limit=limit) if data else None
     except FlowInvalid as exc:
         typer.secho(f"流程无效：{exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
 
     state = ctx.obj if isinstance(ctx.obj, State) else State()
     root = state.project if state.project is not None else Path.cwd()
-    with RPA(root) as session:
-        runner = FlowRunner(
-            session, report_dir=report_dir, capture_failures=not no_shot
-        )
-        result = runner.run(flow, variables=variables)
+    try:
+        with RPA(root) as session:
+            runner = FlowRunner(
+                session, report_dir=report_dir, capture_failures=not no_shot
+            )
+            result = (
+                runner.run_batch(flow, table, variables=variables)
+                if table
+                else runner.run(flow, variables=variables)
+            )
+    except FlowInvalid as exc:
+        # 数据缺列等问题在跑第一行之前就要给出退出码 2（DESIGN §16.8）
+        typer.secho(f"数据/流程无效：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
 
     if as_json:
         payload = result.as_dict()
         payload["ok"] = result.ok
         payload["report"] = str(result.report_path) if result.report_path else None
+        payload["html"] = str(result.html_path) if result.html_path else None
         typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif table is not None:
+        marks = {"ok": "[ok]  ", "failed": "[FAIL]"}
+        typer.secho(
+            f"流程 {flow.name}：{len(result.rows)}/{len(table)} 行 · "
+            f"{result.status} · {result.elapsed_ms:.0f}ms",
+            fg=typer.colors.GREEN if result.ok else typer.colors.RED,
+        )
+        for row in result.rows:
+            failed_step = next(
+                (step for step in row.result.steps if step.status == "failed"), None
+            )
+            line = (
+                f"  {marks.get(row.result.status, row.result.status)} 第 "
+                f"{row.index} 行 · {row.result.elapsed_ms:6.0f}ms"
+            )
+            if failed_step is not None:
+                line += f" · 失败于 {failed_step.index}. {failed_step.action}"
+                if failed_step.error:
+                    line += f"\n         {failed_step.error.splitlines()[0]}"
+            typer.echo(line)
+        if result.report_path:
+            typer.echo(f"  报告：{result.report_path}")
+        if result.html_path:
+            typer.echo(f"  网页：{result.html_path}")
     else:
         marks = {"ok": "[ok]  ", "failed": "[FAIL]", "skipped": "[skip]"}
         typer.secho(
@@ -604,6 +651,8 @@ def run_flow(
             typer.echo(line)
         if result.report_path:
             typer.echo(f"  报告：{result.report_path}")
+        if result.html_path:
+            typer.echo(f"  网页：{result.html_path}")
 
     raise typer.Exit(code=0 if result.ok else 1)
 

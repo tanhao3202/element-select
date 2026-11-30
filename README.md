@@ -3,8 +3,9 @@
 > 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
 > 用同一套 API 完成点击、录入、读取与断言。
 
-当前版本 **v0.4.0**：**三库均可用** —— 浏览器（CDP）、桌面（UIA）、图片（模板匹配），
-共用一套 API 与元素库；含 GUI 选择器、抓取、参数化、库导入导出。SAP 线暂缓（等外部开关确认）。
+当前版本 **v0.5.0**：三库（浏览器 / 桌面 / 图片）+ **流程执行器** —— 流程写进
+`library/flows/*.yaml`，`elementrpa run` 可数据驱动（CSV / xlsx）、失败截图、JSON + HTML 报告。
+SAP 线暂缓（等外部开关确认）。
 
 ## 特性
 
@@ -139,7 +140,7 @@ elementSelect/
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | **待办清单**：任务 ID、依赖关系、验收标准、版本节奏 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.4.0：桌面 + 图片三库补齐；v0.2.1：选择器体验 + CI；v0.2.0：CLI / 导入导出 / 守卫 / 自愈） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.5.0：流程执行器 + 数据驱动 + 报告；v0.4.0：三库补齐；v0.2.1：选择器体验 + CI） |
 
 ## 路线图
 
@@ -151,7 +152,7 @@ elementSelect/
 - [x] **v0.2.1** 选择器体验补齐（搜索 / 体检面板 / 分组标题 / 布局记忆）+ `__version__` 动态化 + CI 闸门
 - [x] **v0.3.0** 桌面 driver（pywinauto / UIA）：DESK-01 读取 / DESK-02 动作 / DESK-03 抓取 / DESK-04 验证高亮（随 v0.4.0 发布）
 - [x] **v0.4.0** 图片 driver（mss + OpenCV）：IMG-01 定位 / IMG-02 动作 + 跨库兜底 / IMG-03 框选抓取（SAP driver 暂缓）
-- [ ] **v0.5.0** 流程编排 / 数据驱动 / 运行报告
+- [x] **v0.5.0** 流程执行器（RUN-01/05）+ 数据驱动（RUN-02）+ JSON/HTML 报告（RUN-03）+ 错误策略（RUN-04）
 - [ ] **v1.0.0** 路径 B 扩展桥、打包分发、CI
 
 ## 已知限制

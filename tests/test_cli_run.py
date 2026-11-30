@@ -229,3 +229,103 @@ def test_audit_covers_broken_flows(
 
     assert result.exit_code == 1
     assert "流程 坏流程:" in result.output
+
+
+# ------------------------------------------------------------------ 数据驱动
+
+INPUT_FLOW = f"""name: 演示
+steps:
+  - action: input
+    target: {BUTTON}
+    text: "{{{{vars.order}}}}"
+"""
+
+
+def _csv(path: Path, rows: list[str], header: str = "order") -> Path:
+    path.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_run_with_data_executes_one_row_per_record(
+    runner: CliRunner, project: Path, fake: type[FakeRPA], tmp_path: Path
+) -> None:
+    _write_flow(project, INPUT_FLOW)
+    data = _csv(tmp_path / "rows.csv", ["A", "B"])
+
+    result = _invoke(
+        runner,
+        project,
+        "run",
+        "演示",
+        "--data",
+        str(data),
+        "--report-dir",
+        str(tmp_path / "rep"),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "2/2 行" in result.output
+    assert fake.calls == [
+        ("input", (BUTTON, "A")),
+        ("input", (BUTTON, "B")),
+    ]
+
+
+def test_run_with_data_reports_a_missing_column_before_running(
+    runner: CliRunner, project: Path, fake: type[FakeRPA], tmp_path: Path
+) -> None:
+    _write_flow(project, INPUT_FLOW)
+    data = _csv(tmp_path / "rows.csv", ["A"], header="other")
+
+    result = _invoke(runner, project, "run", "演示", "--data", str(data))
+
+    assert result.exit_code == 2
+    assert "缺少列" in result.stdout + result.output
+    assert fake.calls == []
+
+
+def test_run_with_data_limit_only_runs_the_first_rows(
+    runner: CliRunner, project: Path, fake: type[FakeRPA], tmp_path: Path
+) -> None:
+    _write_flow(project, INPUT_FLOW)
+    data = _csv(tmp_path / "rows.csv", ["A", "B", "C"])
+
+    result = _invoke(
+        runner, project, "run", "演示", "--data", str(data), "--limit", "1"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(fake.calls) == 1
+
+
+def test_run_with_data_json_uses_the_rows_shape(
+    runner: CliRunner, project: Path, fake: type[FakeRPA], tmp_path: Path
+) -> None:
+    _write_flow(project, INPUT_FLOW)
+    data = _csv(tmp_path / "rows.csv", ["A"])
+
+    result = _invoke(
+        runner,
+        project,
+        "run",
+        "演示",
+        "--data",
+        str(data),
+        "--json",
+        "--report-dir",
+        str(tmp_path / "rep"),
+    )
+
+    payload = json.loads(result.output)
+    assert payload["rows"][0]["vars"] == {"order": "A"}
+    assert payload["html"].endswith(".html")
+
+
+def test_run_with_a_missing_data_file_exits_2(
+    runner: CliRunner, project: Path, fake: type[FakeRPA], tmp_path: Path
+) -> None:
+    _write_flow(project, INPUT_FLOW)
+    result = _invoke(runner, project, "run", "演示", "--data", str(tmp_path / "no.csv"))
+
+    assert result.exit_code == 2
+    assert "数据文件不存在" in result.stdout + result.output

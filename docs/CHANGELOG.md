@@ -1,6 +1,77 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 流程执行器（RUN-01 / RUN-05）
+## v0.5.0 · 2026-11-30（发布摘要）
+
+P2 执行层补齐并发布：流程模型 + 执行器 + 数据驱动 + JSON/HTML 报告 + 错误策略；
+桌面与图片补齐 `screenshot` / `wait` / `assert_that`。
+387 项测试（313 passed / 35 skipped 无 CDP / 39 deselected），`ruff` 0，`scripts/ci.sh` 全绿。
+
+| 范围 | 内容 |
+|------|------|
+| 流程（RUN-01） | `library/flows/*.yaml`：10 种动作、两层渲染、加载期校验；`FlowRunner` 逐步日志 / 重试 / 失败截图 / abort |
+| 数据驱动（RUN-02） | `--data`（CSV / xlsx）+ `--sheet` + `--limit`；表头即变量，**缺列在跑第一行前报错**并指明列名与行号 |
+| 报告（RUN-03） | JSON（`steps` 或 `rows`）+ **自包含 HTML**（内联 CSS、离线可开、命中策略分布、截图缩略） |
+| 错误策略（RUN-04） | 重试曲线 `none/linear/exponential` + `max_interval_ms`；图片 DPI 漂移时重采样兜底（标注 degraded），仍失败则 `EnvironmentMismatch` |
+| 三库动作 | 桌面 / 图片支持 `screenshot` / `wait` / `assert_that`（能力按 kind 收窄，不支持的条件直接拒收） |
+| 兼容性 | 无破坏性变更；新增可选字段 `strategies[].value.rescale`、`retry.backoff` / `max_interval_ms`；JSON 报告新增 `rows` / `html` / `degraded` |
+| 未包含 | P3 产品化（PROD-01~05）、SAP-00~02、`on_error: continue` 语义 |
+
+## v0.5.0 · 2026-11-30 — 数据驱动 + 报告 + 错误策略（RUN-02/03/04）
+
+**范围**：`--data` 表格驱动（CSV / xlsx）、JSON + 自包含 HTML 报告、重试曲线、
+图片 DPI 漂移的重采样兜底与 `EnvironmentMismatch`。
+
+**验证**：真机 `run 数据-桌面计数 --data rows.csv` → 2/2 行 ok（2797 / 945ms），产出
+`run-20261130-151547.{json,html}`；把期望值改成 2 → 第 1 行 failed、`row1_step-3_expect_rows.png`
+截图落盘、HTML 该行 `<details open>` 且 `<img>` 指向截图、CLI 退出码 1。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增 `core/data.py`：`read_table` / `check_columns` / `DataRow` / `DataTable` | 新功能 | 否 |
+| B | CSV 走 `utf-8-sig` 且全程按文本读（`0012` 不变 `12`）；xlsx 用 openpyxl 只读取缓存值 | 新功能 | 否 |
+| C | CLI `--data` / `--sheet` / `--limit`；缺列退出码 2，且**在任何动作之前** | 新功能 | 否 |
+| D | 新增 `core/report.py`：自包含 HTML（内联 CSS、无 JS/CDN、截图相对链接、逐行 `<details>`） | 新功能 | 否 |
+| E | JSON 报告：批量时为 `rows[]`，单次仍是 `steps[]`；新增 `html` / `degraded` 字段 | 契约扩展 | 否 |
+| F | `RetrySpec.backoff`（`none` / `linear` / `exponential`）+ `max_interval_ms` 截断 | 契约扩展 | 否 |
+| G | 图片 DPI 漂移（>5%）时按 `current/captured` 重采样最接近的变体再匹配一次，命中标 `degraded` | 新功能 | 否 |
+| H | 重采样仍不中 → `EnvironmentMismatch`（给出抓取/当前缩放与重抓建议） | 新功能 | 否 |
+| I | `TemplatePayload.rescale`（默认 `true`）可关掉降级路径 | 契约扩展 | 否 |
+| J | 新增依赖 `openpyxl`（xlsx）；本地闸门 `--basetemp=.cache/pt` | 依赖/工程化 | 否 |
+
+### 2. 行为说明
+
+- **数据是文本**：`0012`、`2026-11-30`、`12` 都按文本传给元素参数——订单号少一位零是事故。
+- **缺列在跑之前报**：`check_columns` 拿 `{{vars.x}}` 与表头比对，错误消息含列名、行号、表头清单；
+  跑完 20 行才发现少一列等于白跑。
+- **行值优先于流程 `vars`**：默认值写在流程里，数据列给它换值；缺列但有默认值可以通过。
+- **HTML 必须自包含**：排障现场常常没有网络，报告要能双击打开；截图用相对路径，
+  整个 `reports/run-*` 目录可以直接打包发人。
+- **重采样是"最后手段"**：与 §13.3「挑变体时别缩放」不冲突——没有对应 DPI 的变体时，
+  重采样是唯一能命中的办法，但必须标 `degraded` 并写进报告，不能冒充干净命中。
+- **退避曲线是为"等界面缓过来"**：`exponential` 让第 2、3 次重试拉开距离，
+  避免三次重试挤在同一秒里一起失败。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/core/data.py` | **新增**：CSV/xlsx 读取、文本化、表头校验、缺列报错 |
+| `src/elementrpa/core/report.py` | **新增**：HTML 渲染 + `write_report`（JSON + HTML 双写，失败不影响运行） |
+| `src/elementrpa/core/flows.py` | `RetrySpec.backoff` / `max_interval_ms` / `delay_ms`；`flow_var_names` |
+| `src/elementrpa/core/runner.py` | `run_batch` / `RowResult` / `BatchResult`；按行前缀存截图；报告改走 `write_report` |
+| `src/elementrpa/core/models.py` | `TemplatePayload.rescale` |
+| `src/elementrpa/drivers/image.py` | `_env_drift` / `_rescan_degraded`；`Hit.degraded` / `ImageHandle.degraded`；`EnvironmentMismatch` |
+| `src/elementrpa/cli.py` | `run --data/--sheet/--limit`；批量输出与 HTML 路径；数据错误退出码 2 |
+| `tests/test_data.py` | **新增** 17 项（CSV 编码/文本/去空行、xlsx 数字日期空值、表头校验、缺列） |
+| `tests/test_report.py` | **新增** 9 项（自包含、徽章、统计、相对链接、逐行折叠、转义、写盘失败） |
+| `tests/test_image_dpi.py` | **新增** 6 项（漂移阈值、重采样降级、可关闭、环境不匹配、无漂移普通超时） |
+| `tests/test_runner.py` | 新增 8 项（批量逐行/中止/缺列/行前缀截图/HTML、退避 sleep 序列） |
+| `tests/test_cli_run.py` | 新增 5 项（数据驱动、缺列退出码 2、limit、JSON rows、数据文件缺失） |
+| `scripts/ci.sh` | `--basetemp=.cache/pt`（临时目录留在项目内，便于清理） |
+
+## v0.5.0 · 2026-11-30 — 流程执行器（RUN-01 / RUN-05）
 
 **范围**：新增 `library/flows/*.yaml` 流程（步骤模型 + 校验 + 渲染）、`core/runner.py`
 执行器（步骤日志 / 重试 / 失败截图 / abort）、`elementrpa run` 子命令与 JSON 报告；

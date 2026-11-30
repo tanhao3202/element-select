@@ -20,8 +20,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from elementrpa.core.data import DataTable, check_columns
 from elementrpa.core.errors import ElementRPAError
-from elementrpa.core.flows import Flow, FlowStep, StepAction, render_flow_value
+from elementrpa.core.flows import (
+    Flow,
+    FlowStep,
+    StepAction,
+    flow_var_names,
+    render_flow_value,
+)
+from elementrpa.core.report import write_report as write_reports
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from elementrpa.actions.api import RPA
@@ -50,6 +58,7 @@ class StepResult:
     text: str | None = None
     error: str | None = None
     screenshot: str | None = None
+    degraded: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         """Serialise for JSON (``None`` fields dropped to keep reports readable)."""
@@ -67,6 +76,8 @@ class StepResult:
             value = getattr(self, name)
             if value is not None:
                 data[name] = value
+        if self.degraded:
+            data["degraded"] = True
         return data
 
 
@@ -81,6 +92,7 @@ class FlowResult:
     steps: list[StepResult] = field(default_factory=list)
     error: str | None = None
     report_path: Path | None = None
+    html_path: Path | None = None
 
     @property
     def ok(self) -> bool:
@@ -99,6 +111,56 @@ class FlowResult:
         if self.error:
             data["error"] = self.error
         return data
+
+
+@dataclass
+class RowResult:
+    """One data row of a batch run (DESIGN.md §16.8)."""
+
+    index: int
+    variables: dict[str, Any]
+    result: FlowResult
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialise one row (same step fields as a single run)."""
+        data = self.result.as_dict()
+        data.pop("flow", None)
+        data.pop("started_at", None)
+        return {
+            "index": self.index,
+            "vars": {key: str(value) for key, value in self.variables.items()},
+            "status": data.pop("status"),
+            "elapsed_ms": data.pop("elapsed_ms"),
+            "steps": data.pop("steps"),
+        }
+
+
+@dataclass
+class BatchResult:
+    """A data-driven run: one :class:`FlowResult` per row."""
+
+    flow: str
+    started_at: datetime
+    elapsed_ms: float
+    status: str
+    rows: list[RowResult] = field(default_factory=list)
+    report_path: Path | None = None
+    html_path: Path | None = None
+
+    @property
+    def ok(self) -> bool:
+        """True when every row passed."""
+        return self.status == "ok"
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialise for JSON / HTML reports (``rows`` shape)."""
+        return {
+            "flow": self.flow,
+            "started_at": self.started_at.isoformat(timespec="seconds"),
+            "elapsed_ms": round(self.elapsed_ms, 1),
+            "status": self.status,
+            "rows": [row.as_dict() for row in self.rows],
+        }
 
 
 class FlowRunner:
@@ -127,13 +189,22 @@ class FlowRunner:
     # --------------------------------------------------------------- running
 
     def run(
-        self, flow: Flow, *, variables: Mapping[str, Any] | None = None
+        self,
+        flow: Flow,
+        *,
+        variables: Mapping[str, Any] | None = None,
+        run_id: str | None = None,
+        shot_prefix: str = "",
+        write_report: bool = True,
     ) -> FlowResult:
         """Run every step in order, stopping at the first exhausted failure.
 
         Args:
             flow: Validated flow (targets already resolvable).
             variables: Extra runtime values for ``{{vars.x}}``.
+            run_id: Report / screenshot folder name; generated when omitted.
+            shot_prefix: Prefix for screenshot files (batch runs pass ``row<n>_``).
+            write_report: Skip writing when a batch will write one report.
 
         Returns:
             The run result; failed steps carry the error and a screenshot path.
@@ -142,7 +213,7 @@ class FlowRunner:
             FlowInvalid: A placeholder cannot be resolved while rendering.
         """
         started = time.perf_counter()
-        run_id = datetime.now().strftime("run-%Y%m%d-%H%M%S")
+        run_id = run_id or datetime.now().strftime("run-%Y%m%d-%H%M%S")
         context: dict[str, Any] = {
             "vars": {**flow.vars, **(variables or {})},
             "steps": {},
@@ -154,7 +225,7 @@ class FlowRunner:
             if failed:
                 results.append(self._skipped(index, step))
                 continue
-            result = self._run_step(index, step, flow, context, run_id)
+            result = self._run_step(index, step, flow, context, run_id, shot_prefix)
             results.append(result)
             if result.status != "ok":
                 failed = True
@@ -167,7 +238,63 @@ class FlowRunner:
             status="failed" if failed else "ok",
             steps=results,
         )
-        outcome.report_path = self._write_report(outcome, run_id)
+        if write_report:
+            outcome.report_path, outcome.html_path = write_reports(
+                outcome.as_dict(), self.report_dir, run_id
+            )
+        return outcome
+
+    def run_batch(
+        self,
+        flow: Flow,
+        table: DataTable,
+        *,
+        variables: Mapping[str, Any] | None = None,
+    ) -> BatchResult:
+        """Run the flow once per data row, stopping at the first failed row.
+
+        Args:
+            flow: Validated flow.
+            table: Parsed CSV / xlsx data (header names become variables).
+            variables: Extra values merged into every row.
+
+        Returns:
+            The batch result with one row entry per executed row.
+
+        Raises:
+            FlowInvalid: A column the flow needs is missing (checked before the
+                first row runs, DESIGN.md §16.8).
+        """
+        check_columns(table, flow_var_names(flow) - set(flow.vars))
+        started = time.perf_counter()
+        run_id = datetime.now().strftime("run-%Y%m%d-%H%M%S")
+        rows: list[RowResult] = []
+        failed = False
+
+        for row in table.rows:
+            if failed:
+                break
+            values = {**(variables or {}), **row.values}
+            result = self.run(
+                flow,
+                variables=values,
+                run_id=run_id,
+                shot_prefix=f"row{row.index}_",
+                write_report=False,
+            )
+            rows.append(RowResult(index=row.index, variables=row.values, result=result))
+            failed = not result.ok
+
+        outcome = BatchResult(
+            flow=flow.name,
+            started_at=datetime.now(),
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            status="failed" if failed else "ok",
+            rows=rows,
+        )
+        outcome.report_path, outcome.html_path = write_reports(
+            outcome.as_dict(), self.report_dir, run_id
+        )
         return outcome
 
     # ---------------------------------------------------------------- singles
@@ -179,6 +306,7 @@ class FlowRunner:
         flow: Flow,
         context: dict[str, Any],
         run_id: str,
+        shot_prefix: str = "",
     ) -> StepResult:
         """Run one step with retries, filling the result record."""
         retry = step.retry or flow.defaults.retry
@@ -203,12 +331,14 @@ class FlowRunner:
                 produced = self._execute(step, rendered, timeout_ms)
             except ElementRPAError as exc:
                 if attempts <= retry.times:
-                    time.sleep(retry.interval_ms / 1000)
+                    time.sleep(retry.delay_ms(attempts) / 1000)
                     continue
                 result.status = "failed"
                 result.error = f"{type(exc).__name__}: {exc}"
                 result.elapsed_ms = (time.perf_counter() - started) * 1000
-                result.screenshot = self._failure_shot(step, run_id, index)
+                result.screenshot = self._failure_shot(
+                    step, run_id, index, shot_prefix
+                )
                 return result
 
             result.elapsed_ms = (time.perf_counter() - started) * 1000
@@ -297,6 +427,8 @@ class FlowRunner:
             value = getattr(produced, name, None)
             if value is not None:
                 setattr(result, name, value)
+        if getattr(produced, "degraded", False):
+            result.degraded = True
 
     def _context_entry(self, result: StepResult, produced: Any) -> dict[str, Any]:
         """What later steps may reference as ``{{steps.<key>.<field>}}``."""
@@ -311,7 +443,9 @@ class FlowRunner:
         entry["count"] = result.matched if isinstance(produced, int) else None
         return {key: value for key, value in entry.items() if value is not None}
 
-    def _failure_shot(self, step: FlowStep, run_id: str, index: int) -> str | None:
+    def _failure_shot(
+        self, step: FlowStep, run_id: str, index: int, prefix: str = ""
+    ) -> str | None:
         """Save a screenshot of the failed step (target first, then full screen)."""
         if not self.capture_failures:
             return None
@@ -322,7 +456,7 @@ class FlowRunner:
             return None
         folder = self.report_dir / run_id
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"step-{index}_{step.key}.png"
+        path = folder / f"{prefix}step-{index}_{step.key}.png"
         try:
             path.write_bytes(png)
         except OSError:
@@ -347,19 +481,4 @@ class FlowRunner:
             target=step.target,
             status="skipped",
         )
-
-    def _write_report(self, result: FlowResult, run_id: str) -> Path | None:
-        """Write the JSON report, returning its path (``None`` when unwritable)."""
-        import json
-
-        try:
-            self.report_dir.mkdir(parents=True, exist_ok=True)
-            path = self.report_dir / f"{run_id}.json"
-            path.write_text(
-                json.dumps(result.as_dict(), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except OSError:
-            return None
-        return path
 

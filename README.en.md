@@ -3,9 +3,9 @@
 > A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
 > applications and image regions are all modelled as **locatable targets** with one shared API.
 
-**Status: v0.4.0** — all three libraries work: browser (CDP), desktop (UIA) and image
-(template matching), sharing one API and one element library, plus the Tkinter picker,
-grabbing, parameterised locators and import/export. The SAP track is deferred.
+**Status: v0.5.0** — three libraries (browser / desktop / image) plus a **flow runner**:
+flows live in `library/flows/*.yaml`, `elementrpa run` supports CSV/xlsx data rows,
+failure screenshots and JSON + HTML reports. The SAP track is deferred.
 
 ## Features
 
@@ -101,7 +101,7 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
 - [x] v0.3.0 Desktop driver (pywinauto / UIA): read / actions / countdown grab / verified highlight (shipped with v0.4.0)
 - [x] v0.4.0 Image driver (mss + OpenCV): locate / click + cross-library fallback / rectangle grabbing (SAP driver deferred)
-- [ ] v0.5.0 Flow runner, data-driven runs, reporting
+- [x] v0.5.0 Flow runner, data-driven runs, JSON/HTML reporting, retry curves
 - [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 
 ## Known limitations

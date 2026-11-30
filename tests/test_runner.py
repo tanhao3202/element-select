@@ -310,3 +310,122 @@ def test_unknown_reference_fails_during_rendering(
     flow = _flow([{"action": "input", "target": BUTTON, "text": "{{vars.missing}}"}])
     with pytest.raises(FlowInvalid):
         runner.run(flow)
+
+
+# ----------------------------------------------------------------- batch runs
+
+
+def _table(*rows: dict[str, str], columns: list[str] | None = None):
+    from elementrpa.core.data import DataRow, DataTable
+
+    names = columns or sorted(rows[0]) if rows else (columns or [])
+    return DataTable(
+        columns=list(names),
+        rows=[
+            DataRow(index=index, values=values)
+            for index, values in enumerate(rows, start=1)
+        ],
+    )
+
+
+def test_batch_runs_once_per_row(
+    runner: FlowRunner, session: FakeSession
+) -> None:
+    flow = _flow([{"action": "input", "target": BUTTON, "text": "{{vars.order}}"}])
+    result = runner.run_batch(flow, _table({"order": "A"}, {"order": "B"}))
+
+    assert result.ok is True
+    assert [row.index for row in result.rows] == [1, 2]
+    assert session.calls == [("input", (BUTTON, "A")), ("input", (BUTTON, "B"))]
+
+
+def test_batch_report_uses_the_rows_shape(
+    runner: FlowRunner, tmp_path: Path
+) -> None:
+    flow = _flow([{"action": "count", "target": BUTTON}])
+    result = runner.run_batch(flow, _table({"a": "1"}))
+
+    payload = json.loads(Path(result.report_path).read_text(encoding="utf-8"))
+    assert payload["rows"][0]["vars"] == {"a": "1"}
+    assert payload["rows"][0]["steps"][0]["matched"] == 3
+    assert result.html_path is not None and result.html_path.is_file()
+
+
+def test_batch_stops_at_the_first_failed_row(
+    runner: FlowRunner, session: FakeSession
+) -> None:
+    session.failures["click"] = 5
+    flow = _flow([{"action": "click", "target": BUTTON, "retry": {"times": 0}}])
+    result = runner.run_batch(flow, _table({"a": "1"}, {"a": "2"}, {"a": "3"}))
+
+    assert result.ok is False
+    assert len(result.rows) == 1, "later rows must not run after a failure"
+
+
+def test_batch_checks_columns_before_running_anything(
+    runner: FlowRunner, session: FakeSession
+) -> None:
+    from elementrpa.core.errors import FlowInvalid
+
+    flow = _flow([{"action": "input", "target": BUTTON, "text": "{{vars.order}}"}])
+    with pytest.raises(FlowInvalid, match="order"):
+        runner.run_batch(flow, _table({"other": "x"}))
+    assert session.calls == []
+
+
+def test_batch_var_defaults_satisfy_a_missing_column(
+    runner: FlowRunner, session: FakeSession
+) -> None:
+    flow = _flow(
+        [{"action": "input", "target": BUTTON, "text": "{{vars.order}}"}],
+        vars={"order": "fallback"},
+    )
+    runner.run_batch(flow, _table({"other": "x"}))
+    assert session.calls == [("input", (BUTTON, "fallback"))]
+
+
+def test_batch_screenshots_carry_the_row_prefix(
+    runner: FlowRunner, session: FakeSession
+) -> None:
+    session.failures["click"] = 5
+    flow = _flow([{"action": "click", "target": BUTTON, "id": "press"}])
+    result = runner.run_batch(flow, _table({"a": "1"}))
+
+    shot = result.rows[0].result.steps[0].screenshot
+    assert shot is not None
+    assert Path(shot).name == "row1_step-1_press.png"
+
+
+def test_single_run_writes_html_next_to_json(
+    runner: FlowRunner, tmp_path: Path
+) -> None:
+    result = runner.run(_flow([{"action": "goto", "url": "https://a"}]))
+
+    assert result.report_path is not None and result.report_path.is_file()
+    assert result.html_path is not None and result.html_path.is_file()
+    assert result.html_path.suffix == ".html"
+
+
+
+def test_retry_waits_follow_the_backoff_curve(
+    runner: FlowRunner, session: FakeSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from elementrpa.core import runner as runner_mod
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(runner_mod.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    session.failures["click"] = 5
+    flow = _flow(
+        [
+            {
+                "action": "click",
+                "target": BUTTON,
+                "retry": {"times": 2, "interval_ms": 100, "backoff": "exponential"},
+            }
+        ]
+    )
+    result = runner.run(flow)
+
+    assert result.steps[0].status == "failed"
+    assert sleeps == [0.1, 0.2]

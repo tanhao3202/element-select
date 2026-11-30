@@ -234,3 +234,33 @@ def test_save_round_trips_through_yaml(flows: FlowLibrary) -> None:
     assert "action: input" in text
     assert "vars:" in text
     assert flows.get("演示").steps[0].text == "{{vars.user}}"
+
+
+# ------------------------------------------------------------------ retries
+
+
+def test_retry_backoff_curves() -> None:
+    from elementrpa.core.flows import RetrySpec
+
+    flat = RetrySpec(interval_ms=100, backoff="none")
+    assert [flat.delay_ms(n) for n in (1, 2, 3)] == [100, 100, 100]
+
+    linear = RetrySpec(interval_ms=100, backoff="linear")
+    assert [linear.delay_ms(n) for n in (1, 2, 3)] == [100, 200, 300]
+
+    exponential = RetrySpec(interval_ms=100, backoff="exponential")
+    assert [exponential.delay_ms(n) for n in (1, 2, 3, 4)] == [100, 200, 400, 800]
+
+
+def test_retry_delay_is_capped_by_max_interval() -> None:
+    from elementrpa.core.flows import RetrySpec
+
+    capped = RetrySpec(interval_ms=100, backoff="exponential", max_interval_ms=300)
+    assert [capped.delay_ms(n) for n in (1, 2, 3, 4)] == [100, 200, 300, 300]
+
+
+def test_unknown_backoff_is_rejected() -> None:
+    from elementrpa.core.flows import RetrySpec
+
+    with pytest.raises(ValueError, match="backoff"):
+        RetrySpec(backoff="jitter")

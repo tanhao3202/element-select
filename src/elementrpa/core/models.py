@@ -166,6 +166,9 @@ class TemplatePayload(BaseModel):
         grayscale: Compare in grayscale (faster, tolerant to theme colours).
         region: ``[x1, y1, x2, y2]`` screen ratios to restrict the search.
         multi: Allow multiple hits (``expect: many`` scenarios).
+        rescale: Resample the closest template when the display scale
+            drifted from the capture scale (last resort, flagged as
+            degraded — DESIGN.md §16.10).
         hint: Search around ``capture.rect`` first, and **only** there
             (DESIGN.md §13.6). Off, matching scans the whole screen — needed
             for elements that legitimately move, but it also lets a weak
@@ -179,6 +182,7 @@ class TemplatePayload(BaseModel):
     region: list[float] | None = None
     multi: bool = False
     hint: bool = True
+    rescale: bool = True
 
     @model_validator(mode="after")
     def _check_region(self) -> TemplatePayload:

@@ -26,6 +26,7 @@ from typing import Any, Self
 
 from elementrpa.core.errors import (
     ActionFailed,
+    EnvironmentMismatch,
     ImageUnavailable,
     LocateTimeout,
     TemplateMissing,
@@ -61,6 +62,9 @@ HINT_MARGIN_PX = 64
 
 #: Margin as a fraction of the grabbed size (bigger elements drift further).
 HINT_MARGIN_RATIO = 0.5
+
+#: Display-scale drift (fraction) above which the rescale pass kicks in.
+ENV_DRIFT_RATIO = 0.05
 
 
 def _require_backend() -> None:
@@ -335,6 +339,7 @@ class Hit:
     score: float
     variant: TemplateVariant
     hinted: bool = False
+    degraded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,6 +354,7 @@ class ImageHandle:
     strategy_index: int
     matched: int
     hinted: bool = False
+    degraded: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         """Serialise for ``--json`` output."""
@@ -361,6 +367,7 @@ class ImageHandle:
             "strategy_index": self.strategy_index,
             "matched": self.matched,
             "hinted": self.hinted,
+            "degraded": self.degraded,
         }
 
 
@@ -514,6 +521,13 @@ class ImageDriver:
         hits, index, strategy = self._search(target)
         if not hits:
             self._ensure_note()
+            drift = self._env_drift(target)
+            if drift is not None and not self.last_note:
+                captured, current = drift
+                self.last_note = (
+                    f"缩放漂移 {round(captured * 100)}% → {round(current * 100)}%，"
+                    "重采样后仍未命中（建议在当前缩放重抓一份变体）"
+                )
             return None
         return self._handle(hits, index, strategy, len(hits))
 
@@ -559,6 +573,15 @@ class ImageDriver:
                 seconds = (timeout_ms or DEFAULT_TIMEOUT_MS) / 1000
                 if self.last_note is None:
                     self._ensure_note()
+                drift = self._env_drift(target)
+                if drift is not None:
+                    captured, current = drift
+                    raise EnvironmentMismatch(
+                        f"图片目标 {target.name!r} 环境不匹配：抓取于 "
+                        f"{round(captured * 100)}%，当前 {round(current * 100)}%，"
+                        "重采样后仍未命中\n"
+                        "  → 在当前缩放重新框选一份变体（推荐），或把显示缩放改回抓取时的值"
+                    )
                 details = [
                     (
                         f"最高分 {self._last_best:.3f}，未达阈值"
@@ -643,6 +666,7 @@ class ImageDriver:
             strategy_index=index,
             matched=matched,
             hinted=best.hinted,
+            degraded=best.degraded,
         )
 
     def _search(
@@ -680,6 +704,9 @@ class ImageDriver:
                 if area != full:
                     hits = [replace(hit, hinted=True) for hit in hits]
                 return hits, index, strategy
+            degraded = self._rescan_degraded(area, payload, strategy, target)
+            if degraded:
+                return degraded, index, strategy
             if area != full:
                 # 只记下来：探针要跑一次全屏匹配，轮询期间不该反复做
                 self._miss_context = (full, area, payload, strategy, target)
@@ -705,6 +732,67 @@ class ImageDriver:
             if hits:
                 return hits
         return []
+
+    def _env_drift(self, target: Target) -> tuple[float, float] | None:
+        """``(captured, current)`` scale when they drifted apart (§16.10).
+
+        Returns:
+            The pair when the display scale moved more than
+            :data:`ENV_DRIFT_RATIO` away from the capture scale, else ``None``.
+        """
+        capture = target.capture
+        if capture is None or not capture.dpi_scale:
+            return None
+        captured = float(capture.dpi_scale)
+        current = self.scale
+        if captured <= 0 or abs(current - captured) / captured <= ENV_DRIFT_RATIO:
+            return None
+        return captured, current
+
+    def _rescan_degraded(
+        self,
+        area: Rect,
+        payload: TemplatePayload,
+        strategy: Strategy,
+        target: Target,
+    ) -> list[Hit]:
+        """Resample the closest variant to the current scale and match once.
+
+        This is the last resort described in DESIGN.md §16.10: without a variant
+        captured at the current DPI there is nothing left to try, and failing
+        outright is worse than a flagged, slightly lower-confidence hit.
+        """
+        if not payload.rescale:
+            return []
+        drift = self._env_drift(target)
+        if drift is None:
+            return []
+        captured, current = drift
+        variant = min(
+            payload.templates, key=lambda item: abs((item.scale or captured) - captured)
+        )
+        import cv2
+
+        template = self._read_image(
+            self._template_path(variant.file), payload.grayscale, target
+        )
+        ratio = current / captured
+        height = max(1, round(template.shape[0] * ratio))
+        width = max(1, round(template.shape[1] * ratio))
+        interpolation = cv2.INTER_AREA if ratio < 1 else cv2.INTER_LINEAR
+        resized = cv2.resize(template, (width, height), interpolation=interpolation)
+
+        frame = self.grab(area)
+        hits = self._match(
+            frame, area, variant, payload, strategy, target, image=resized, degraded=True
+        )
+        if hits:
+            self.last_note = (
+                f"缩放漂移 {round(captured * 100)}% → {round(current * 100)}%，"
+                f"已重采样命中（分数 {max(hit.score for hit in hits):.3f}）；"
+                f"建议重新抓一份 {round(current * 100)}% 的变体"
+            )
+        return hits
 
     def _search_area(
         self, payload: TemplatePayload, target: Target, screen: Rect
@@ -822,6 +910,9 @@ class ImageDriver:
         payload: TemplatePayload,
         strategy: Strategy,
         target: Target,
+        *,
+        image: Any | None = None,
+        degraded: bool = False,
     ) -> list[Hit]:
         """Match one template variant against a grabbed frame.
 
@@ -832,6 +923,9 @@ class ImageDriver:
             payload: Strategy payload (grayscale / multi / region).
             strategy: Owning strategy (provides the fallback threshold).
             target: Target being located (used in error messages).
+            image: Pre-loaded (possibly resampled) template to use instead of
+                reading ``variant.file`` — the degraded DPI pass needs this.
+            degraded: Mark the hits as a degraded match (§16.10).
 
         Returns:
             Hits above the threshold, best first.
@@ -839,8 +933,11 @@ class ImageDriver:
         import cv2
         import numpy as np
 
-        path = self._template_path(variant.file)
-        template = self._read_image(path, payload.grayscale, target)
+        if image is not None:
+            template = image
+        else:
+            path = self._template_path(variant.file)
+            template = self._read_image(path, payload.grayscale, target)
         if template.shape[0] > frame.shape[0] or template.shape[1] > frame.shape[1]:
             return []  # template bigger than the search area: cannot match
         screen_image = (
@@ -872,6 +969,7 @@ class ImageDriver:
                         ),
                         score=float(scores[y, x]),
                         variant=variant,
+                        degraded=degraded,
                     )
                 )
             return nms(hits)
@@ -886,6 +984,7 @@ class ImageDriver:
                 ),
                 score=float(scores[y, x]),
                 variant=variant,
+                degraded=degraded,
             )
         ]
 
