@@ -38,10 +38,14 @@ from elementrpa.core.models import (
     TemplatePayload,
     TemplateVariant,
 )
+from elementrpa.core.result import ActionResult
 from elementrpa.drivers.desktop import Rect
 
 #: How long :meth:`ImageDriver.locate` keeps re-matching before giving up.
 DEFAULT_TIMEOUT_MS = 5000
+
+#: Budget for the cross-library fallback (DESIGN.md §14.1) when not declared.
+DEFAULT_FALLBACK_TIMEOUT_MS = 2000
 
 #: Similarity used when neither the variant nor the strategy sets a threshold.
 DEFAULT_THRESHOLD = 0.85
@@ -97,6 +101,29 @@ def has_interactive_desktop() -> bool:
         return True
 
 
+def _wait_for_desktop(attempts: int = 3, delay: float = 0.05) -> bool:
+    """Give the desktop a moment before declaring it unusable.
+
+    Window activation briefly reports ``GetForegroundWindow() == 0`` while a
+    window is being created or destroyed, so a single check can fail on a
+    perfectly healthy desktop. Retrying a few times keeps the guard strict
+    (locked really means locked) without turning a race into an error.
+
+    Args:
+        attempts: How many checks to make.
+        delay: Seconds to sleep between checks.
+
+    Returns:
+        ``True`` as soon as the desktop answers.
+    """
+    for attempt in range(attempts):
+        if has_interactive_desktop():
+            return True
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    return False
+
+
 def system_scale() -> float:
     """Current Windows display scale as a ratio (``1.0`` = 100%).
 
@@ -122,6 +149,61 @@ def system_scale() -> float:
     except (AttributeError, OSError):  # pragma: no cover - pre Win10 1607
         return 1.0
     return round(dpi / 96.0, 2) if dpi > 0 else 1.0
+
+
+def physical_to_input(x: int, y: int, scale: float) -> tuple[int, int]:
+    """Convert a physical-pixel point into the coordinates Windows expects.
+
+    UIA rectangles and ``mss`` frames are in physical pixels, while an
+    unaware process (which is what we are, deliberately — see DESIGN.md §14.2)
+    gets its ``SetCursorPos`` / ``SendInput`` coordinates virtualised to
+    *logical* pixels. At 125% scaling the raw physical point would land a
+    quarter of the way off, so the two spaces have to be reconciled here.
+
+    Args:
+        x: Physical x coordinate.
+        y: Physical y coordinate.
+        scale: Display scale ratio (``1.0`` = 100%).
+
+    Returns:
+        ``(x, y)`` in logical pixels — identical to the input when ``scale``
+        is 1.0 (or nonsensical, which is treated as 1.0).
+    """
+    if scale <= 0:
+        return (x, y)
+    return (round(x / scale), round(y / scale))
+
+
+def click_physical(x: int, y: int, *, scale: float | None = None) -> tuple[int, int]:
+    """Left-click once at a physical-pixel point.
+
+    Args:
+        x: Physical x coordinate (the same space UIA / mss report).
+        y: Physical y coordinate.
+        scale: Display scale override; defaults to :func:`system_scale`.
+
+    Returns:
+        The logical point actually handed to the OS.
+
+    Raises:
+        ImageUnavailable: Not running on Windows (only Win32 implements the
+            injection here), so the caller gets an install-independent message.
+    """
+    if sys.platform != "win32":
+        raise ImageUnavailable(
+            "图片点击依赖 Win32 的鼠标注入（SendInput）"
+            f"（当前平台：{sys.platform}）\n"
+            "  → 图片定位（locate / count）跨平台可用，点击仅支持 Windows"
+        )
+    import ctypes
+
+    ratio = system_scale() if scale is None else scale
+    input_x, input_y = physical_to_input(x, y, ratio)
+    user32 = ctypes.windll.user32
+    user32.SetCursorPos(input_x, input_y)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+    user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+    return (input_x, input_y)
 
 
 def iou(first: Rect, second: Rect) -> float:
@@ -313,7 +395,7 @@ class ImageDriver:
         """
         import numpy as np
 
-        if not has_interactive_desktop():
+        if not _wait_for_desktop():
             raise ActionFailed(
                 "抓屏不可用：当前会话没有可交互桌面（屏幕已锁定或远程会话已断开）\n"
                 "  → 解锁屏幕 / 重新连接远程桌面后重试"
@@ -434,6 +516,32 @@ class ImageDriver:
     def count(self, target: Target) -> int:
         """Number of current matches (0 when nothing is found)."""
         return len(self._search(target)[0])
+
+    def click(self, target: Target, *, timeout_ms: int | None = None) -> ActionResult:
+        """Locate ``target`` and left-click the centre of its rectangle.
+
+        Args:
+            target: Image target to click.
+            timeout_ms: Locate budget; defaults to :data:`DEFAULT_TIMEOUT_MS`.
+
+        Returns:
+            ActionResult describing the click.
+
+        Raises:
+            LocateTimeout: The template never reached the threshold.
+            ImageUnavailable: Clicking is not available on this platform.
+        """
+        start = time.perf_counter()
+        handle = self.locate(target, timeout_ms=timeout_ms)
+        click_physical(*handle.rect.center, scale=self.scale)
+        return ActionResult(
+            action="click",
+            target=target.name,
+            engine=handle.strategy.engine.value,
+            strategy_index=handle.strategy_index,
+            matched=handle.matched,
+            elapsed_ms=(time.perf_counter() - start) * 1000,
+        )
 
     def close(self) -> None:
         """Release the capture backend (the screen itself is untouched)."""

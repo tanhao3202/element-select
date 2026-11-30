@@ -86,6 +86,11 @@ class Rect:
         """Return ``(left, top, right, bottom)`` for JSON output."""
         return (self.left, self.top, self.right, self.bottom)
 
+    @property
+    def center(self) -> tuple[int, int]:
+        """Center point in physical pixels (what coordinate clicks aim at)."""
+        return ((self.left + self.right) // 2, (self.top + self.bottom) // 2)
+
 
 @dataclass(frozen=True, slots=True)
 class WindowInfo:

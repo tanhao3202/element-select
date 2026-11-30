@@ -1226,6 +1226,12 @@ class ElementLibrary:
 
             for idx, strategy in enumerate(target.strategies):
                 if strategy.engine is Engine.IMAGE:
+                    if idx != len(target.strategies) - 1:
+                        problems.append(
+                            f"{target.id} ({target.name}): strategy #{idx} uses the "
+                            "image engine but is not the last strategy "
+                            "(it is the cross-library fallback)"
+                        )
                     if strategy.ref not in self._by_id:
                         problems.append(
                             f"{target.id} ({target.name}): strategy #{idx} refs "

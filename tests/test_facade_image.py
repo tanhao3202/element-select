@@ -14,6 +14,7 @@ import pytest
 from elementrpa import RPA
 from elementrpa.core.errors import UnsupportedAction
 from elementrpa.core.models import Engine, Kind, Strategy, Target
+from elementrpa.core.result import ActionResult
 from elementrpa.library.library import ElementLibrary
 
 GROUP = "image/poc"
@@ -30,6 +31,17 @@ class FakeImageDriver:
     def count(self, target: Target) -> int:
         self.calls.append(("count", target))
         return 2
+
+    def click(self, target: Target, *, timeout_ms: int | None = None) -> ActionResult:
+        self.calls.append(("click", target))
+        return ActionResult(
+            action="click",
+            target=target.name,
+            engine="template",
+            strategy_index=0,
+            matched=1,
+            elapsed_ms=1.0,
+        )
 
     def locate_first(self, target: Target) -> None:
         self.calls.append(("locate_first", target))
@@ -122,12 +134,14 @@ def test_driver_is_reused_for_the_same_folder(
     assert len(fake) == 1, "same folder must reuse one capture backend"
 
 
-def test_click_on_an_image_target_is_refused(
+def test_click_routes_to_the_image_driver(
     rpa: RPA, fake: list[FakeImageDriver]
 ) -> None:
-    with pytest.raises(UnsupportedAction, match="IMG-02"):
-        rpa.click(f"{GROUP}/搜索指令框")
-    assert fake == [], "a refused action must not open the capture backend"
+    result = rpa.click(f"{GROUP}/搜索指令框")
+
+    assert [name for name, _ in fake[0].calls] == ["click"]
+    assert result.engine == "template"
+    assert result.action == "click"
 
 
 def test_input_on_an_image_target_is_refused(

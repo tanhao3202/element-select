@@ -9,8 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Self
 
-from elementrpa.core.errors import UnsupportedAction
-from elementrpa.core.models import Kind, Target
+from elementrpa.core.errors import LocateTimeout, UnsupportedAction
+from elementrpa.core.models import Engine, Kind, Strategy, Target
 from elementrpa.core.render import render_target
 from elementrpa.core.result import ActionResult
 from elementrpa.drivers.browser import (
@@ -20,7 +20,7 @@ from elementrpa.drivers.browser import (
     BrowserHandle,
 )
 from elementrpa.drivers.desktop import DesktopDriver, DesktopHandle
-from elementrpa.drivers.image import ImageDriver
+from elementrpa.drivers.image import DEFAULT_FALLBACK_TIMEOUT_MS, ImageDriver
 from elementrpa.library.library import ElementLibrary, GroupView
 from elementrpa.paths import resolve_library_root
 
@@ -240,6 +240,106 @@ class RPA:
             self._image_key = key
         return self._image_driver
 
+    def _image_fallback(
+        self, target: Target
+    ) -> tuple[Target, Strategy, int] | None:
+        """Resolve the tail ``image`` strategy of a browser/desktop target.
+
+        Args:
+            target: Target whose chain may end with a cross-library fallback.
+
+        Returns:
+            ``(image_target, strategy, index)`` when the chain ends with an
+            ``image`` strategy, otherwise ``None``.
+
+        Raises:
+            TargetNotFound: The ``ref`` points at an id this library does not
+                know (a dangling fallback would otherwise look like a timeout).
+        """
+        if not target.strategies:
+            return None
+        index = len(target.strategies) - 1
+        strategy = target.strategies[index]
+        if strategy.engine is not Engine.IMAGE or not strategy.ref:
+            return None
+        return self.lib.get(strategy.ref), strategy, index
+
+    def _fallback_timeout(self, strategy: Strategy) -> int:
+        """Image-fallback budget: the strategy's own, else the default."""
+        return strategy.timeout or DEFAULT_FALLBACK_TIMEOUT_MS
+
+    def _click_by_image(
+        self,
+        target: Target,
+        *,
+        cause: LocateTimeout,
+        button: str = "left",
+        double: bool = False,
+    ) -> ActionResult:
+        """Click through the tail image strategy after the semantic chain failed.
+
+        Args:
+            target: Browser/desktop target that timed out.
+            cause: The ``LocateTimeout`` to re-raise when there is no fallback.
+            button: Requested mouse button (only ``left`` is supported).
+            double: Double-click flag (also unsupported here).
+
+        Returns:
+            ActionResult whose ``engine`` is ``image`` and whose
+            ``strategy_index`` points at the fallback position.
+
+        Raises:
+            LocateTimeout: No ``image`` strategy at the tail.
+            UnsupportedAction: Non-left / double click requested.
+        """
+        fallback = self._image_fallback(target)
+        if fallback is None:
+            raise cause
+        if button != "left" or double:
+            raise UnsupportedAction(
+                "click",
+                "图像兜底",
+                f"button={button!r} / double={double}",
+                "像素兜底只有左键单击；双击请在元素库拆成两次 click",
+            )
+        image_target, strategy, index = fallback
+        result = self._image(image_target).click(
+            image_target, timeout_ms=self._fallback_timeout(strategy)
+        )
+        return ActionResult(
+            action="click",
+            target=target.name,
+            engine=Engine.IMAGE.value,
+            strategy_index=index,
+            matched=result.matched,
+            elapsed_ms=result.elapsed_ms,
+            warnings=[f"语义定位超时，已用图片兜底（{image_target.id}）"],
+        )
+
+    def _count_by_image(
+        self, target: Target, *, cause: LocateTimeout | None = None
+    ) -> int:
+        """Count through the tail image strategy.
+
+        Called either after a ``LocateTimeout`` (browser chain) or when the UIA
+        chain reported zero matches — desktop ``count`` answers 0 instead of
+        raising, so it needs the extra nudge to reach the fallback.
+
+        Args:
+            target: Browser/desktop target whose chain ends with ``image``.
+            cause: Original timeout to re-raise when there is no fallback.
+
+        Returns:
+            Number of template matches (0 when no fallback is declared).
+        """
+        fallback = self._image_fallback(target)
+        if fallback is None:
+            if cause is not None:
+                raise cause
+            return 0
+        image_target, _, _ = fallback
+        return self._image(image_target).count(image_target)
+
     @property
     def elements(self) -> GroupView:
         """Object view over the library, bound to this session.
@@ -332,7 +432,10 @@ class RPA:
 
         Browser targets honour ``button`` / ``double``. The desktop driver
         performs a single left click (Invoke, falling back to a coordinate
-        click) and rejects the other options instead of ignoring them.
+        click) and rejects the other options instead of ignoring them. Image
+        targets, and browser/desktop targets whose chain ends with an ``image``
+        strategy, are clicked at the centre of the template rectangle
+        (DESIGN.md §14).
         """
         resolved = self._resolve(target)
         if isinstance(resolved, DesktopHandle):
@@ -346,17 +449,38 @@ class RPA:
                     "UIA 只有单击；需要双击请在元素库改用两次 click 或扩展驱动",
                 )
             rendered = render_target(resolved, params)
-            return self._desktop(rendered).click(
-                rendered, timeout_ms=_desktop_timeout(timeout_ms)
+            try:
+                return self._desktop(rendered).click(
+                    rendered, timeout_ms=_desktop_timeout(timeout_ms)
+                )
+            except LocateTimeout as exc:
+                return self._click_by_image(
+                    rendered, cause=exc, button=button, double=double
+                )
+        if _is_image(resolved):
+            rendered = render_target(resolved, params)
+            return self._image(rendered).click(rendered, timeout_ms=timeout_ms)
+        if isinstance(resolved, BrowserHandle):
+            return self.browser.click(
+                resolved,
+                button=button,
+                double=double,
+                timeout_ms=timeout_ms,
+                params=params,
             )
         ref = self._browser_ref(resolved, "click")
-        return self.browser.click(
-            ref,
-            button=button,
-            double=double,
-            timeout_ms=timeout_ms,
-            params=params,
-        )
+        try:
+            return self.browser.click(
+                ref,
+                button=button,
+                double=double,
+                timeout_ms=timeout_ms,
+                params=params,
+            )
+        except LocateTimeout as exc:
+            return self._click_by_image(
+                render_target(ref, params), cause=exc, button=button, double=double
+            )
 
     def input(
         self,
@@ -431,12 +555,20 @@ class RPA:
             return 1
         if _is_desktop(resolved):
             rendered = render_target(resolved, params)
-            return self._desktop(rendered).count(rendered)
+            matched = self._desktop(rendered).count(rendered)
+            if matched == 0 and self._image_fallback(rendered) is not None:
+                return self._count_by_image(rendered)
+            return matched
         if _is_image(resolved):
             rendered = render_target(resolved, params)
             return self._image(rendered).count(rendered)
+        if isinstance(resolved, BrowserHandle):
+            return resolved.count()
         ref = self._browser_ref(resolved, "count")
-        handle = self.browser.locate(ref, timeout_ms=timeout_ms, params=params)
+        try:
+            handle = self.browser.locate(ref, timeout_ms=timeout_ms, params=params)
+        except LocateTimeout as exc:
+            return self._count_by_image(render_target(ref, params), cause=exc)
         return handle.count()
 
     def query(
@@ -549,9 +681,8 @@ class RPA:
             raise UnsupportedAction(
                 action,
                 "图像",
-                "图片目标目前只实现 count / locate（IMG-01）",
-                "点击等动作随 IMG-02（图片动作 + 跨库兜底）补齐；"
-                "现在可先用 rpa.count(图片元素) 校验定位",
+                "图片目标只支持 count / click（像素没有读写语义）",
+                "input / read 需要语义定位；请改用浏览器 / 桌面元素",
             )
         return resolved
 

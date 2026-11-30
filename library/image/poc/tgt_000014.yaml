@@ -19,5 +19,7 @@ strategies:
       templates:
         - file: tpl/搜索指令_100.png
           scale: 1.0
+        - file: tpl/搜索指令_100_b.png
+          scale: 1.0
       grayscale: true
       multi: false

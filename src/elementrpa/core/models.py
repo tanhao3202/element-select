@@ -211,6 +211,7 @@ class Strategy(BaseModel):
     ref: str | None = None
     threshold: float | None = None
     match: MatchMode | None = None
+    timeout: int | None = None
 
     @model_validator(mode="after")
     def _check_payload(self) -> Strategy:
@@ -268,6 +269,28 @@ class Target(BaseModel):
     sap: dict[str, Any] | None = None
     params: list[ParamSpec] = Field(default_factory=list)
     strategies: list[Strategy] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_image_fallback_is_last(self) -> Target:
+        """Reject an ``image`` strategy anywhere but at the end of the chain.
+
+        The image engine is the cross-library *fallback* (DESIGN.md §14.1): it
+        only runs after every semantic engine timed out, so a chain where it
+        sits before another engine is a modelling mistake — the later engine
+        could never win, and the timeout budget would look wrong.
+
+        Raises:
+            ValueError: When an ``image`` strategy is not the last one.
+        """
+        last = len(self.strategies) - 1
+        for index, strategy in enumerate(self.strategies):
+            if strategy.engine is Engine.IMAGE and index != last:
+                raise ValueError(
+                    "image strategy must be the last one in the chain "
+                    f"(found at #{index} of {len(self.strategies)}); "
+                    "it is the cross-library fallback, not a regular engine"
+                )
+        return self
 
     @property
     def strategy_summary(self) -> list[str]:

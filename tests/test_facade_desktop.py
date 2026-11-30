@@ -210,19 +210,20 @@ def test_desktop_rejects_browser_only_actions(
     assert "click / input / read / count" in str(info.value)
 
 
-def test_image_target_is_rejected_until_img01(rpa: RPA, fake: FakeDesktopDriver) -> None:
+def test_image_target_rejects_read(rpa: RPA, fake: FakeDesktopDriver) -> None:
+    """Pixels have no read semantics, even now that clicking them works."""
     target = Target(
         id="tgt_900002",
         name="保存图标",
         kind=Kind.IMAGE,
-        strategies=[Strategy(engine=Engine.IMAGE, ref="tgt_000042")],
+        strategies=[Strategy(engine=Engine.TEMPLATE, value={"templates": [{"file": "tpl/a.png"}]})],
     )
 
     with pytest.raises(UnsupportedAction) as info:
-        rpa.click(target)
+        rpa.read(target)
 
     assert "图像" in str(info.value)
-    assert "IMG-01" in str(info.value)
+    assert "count" in str(info.value)
 
 
 def test_close_releases_the_desktop_driver(
