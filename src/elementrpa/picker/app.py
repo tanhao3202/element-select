@@ -24,7 +24,11 @@ from playwright.sync_api import Error as PlaywrightError
 
 from elementrpa.core.errors import ElementRPAError
 from elementrpa.core.models import Engine, Expect, Kind, ParamSpec, Target
-from elementrpa.core.render import placeholders_in, slice_to_placeholder
+from elementrpa.core.render import (
+    placeholders_in,
+    render_target,
+    slice_to_placeholder,
+)
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
 from elementrpa.picker.grab import (
@@ -85,6 +89,8 @@ class ElementPickerApp:
         self._current_target: Target | None = None
         self._draft_strategies: list[dict[str, Any]] = []
         self._driver: BrowserDriver | None = None
+        self._desktop_driver: Any | None = None
+        self._desktop_key: str | None = None
         self.highlighter = ScreenHighlighter(root)
         self._highlight_job: str | None = None
         self._highlighted_locator: Any | None = None
@@ -992,15 +998,19 @@ class ElementPickerApp:
             self._set_status("编辑稿无效，无法验证", "error")
             return
 
-        if target.kind is not Kind.BROWSER:
+        if target.kind is Kind.IMAGE:
             self._set_status(
-                f"{target.kind.value} 元素的验证需要对应 driver（桌面/图片 driver 下一步实现）",
-                "warn",
+                "图片元素的验证尚未实现（IMG-01 图片定位）", "warn"
             )
             return
 
-        started = time.perf_counter()
         params = self._collect_params()
+        started = time.perf_counter()
+
+        if target.kind is Kind.DESKTOP:
+            self._validate_desktop(target, params, started)
+            return
+
         try:
             driver = self._get_driver()
             handle = driver.locate(target, timeout_ms=5000, params=params)
@@ -1023,6 +1033,72 @@ class ElementPickerApp:
         if target.expect is Expect.MANY:
             self._set_status(
                 f"验证通过：匹配 {matched} 个 · 可循环操作 · {hit}{param_note} · {elapsed}ms",
+                "ok",
+            )
+        elif matched == 1:
+            self._set_status(
+                f"验证通过：匹配 1 个 · {hit}{param_note} · {elapsed}ms", "ok"
+            )
+        else:
+            self._set_status(
+                f"歧义警告：匹配 {matched} 个（expect: one）· 建议收窄策略 · {hit}",
+                "warn",
+            )
+
+    def _desktop_driver_for(self, target: Target) -> Any:
+        """Attached desktop driver for ``target.app``, cached per window."""
+        from elementrpa.drivers.desktop import DesktopDriver
+
+        app = target.app or {}
+        key = f"{app.get('window_title')!r}|{app.get('window_re')!r}"
+        if self._desktop_driver is None or self._desktop_key != key:
+            if self._desktop_driver is not None:
+                self._desktop_driver.close()
+            self._desktop_driver = DesktopDriver.for_target(target)
+            self._desktop_key = key
+        return self._desktop_driver
+
+    def _validate_desktop(
+        self, target: Target, params: dict[str, str], started: float
+    ) -> None:
+        """Verify a desktop element: count matches, flash its rectangle (DESK-04).
+
+        The flash uses screen coordinates from UIA, so the overlay must be
+        click-through and must not steal focus (DESIGN.md §10.4) — otherwise
+        a "verify" would break the very interaction it is meant to preview.
+        """
+        try:
+            rendered = render_target(target, params)
+            driver = self._desktop_driver_for(rendered)
+            handle = driver.locate_first(rendered)
+            if handle is None:
+                window = (rendered.app or {}).get("window_title", "")
+                self._set_status(
+                    f"验证失败：未匹配到控件（窗口 {window!r}）", "error"
+                )
+                return
+            matched = driver.count(rendered)
+        except ElementRPAError as exc:
+            self._desktop_driver = None
+            self._desktop_key = None
+            self._set_status(f"验证失败：{type(exc).__name__}", "error")
+            messagebox.showerror("验证失败", str(exc), parent=self.root)
+            return
+
+        rect = handle.rect
+        if rect.width > 0 and rect.height > 0:
+            self.highlighter.highlight(
+                rect.left, rect.top, rect.width, rect.height, physical=True
+            )
+
+        elapsed = round((time.perf_counter() - started) * 1000)
+        hit = f"命中策略 #{handle.strategy_index} ({handle.strategy.engine.value})"
+        param_note = f" · 参数 {len(params)} 个" if params else ""
+
+        if target.expect is Expect.MANY:
+            self._set_status(
+                f"验证通过：匹配 {matched} 个 · 可循环操作 · {hit}{param_note} · "
+                f"{elapsed}ms",
                 "ok",
             )
         elif matched == 1:

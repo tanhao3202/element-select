@@ -682,7 +682,7 @@ elementrpa lib list / tree / rename / move / new-group
 | 元素类型 | 高亮实现 | 匹配个数 |
 |------|------|------|
 | 浏览器 | **Playwright 原生 `locator.highlight()`**（页面内绿色 outline），**2 秒后自动 `hide_highlight()` 清除** | `locator.count()` |
-| 桌面（UIA） | UIA 取控件 `BoundingRectangle` → **Win32 分层透明窗（ctypes，零依赖）画框**（同样 2 秒自动消失） | `find_all` 结果数 |
+| 桌面（UIA） | UIA 取控件 `BoundingRectangle` → **Tk 叠层（4 条边框 + 半透明填充）画框**（同样 2 秒自动消失） | `count()` |
 | 图片 | OpenCV 模板匹配 → 截图预览上标注匹配框（GUI 内展示）+ 同一 Win32 分层窗画屏幕框 | NMS 去重后的匹配点数 |
 
 **高亮时长约定**：`HIGHLIGHT_MS = 2000`（`picker/app.py`）。验证连续触发时先取消上一个
@@ -694,6 +694,27 @@ elementrpa lib list / tree / rename / move / new-group
 匹配 >1 个：`expect: one` → 歧义警告（黄）；`expect: many` → 正常（绿，显示
 「匹配 N 个 · 可循环操作」）**——strictness 原则在 GUI 的即时反馈，但集合型元素
 （§5.1）不受 strict 限制。
+
+#### 桌面高亮（DESK-04，2026-11-30 实现）
+
+`ScreenHighlighter`（`picker/highlight.py`）给任意屏幕矩形画框，桌面验证用它：
+
+- **预览用宽松定位**：`DesktopDriver.locate_first()` 返回策略链命中**第一个**控件，
+  歧义不报错（动作仍要求唯一）。字体/列表类目标顺序稳定，预览够用。
+- **DPI**：UIA 的 `rect` 是物理像素，Tk 的 `geometry` 是逻辑像素。`scale_factor()`
+  用 `winfo_screenwidth()`（逻辑）与 `EnumDisplaySettings().PelsWidth`（物理）求比值，
+  `to_logical_box()` 在画框前换算；125% → 1.25、150% → 1.5，读不到则退化为 1.0。
+- **鼠标穿透**：每个叠层窗设 `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，
+  并在**映射前**生效（先 `withdraw` 设样式，再用 `SetWindowPos(..., SWP_NOACTIVATE)`
+  定位显示）。
+- **不抢焦点**：Tk 映射新 Toplevel 时必然激活一次，无法从 Tcl 层阻止；因此画完框后
+  用 `AttachThreadInput + SetForegroundWindow` 把前台还给原窗口
+  （`_restore_foreground()`）。实测：影刀为前台时验证 1 次，焦点回到影刀。
+- **定时器互斥**：`_job` 保存 `after` id，`clear()` 先 `after_cancel` 再销毁窗口，
+  避免上一次的定时器把新框提前关掉。
+
+**已知代价**：焦点"抢一次再还"，任务栏可能闪一下；彻底消除需要纯 Win32 分层窗
+（`CreateWindowExW` + 自绘 WndProc），列为后续优化。
 
 ### 10.5 抓取流程（以浏览器为例）
 
@@ -899,7 +920,7 @@ attach(title="影刀", restore=True)  -> rect 52,52,1492,964；dump 65 控件 / 
 - `tests/test_desktop_locate.py` 14 项（含 3 项最小化行为，纯 fake 跨平台可跑）
 - `tests/test_facade_desktop.py` 14 项：路由 5 / 驱动缓存 2 / 护栏 4 /
   库路径串 `rpa.click("desktop/poc/main/提交按钮")` 1 / 真实窗口 1（`desktop` marker）
-- 全量 **99 passed / 43 skipped / 12 deselected**（合计 154 项），`ruff` 0 告警
+- （DESK-02 当时）全量 **99 passed / 43 skipped / 12 deselected**，`ruff` 0 告警
 
 
 

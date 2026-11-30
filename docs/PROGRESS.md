@@ -52,6 +52,8 @@
 | 2026-11-30 | 抓取产物的 YAML 组装放 `picker/grab.py`（纯函数），GUI 只负责交互 | 14 项形状/几何测试可在无桌面、无 Tk 的 CI 里跑；也避免 app.py 继续膨胀 |
 | 2026-11-30 | `GrabDialog` 改收 `summary` / `source` 两个字符串，不再收 `info` + `page_url` + `browser_version` | 浏览器与桌面共用同一个确认对话框；格式化职责回到调用方，对话框只管展示与勾选 |
 | 2026-11-30 | 桌面元素**不入库截图** | 截屏裁剪需要 mss（IMG-01 的依赖）；先用 `capture.note` 记录窗口/进程/矩形，`audit` 不对桌面报缺失 |
+| 2026-11-30 | 桌面验证用 `locate_first`（歧义容忍）而不是 `locate` | 高亮是预览、无副作用；`locate` 的唯一性要求是给"点哪个"兜底的，用在预览上会让常见目标直接报错 |
+| 2026-11-30 | 高亮叠层靠"抢一次焦点再归还"实现不打扰 | Tk 映射新 Toplevel 必然激活，Tcl 层无法阻止；纯 Win32 分层窗可彻底解决，但代码量翻倍，先记入已知代价 |
 
 ## 里程碑
 
@@ -69,6 +71,8 @@
         `test_facade_desktop.py` 14 项；最小化窗口显式报错 / `restore=True` 还原
   - [x] **抓取入库（2026-11-30，DESK-03）**：倒计时点选 + Win32 定窗 + rect 最小面积取控件 +
         候选策略（含匹配数）+ `capture` 记进程名/窗口标题；`test_desktop_grab.py` 17 项
+  - [x] **验证高亮（2026-11-30，DESK-04）**：`locate_first` + 2 秒叠层红框 + 状态栏；
+        `test_highlight.py` 7 项（纯几何 5 + `gui` 2），`test_desktop_locate.py` 补 2 项
 - [ ] **M3 SAP PoC**：确认 scripting 开关 + win32com 拿到 session
 - [ ] **M4 内核实现**：统一 Locator 抽象 + 三 driver + Action 语义层
   - [x] **浏览器部分（2026-11-29 完成）**：`core`（models / errors / result）+
@@ -156,7 +160,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 171 项**（114 passed / 44 skipped 无 CDP / 13 deselected gui），ruff 0 告警。
+- **测试总计 181 项**（131 passed / 35 skipped 无 CDP / 15 deselected gui），ruff 0 告警。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -166,6 +170,9 @@
   `actions/api.py` 按 `target.kind` 路由并新增 `RPA.count`；最小化窗口在 attach 阶段显式
   报错或按 `restore=True` 还原。测试：`test_desktop_locate.py` 14 项 +
   `test_facade_desktop.py` 14 项。
+- **DESK-04 已完成（2026-11-30）**：桌面元素可在选择器里「验证（编辑稿）」——`locate_first`
+  取控件 → 屏幕叠层画 2 秒红框 → 状态栏报匹配数/策略/耗时；叠层鼠标穿透、焦点归还；
+  DPI 物理→逻辑换算（100% 实测，125%/150% 为计算验证）。
 - **DESK-03 已完成（2026-11-30）**：「抓取: 桌面」→ 3 秒倒计时 → 点选 → `window_at` /
   `control_at` / `build_candidates` → 确认对话框 → 写入 `library/desktop/`（`app` 记窗口标题 +
   进程名，`capture` 记 pid 与控件矩形）。真机：影刀 252 控件 / 1128ms，候选匹配数
@@ -200,7 +207,7 @@
 > **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期），先推进桌面 / 图片主线。
 
 1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入 ✅ → `DESK-02` desktop driver ✅ →
-   `DESK-03` 桌面抓取 ✅ → 剩 `DESK-04` 验证高亮。技术前提已在本机验证：
+   `DESK-03` 桌面抓取 ✅ / `DESK-04` 验证高亮 ✅ → 桌面线只剩 PROD-04（随 v1.0.0）。技术前提已在本机验证：
    `pywinauto 0.6.9 + comtypes 1.5.0 + pywin32 312` 在 3.13.13 可装可导入，
    UIA 枚举顶层窗口约 662ms。
 2. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通（SAP 部分视 `SAP-00` 结论再定）

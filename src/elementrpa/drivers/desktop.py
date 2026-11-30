@@ -802,6 +802,53 @@ class DesktopDriver:
         )
         return candidates
 
+    def locate_first(
+        self, target: Target, *, refresh: bool = False
+    ) -> DesktopHandle | None:
+        """First control matched by the chain, tolerating ambiguity.
+
+        Previewing ("show me where this is") must work even when a strategy
+        matches several controls, so this never raises for ambiguity — unlike
+        :meth:`locate`, which guards real actions.
+
+        Args:
+            target: Target whose strategy chain drives the search.
+            refresh: Re-dump the tree first (the UI may have changed).
+
+        Returns:
+            A handle on the first match, or ``None`` when nothing matched.
+        """
+        if refresh or not self.nodes:
+            self.dump()
+
+        def first_hit() -> DesktopHandle | None:
+            for index, strategy in enumerate(target.strategies):
+                try:
+                    hits = self._filter(strategy)
+                except Exception:  # noqa: BLE001, S112 - try the next strategy
+                    continue
+                if not hits:
+                    continue
+                path, wrapper = hits[0]
+                node = next((n for n in self.nodes if n.path == path), None)
+                if node is None:
+                    continue
+                return DesktopHandle(
+                    driver=self,
+                    wrapper=wrapper,
+                    node=node,
+                    path=path,
+                    strategy=strategy,
+                    strategy_index=index,
+                )
+            return None
+
+        found = first_hit()
+        if found is None and not refresh:
+            self.dump()  # 界面可能刚变过，重取一次再找
+            found = first_hit()
+        return found
+
     def count(self, target: Target) -> int:
         """Number of controls matched by the first strategy that hits.
 

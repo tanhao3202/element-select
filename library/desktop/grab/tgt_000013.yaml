@@ -1,0 +1,22 @@
+id: tgt_000013
+name: ShadowBot.Shell.WpfToolkit.Con
+kind: desktop
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  app_version: ShadowBot.Shell.exe
+  captured_at: '2026-11-30T11:07:37.497745'
+  note: GUI 抓取（桌面 pick）· 窗口「影刀应用设计器 (PC自动化)」pid 7448 · ListItem @ (122, 509)
+app:
+  window_title: 影刀应用设计器 (PC自动化)
+  process_name: ShadowBot.Shell.exe
+params: []
+strategies:
+  - engine: uia_automation_id
+    value: 循环相似元素(win)
+  - engine: uia_automation_id
+    value:
+      automation_id: 循环相似元素(win)
+      control_type: ListItem

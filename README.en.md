@@ -29,7 +29,9 @@ drivers are on the roadmap.
   control trees; library desktop elements support `rpa.click / input / read / count`, routed by
   `target.kind`. **Desktop grabbing**: 3-second countdown, then Win32 `WindowFromPoint` plus
   "smallest rectangle containing the point" to pick the control, candidates with match counts,
-  saved with `app.window_title` / `process_name` and a `capture` note
+  saved with `app.window_title` / `process_name` and a `capture` note. **Desktop verify**:
+  "验证（编辑稿）" flashes a 2-second box on screen and reports the match count (the overlay is
+  click-through and returns focus)
 
 ## Quick start
 
@@ -86,14 +88,14 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
 - [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
 - [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
-- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read ✅, DESK-02 actions ✅, DESK-03 grab ✅), SAP GUI Scripting
+- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read ✅, DESK-02 actions ✅, DESK-03 grab ✅, DESK-04 highlight ✅), SAP GUI Scripting
 - [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
 - [ ] v0.5.0 Flow runner, data-driven runs, reporting
 - [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 
 ## Known limitations
 
-- Desktop driver supports `click / input / read / count`; `wait / assert_that / query / screenshot` remain browser-only and raise `UnsupportedAction` for desktop targets. Desktop highlight (DESK-04) is pending
+- Desktop driver supports `click / input / read / count`; `wait / assert_that / query / screenshot` remain browser-only and raise `UnsupportedAction` for desktop targets. Desktop highlight (DESK-04) is implemented but only verified at 100% scaling; 125%/150% and multi-monitor are untested
 - Desktop grabbing only sees controls **visible on screen**; occluded controls cannot be hit by a screen point
 - Desktop elements carry no screenshot yet (needs mss cropping, bundled with IMG-01)
 - Image driver is not implemented yet

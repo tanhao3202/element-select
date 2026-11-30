@@ -1,13 +1,14 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 桌面链路打通（DESK-01/02/03）+ 抓取参数化（UX-01）
+## 未发布 · 2026-11-30 — 桌面链路打通（DESK-01/02/03/04）+ 抓取参数化（UX-01）
 
 **范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存）+ `DESK-02`（定位 / 计数 /
 读取 / 点击 / 输入 + actions 门面按 kind 路由）+ `DESK-03`（桌面抓取：倒计时点选 → 控件 →
 候选策略 → 入库）+ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。
 版本号不变，跟随 v0.3.0 发布。
 **验证**：`test_desktop.py` 9 + `test_desktop_locate.py` 14 + `test_facade_desktop.py` 14
-+ `test_desktop_grab.py` 17 + 抓取参数化 4；全量 **114 passed / 44 skipped / 13 deselected**；
++ `test_desktop_grab.py` 17 + `test_highlight.py` 7 + 抓取参数化 4；
+全量 **131 passed / 35 skipped / 15 deselected**（181 项）；
 `ruff` 0 告警；影刀设计器 252 控件 dump **1128ms**；最小化窗口 `restore=True` 后 65 控件 / **345ms**。
 
 ### 1. 概览
@@ -35,8 +36,14 @@
 | S | `GrabDialog` 改收预格式化的 `summary` / `source`，浏览器与桌面共用同一个确认对话框 | 内部重构 | 否 |
 | T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
 | U | **修复**：抓取对话框把分组硬编码为 `browser/`，桌面元素一律无法入库；改为按元素 kind 校验 | 修复 | 否 |
+| V | **桌面元素可验证**：`_validate` 按 kind 分派，桌面走 `locate_first` + 2 秒红框 + 匹配数 | 新功能 | 否 |
+| W | `DesktopDriver.locate_first()`：预览用宽松定位（歧义不报错，动作仍要唯一） | 新增 API | 否 |
+| X | 高亮叠层加 `WS_EX_TRANSPARENT` / `WS_EX_NOACTIVATE` / `SWP_NOACTIVATE`，DPI 换算，定时器互斥 | 修复 | 否 |
 | T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
 | U | **修复**：抓取对话框把分组硬编码为 `browser/`，桌面元素一律无法入库；改为按元素 kind 校验 | 修复 | 否 |
+| V | **桌面元素可验证**：`_validate` 按 kind 分派，桌面走 `locate_first` + 2 秒红框 + 匹配数 | 新功能 | 否 |
+| W | `DesktopDriver.locate_first()`：预览用宽松定位（歧义不报错，动作仍要唯一） | 新增 API | 否 |
+| X | 高亮叠层加 `WS_EX_TRANSPARENT` / `WS_EX_NOACTIVATE` / `SWP_NOACTIVATE`，DPI 换算，定时器互斥 | 修复 | 否 |
 
 ### 2. 行为说明
 
@@ -61,6 +68,10 @@
   区域的点击也被忽略；Esc 取消、60 秒超时。
 - **桌面元素不存截图**：需要 mss 截屏裁剪，随 IMG-01 一起做；`audit` 不对桌面元素报
   「截图缺失」。
+- **桌面验证（DESK-04）**：选中桌面元素点「验证（编辑稿）」→ 屏幕上画 2 秒红框 + 状态栏报
+  匹配数与命中策略。框用 UIA 物理坐标，按 `physical/logical` 换算到 Tk 逻辑坐标；
+  叠层鼠标穿透、不抢焦点（Tk 映射的强制激活会被立即归还）。
+- **图片元素**：验证仍提示「IMG-01 未实现」，不伪造结果。
 - **首个桌面样本**：`rpa.count` = 1、`read` 空串、`input("条件")` 后 `read` = `"条件"`、
   清空后 `""`、`click` 返回 `ok`。其 `capture.note` 如实标注「程序化抓取」——本会话注入
   点击不可观测（`mouse_event` / `SendInput` 均无效），倒计时点选仍需人工走一次。

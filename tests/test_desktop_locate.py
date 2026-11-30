@@ -321,3 +321,34 @@ def test_normal_window_passes_through_untouched() -> None:
     assert window.restored is False
     assert info.title == "影刀"
     assert info.rect.width == 800
+
+
+# --------------------------------------------------------- 预览定位（DESK-04）
+
+
+@WINDOWS_ONLY
+@pytest.mark.desktop
+def test_locate_first_tolerates_ambiguity() -> None:
+    """Highlighting needs *a* control even when the chain matches several."""
+    driver = _driver_or_skip()
+    nodes, _ = driver.dump()
+    counts = Counter(node.automation_id for node in nodes if node.automation_id)
+    reused = [aid for aid, count in counts.items() if count > 1]
+    if not reused:
+        pytest.skip("当前界面没有复用 automation_id 的控件")
+
+    target = _target(Strategy(engine=Engine.AUTOMATION_ID, value=reused[0]))
+
+    handle = driver.locate_first(target)
+
+    assert handle is not None, "歧义时也要能拿到一个控件用于高亮"
+    assert handle.node.automation_id == reused[0]
+    assert driver.count(target) > 1
+
+
+def test_locate_first_returns_none_when_nothing_matches() -> None:
+    """No match is a normal outcome for a preview, not an exception."""
+    driver = _driver_or_skip()
+    target = _target(Strategy(engine=Engine.AUTOMATION_ID, value="__no_such_id__"))
+
+    assert driver.locate_first(target) is None

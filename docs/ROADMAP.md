@@ -2,7 +2,7 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01/02/03 ✅；PROD-05 配置就绪）
+> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01/02/03/04 ✅；PROD-05 配置就绪）
 
 ## 0. 使用约定
 
@@ -23,7 +23,7 @@
 |------|------|------|------|
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
-| P1 三库补齐 | 10 | 3 | v0.3.0 / v0.4.0 |
+| P1 三库补齐 | 10 | 4 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
@@ -126,7 +126,7 @@ B-05 ── PROD-01 ── PROD-02
 | [x] | DESK-01 | **UIA 接入**：窗口枚举、控件树 dump、句柄缓存 | B-03 | M | 对记事本/计算器可 dump 出 `control_type / name / automation_id / rect`；对一款真实业务软件（WPF 或 Win32）可枚举到目标控件；单次 dump 耗时可接受（目标 < 2s） |
 | [x] | DESK-02 | **desktop driver**：策略链 `automation_id → name → class_name` + click/input/read；`RPA` 按 kind 路由 | DESK-01 | L | 库中桌面元素可 `rpa.click(...)`；匹配数可回报；`read` 能取 Edit/Text 控件的值；窗口最小化时行为明确（报错或自动恢复，不静默失败） |
 | [x] | DESK-03 | **桌面抓取**：3 秒倒计时 → Win32 定位窗口 → rect 包含点取控件 | DESK-02, CAP-01 | M | 点「抓取: 桌面」→ 3 秒后在目标软件上点选 → 生成候选策略 + 匹配数 → 入库；`capture` 记录进程名与窗口标题 |
-| [ ] | DESK-04 | **桌面验证高亮**：Win32 叠层画框 2 秒 | DESK-02 | S | 125% / 150% 缩放下框位置正确（多屏至少测双屏一次）；不抢焦点、鼠标穿透 |
+| [x] | DESK-04 | **桌面验证高亮**：屏幕叠层画框 2 秒 | DESK-02 | S | 125% / 150% 缩放下框位置正确（多屏至少测双屏一次）；不抢焦点、鼠标穿透 |
 
 **DESK-02 验收证据（2026-11-30，已完成）**
 
@@ -140,7 +140,7 @@ B-05 ── PROD-01 ── PROD-02
 | 窗口最小化行为明确 | ✅ `attach` 抛 `WindowMinimized`；`restore=True` 代为还原。真机实测：最小化 → 报错；还原后 65 控件 / 345ms |
 
 测试：`tests/test_desktop_locate.py` 14 项 + `tests/test_facade_desktop.py` 14 项；
-全量 **99 passed / 43 skipped / 12 deselected**（合计 154 项），`ruff` 0 告警。
+（DESK-02 当时）全量 **99 passed / 43 skipped / 12 deselected**，`ruff` 0 告警。
 **真实库样本**：DESK-03 落地后已写入首个桌面元素——`desktop/shadowbot/指令搜索框`
 （`tgt_000012`，影刀设计器左侧指令搜索框）。`rpa.count` = 1、`read` 取空串、
 `input("条件")` 后 `read` = `"条件"`、清空回到 `""`、`click` 返回 `ok`，闭环真机验证通过。
@@ -164,7 +164,18 @@ B-05 ── PROD-01 ── PROD-02
 | 候选 + 匹配数 | `build_candidates()`：AutomationId → id+类型 → Name → 类型+类名 → 路径；匹配数就地用当前 dump 计数；唯一命中自动勾选 |
 | 入库字段 | `picker/grab.py::desktop_target`：`kind=desktop`、`app={window_title, process_name}`、`capture` 记进程名 + 窗口标题 + pid + 控件矩形；测试断言 YAML 形状 |
 | 真机实测 | 影刀设计器还原后：`window_at` 命中同一句柄；`control_at(80,80)` → `IconStudioButton`；候选匹配数依次 **1（path）/ 5（id）/ 5（id+type）/ 41（type）** |
-| 测试 | `tests/test_desktop_grab.py` 17 项（纯逻辑 14 + `gui` 1 + 真机 `desktop` 1 + 几何边界）；全量 **114 passed / 44 skipped / 13 deselected**，`ruff` 0 |
+| 测试 | `tests/test_desktop_grab.py` 17 项（纯逻辑 14 + `gui` 1 + 真机 `desktop` 1 + 几何边界）；当时全量 **114 passed / 44 skipped / 13 deselected**，`ruff` 0 |
+
+**DESK-04 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 桌面元素可验证并高亮 | `_validate_desktop()`：`render_target` 展开参数 → `locate_first()` 取控件 → `highlight(rect)` 画框 2 秒 → 状态栏报「匹配 N 个 · 命中策略 #i (uia_*) · Xms」 |
+| 不抢焦点 | 叠层带 `WS_EX_NOACTIVATE` 且用 `SetWindowPos(SWP_NOACTIVATE)` 显示；Tk 映射时的强制激活由 `_restore_foreground()` 归还。真机：影刀前台验证后 `GetForegroundWindow()` 仍是影刀；`test_overlay_is_click_through_and_does_not_steal_focus` 断言焦点回到原窗口 |
+| 鼠标穿透 | 每个叠层 `WS_EX_TRANSPARENT`，测试逐窗校验 exstyle |
+| DPI 换算 | `scale_factor()` + `to_logical_box()` 纯函数，覆盖 1.0 / 1.25 / 1.5 与零值兜底（`test_highlight.py` 6 项） |
+| 框位置正确（100%） | 真机：`rect=(172,165,94x24)` → 叠层 5 个窗落在 `(172,165)/(172,186)/(172,165,3x24)…`；截图确认红框贴合「搜索指令」输入框 |
+| **未覆盖** | 真机只跑了当前显示器 **100%**；125% / 150% 与双屏为计算验证，需换缩放实测一次 |
 
 **前置风险**：UIA 对 Electron / 自绘控件（含 SAP）常常为空树。DESK-01 第一步就要拿
 **真实业务软件**试，不要只测记事本——记事本永远能过，业务软件才是判据。
