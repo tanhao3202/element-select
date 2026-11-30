@@ -172,7 +172,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 181 项**（131 passed / 35 skipped 无 CDP / 15 deselected gui），ruff 0 告警。
+- **测试总计 233 项**（168 passed / 35 skipped 无 CDP / 30 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -190,8 +190,22 @@
   进程名，`capture` 记 pid 与控件矩形）。真机：影刀 252 控件 / 1128ms，候选匹配数
   1（path）/ 5（id）/ 5（id+type）/ 41（type）。
   **样本**：`desktop/shadowbot/指令搜索框`（`tgt_000012`）已入库并真机闭环（count / read /
-  input / click）。**遗留**：桌面侧暂无 `wait / assert_that / query / screenshot`；
-  桌面元素无截图；倒计时「人工点选」这一环本会话无法验证（注入点击不可观测）。
+  input / click）。**遗留**：桌面侧暂无 `wait / assert_that / query / screenshot`；桌面元素无截图。
+  倒计时点选已由用户真人点通；「注入点击不可观测」的旧结论**作废**——IMG-02 实测
+  点图片元素后 UIA 读回 `has_keyboard_focus()==True`，`GetAsyncKeyState` 只是不可靠的观测手段。
+- **IMG-01 已完成（2026-11-30）**：`drivers/image.py`（`mss` 抓屏 + OpenCV 模板匹配 +
+  NMS + `ImageHandle`）+ `template` 引擎（库内匹配，`value: {templates/grayscale/region/multi}`）；
+  `Engine.image` 收窄为跨库引用。门面 `RPA.count` 支持图片目标；CLI `elementrpa img match`
+  （返回 rect/score/模板，未命中退出码 1）；`lib audit` 校验模板文件。真机：影刀搜索框
+  `rect=(172,165,266,189)` 与 UIA 一致、`score=1.000`；**最小化影刀后同一命令「未命中」**。
+  依赖 `opencv-python-headless` + `mss`；抓屏前判 `GetForegroundWindow()==0`（锁屏会抓到全黑帧，
+  黑模板与黑屏是满分假命中）。
+- **IMG-02 已完成（2026-11-30）**：图片元素可 `click`（点 rect 中心，
+  `physical_to_input` 做物理→逻辑换算）；浏览器/桌面元素**链尾** `engine: image, ref: tgt_xxx`
+  在语义定位全部超时后降级为像素定位（`Strategy.timeout` 独立预算，默认 2000ms），
+  `ActionResult` 报 `engine=image` + 兜底位置 + warning。`Target` 加载时校验 `image` 必须在链尾。
+  真机：主策略必失败的桌面元素 `rpa.click()` → `strategy_index=1`、`matched=1`。
+  **未覆盖**：125%/150% 缩放的**真机**点击（本机 100%）、混合 DPI 多屏。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据
@@ -208,7 +222,8 @@
 - **变更说明**：`docs/CHANGELOG.md`（v0.2.0 章节：CLI / 导入导出 / 守卫 / 自愈 /
   wait 等，含兼容性说明与文件级清单；v0.1.x 基线段保留在后半部分）。
 - **版本管理**：git 仓库（默认分支 **`master`**，与 Gitee 远端一致）；tag `v0.1.0`
-  （基线 `03325c5`）、`v0.2.0`（P0 完成）；已推送至
+  （基线 `03325c5`）、`v0.2.0`（P0 完成）；桌面线与图片线（DESK-01~04、IMG-01/02）
+  **已提交但未推送**（本地领先 origin 22 个提交，等 v0.3.0 一起发）；已推送至
   `https://gitee.com/tanhao3202/element-select.git`（含 Gitee 初始 README 的合并，
   全程未强制推送）。`.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
 
