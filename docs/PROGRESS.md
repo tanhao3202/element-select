@@ -34,6 +34,9 @@
 | 2026-11-30 | GUI 导入固定 `conflict="merge"`，不在弹窗里做三选一 | merge 是唯一不丢数据的选项；skip/overwrite 属高级用法，留在 CLI |
 | 2026-11-30 | 工具栏由一行改三行（项目 / 库操作 / 搜索），库操作收进 `Menubutton` | 125%/150% 缩放下单行按钮被挤出窗口（实测溢出约 100px），换菜单比缩小控件更稳 |
 | 2026-11-30 | `texts(scroll_collect)` 收尾改为**两轮静止且无新增才停** | 全量跑测时偶发漏行：最后一批行渲染慢于 120ms 就被判定"到底了"。已在设计上把"到底"与"渲染完"分开 |
+| 2026-11-30 | **发布 v0.2.1**（UX-02~05 + 版本号/CI 收尾），不再把未发布增量攒到 v0.3.0 | master 已含 4 项新功能，继续挂 0.2.0 会让同一版本号对应两种代码状态，CHANGELOG 与 tag 的边界无法界定 |
+| 2026-11-30 | `__version__` 改为 `importlib.metadata.version("element-select-rpa")`，未安装时兜底 `0.0.0+unknown` | 硬编码 `0.1.0` 与 `pyproject` 的 0.2.0 早已脱节；靠人工同步版本号必然漏改，不是偶然 |
+| 2026-11-30 | CI 采用**标准 GitHub Actions 配置 + 本地闸门脚本**双轨，暂不接 Gitee Go | Gitee 个人仓库不提供托管 CI（Gitee Go 属企业版）；workflow 可移植，`scripts/ci.sh` 与 CI 共用同一套命令，杜绝"本地绿、CI 红" |
 
 ## 里程碑
 
@@ -92,7 +95,9 @@
 ## 当前状态（2026-11-30）
 
 - **开发环境已就绪**：
-  - 虚拟环境：`D:\Project\elementSelect\.venv`（CPython 3.13.14，uv 创建）
+  - 虚拟环境：`D:\projects\element-select\.venv`（CPython 3.13.13，uv 创建；
+    项目根 `.python-version` 声明 `3.13`，uv 解析到 uv 管理的 3.13.13，
+    不依赖 WorkBuddy 内置运行时；系统级 `UV_PYTHON` 已移除，避免静默降级）
   - 依赖已安装（`uv sync`）：playwright 1.65.2 / pydantic 2.14.4 / ruamel.yaml 0.19.1 /
     typer 0.29.3 / pytest 9.2.0（dev）；锁文件 `uv.lock` 已生成
   - 注意：playwright 仅装 Python 包（用系统 Chrome 走 CDP，无需 `playwright install`
@@ -127,9 +132,10 @@
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
 - **测试总计 113 项全绿**（单元 + 真实 Chrome 集成 + GUI 闭环），ruff 0 告警。
-- **选择器体验补齐（2026-11-30，v0.2.x 未发布）**：见 M5 最后一项与 `CHANGELOG.md`
-  顶部章节。要点：搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；
-  新增 `picker/state.py`；`pyproject` 版本仍 0.2.0（等 v0.3.0 一起发）。
+- **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
+  搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
+  `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据
+  读取；`pyproject` 版本 0.2.0 → 0.2.1；CI 暂只本地可跑（Gitee 个人仓库无托管 CI）。
 - **v0.2.0 已完成（2026-11-30）**：P0 全部 11 项（见 ROADMAP §4 验收证据）。
   - CLI：`elementrpa lib list/tree/audit/export/import/rename-group`（缺库退出码 2，
     audit 有问题退出码 1）
@@ -150,12 +156,16 @@
 
 待办与依赖以 **`docs/ROADMAP.md`** 为准，此处只列当前起手顺序：
 
+> **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期），先推进桌面 / 图片主线。
+
 1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入（先拿真实业务软件试，别只测记事本）→
-   `DESK-02` desktop driver → `DESK-03/04` 抓取与高亮；同时发 `SAP-00` scripting
-   开关确认函（外部阻塞项，越早越好）
-2. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通；`SAP-01/02`（若 SAP-00 通过）
+   `DESK-02` desktop driver → `DESK-03/04` 抓取与高亮。技术前提已在本机验证：
+   `pywinauto 0.6.9 + comtypes 1.5.0 + pywin32 312` 在 3.13.13 可装可导入，
+   UIA 枚举顶层窗口约 662ms。
+2. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通（SAP 部分视 `SAP-00` 结论再定）
 3. **v0.5.0**：`RUN-01~05` 流程执行 / 数据驱动 / 报告
-4. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
+4. **PROD-05 收尾**：托管 CI 待接平台（GitHub 镜像或 Gitee Go）；本地闸门 `scripts/ci.sh` 已可用
+5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
 
 P4 只剩 **UX-01**（抓取对话框里把选中片段设为参数），可随时插队；
-其余体验项（UX-02~05）已于 2026-11-30 完成并记录在 ROADMAP §8。
+其余体验项（UX-02~05）已于 2026-11-30 随 v0.2.1 发布。

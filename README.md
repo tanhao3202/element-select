@@ -3,7 +3,7 @@
 > 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
 > 用同一套 API 完成点击、录入、读取与断言。
 
-当前版本 **v0.2.0**：浏览器链路已可交付（元素库 + 内核 + CLI + GUI 选择器 + 抓取 + 参数化 +
+当前版本 **v0.2.1**：浏览器链路已可交付（元素库 + 内核 + CLI + GUI 选择器 + 抓取 + 参数化 +
 库导入导出），桌面 / 图片库按路线图推进中。
 
 ## 特性
@@ -116,7 +116,7 @@ elementSelect/
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | **待办清单**：任务 ID、依赖关系、验收标准、版本节奏 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（未发布：选择器体验补齐；v0.2.0：CLI / 导入导出 / 守卫 / 自愈） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.2.1：选择器体验补齐 + CI；v0.2.0：CLI / 导入导出 / 守卫 / 自愈） |
 
 ## 路线图
 
@@ -125,6 +125,7 @@ elementSelect/
 - [x] **v0.1.0** 浏览器：元素库 + 策略链 driver + 参数化 + 集合 + 对象 API
 - [x] **v0.1.0** GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
 - [x] **v0.2.0** CLI 与库导出导入、抓取截图、`url_pattern` 守卫、断线自愈、`wait` / 集合增强 / iframe
+- [x] **v0.2.1** 选择器体验补齐（搜索 / 体检面板 / 分组标题 / 布局记忆）+ `__version__` 动态化 + CI 闸门
 - [ ] **v0.3.0** 桌面 driver（pywinauto / UIA）+ SAP scripting 开关确认
 - [ ] **v0.4.0** 图片 driver（mss + OpenCV）+ 三库策略链贯通 + SAP driver
 - [ ] **v0.5.0** 流程编排 / 数据驱动 / 运行报告
@@ -142,8 +143,9 @@ elementSelect/
 ## 测试
 
 ```bash
-uv run pytest -q        # 113 passed（无 CDP 时集成用例 skip）
+uv run pytest -q        # 113 项（66 passed / 35 skipped 无 CDP / 12 deselected gui）
 uvx ruff check src tests examples
+bash scripts/ci.sh      # 本地完整闸门：frozen 同步 + ruff + pytest，与 CI 同一套命令
 ```
 
 集成测试依赖 `poc/browser_poc/start_chrome_debug.bat` 启动的调试 Chrome（127.0.0.1:9222）。

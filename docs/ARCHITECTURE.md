@@ -2,7 +2,7 @@
 
 > 通用桌面自动化（RPA 式前端界面操作）——浏览器 / 桌面软件 / SAP 的统一操作层
 > 状态：方案已定，浏览器路径 A（CDP 调试端口）PoC 验证中
-> 所有项目文件统一存放于本目录 `D:\Project\elementSelect`
+> 所有项目文件统一存放于本目录 `D:\projects\element-select`
 
 ## 1. 总体架构：三库 + 双轨定位
 

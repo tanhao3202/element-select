@@ -1,0 +1,68 @@
+name: CI
+
+# 触发：master 推送 / PR / 手动触发
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支的新推送取消旧运行：省额度，也避免旧结论误导
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # 版本固定：上游规则集变化不应让「昨天还绿」的提交突然变红
+      - name: ruff check
+        run: uvx ruff@0.17.6 check src tests
+
+  test:
+    name: test (py${{ matrix.python }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup uv and Python ${{ matrix.python }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      # 永远 frozen：CI 只验证 lock 里锁定的那套依赖，不做隐式升级
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Prepare report dir
+        shell: bash
+        run: mkdir -p reports
+
+      # gui 用例需要桌面会话，CI 无交互桌面一律排除；
+      # integration 用例在 CDP 9222 不可用时由测试自身 skip，不会 fail
+      - name: Run tests
+        run: uv run --frozen pytest -q -m "not gui" --junitxml=reports/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-py${{ matrix.python }}-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "element-select-rpa"
-version = "0.2.0"
+version = "0.2.1"
 description = "Generic desktop automation (RPA-style): browser / desktop / image locator libraries with unified action layer"
 requires-python = ">=3.11"
 dependencies = [

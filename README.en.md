@@ -3,7 +3,7 @@
 > A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
 > applications and image regions are all modelled as **locatable targets** with one shared API.
 
-**Status: v0.2.0** — the browser path is deliverable end to end (element library + kernel +
+**Status: v0.2.1** — the browser path is deliverable end to end (element library + kernel +
 CLI + Tkinter picker + grabbing + parameterised locators + import/export). Desktop / image
 drivers are on the roadmap.
 
@@ -34,6 +34,7 @@ Requires Python ≥ 3.11, [uv](https://docs.astral.sh/uv/) and Chrome.
 uv sync                                        # create .venv + install deps
 poc/browser_poc/start_chrome_debug.bat         # Chrome with CDP on 127.0.0.1:9222
 uv run pytest -q                               # 113 tests (integration tests skip without CDP)
+bash scripts/ci.sh                             # same gate as CI: frozen sync + ruff + pytest
 uv run python examples/params_quickstart.py    # parameterised locator demo
 uv run elementrpa-picker --project .           # open the element picker
 uv run elementrpa lib audit                    # library health check
@@ -77,6 +78,7 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.1.0 Browser: library + strategy-chain driver + parameterisation + collections + object API
 - [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
 - [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
+- [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
 - [ ] v0.3.0 Desktop driver (pywinauto / UIA), SAP GUI Scripting
 - [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
 - [ ] v0.5.0 Flow runner, data-driven runs, reporting

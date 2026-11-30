@@ -7,6 +7,9 @@ Public surface (v0, browser support):
 - models / errors / action result types
 """
 
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
+
 from elementrpa.actions.api import RPA
 from elementrpa.core.errors import (
     ActionFailed,
@@ -55,4 +58,7 @@ __all__ = [
     "TargetNotFound",
 ]
 
-__version__ = "0.1.0"
+try:
+    __version__ = _pkg_version("element-select-rpa")
+except PackageNotFoundError:  # 直接跑源码、包未安装时的兜底
+    __version__ = "0.0.0+unknown"
