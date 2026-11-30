@@ -14,15 +14,18 @@
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
 - 版本：git `master`，已发布 `v0.1.0`、`v0.2.0`、`v0.2.1`；origin 为 Gitee。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
-- 当前 **v0.2.1**：v0.2.0 = 浏览器 P0 全部（CLI / 导入导出 + id 重映射 / 抓取截图 /
-  URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 / 多标签 iframe）；v0.2.1 = UX-02~05
-  体验 + `__version__` 动态化 + CI。**113 项测试**（66 passed / 35 skipped / 12 deselected）。
+- 当前 **v0.2.1 + DESK-01（未发布）**：v0.2.0 = 浏览器 P0 全部（CLI / 导入导出 + id
+  重映射 / 抓取截图 / URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 / 多标签 iframe）；
+  v0.2.1 = UX-02~05 体验 + `__version__` 动态化 + CI；DESK-01 = 桌面 UIA 只读 dump
+  （`elementrpa desk windows|dump`，`drivers/desktop.py`）。
+  **122 项测试**（75 passed / 35 skipped / 12 deselected），ruff 0。
 - 环境：`.venv` = CPython **3.13.13**（`.python-version` 写 3.13）；**系统 `UV_PYTHON` 已删**；
   `UV_INDEX_URL`=阿里云 → 所有 uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管
   CI，PROD-05 仅「配置就绪」。
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
-- 计划：**SAP 暂缓**（2026-11-30 决定），优先 DESK-01/02；pywinauto 0.6.9 + comtypes 1.5.0
-  已在 3.13.13 验证可用（UIA 枚举窗口 ~662ms）。
+- 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01 ✅**，下一步 DESK-02（定位 + click/input/read）。
+  影刀实测：**WPF 非 Electron**，设计器 200 控件 / 1109ms，无 WebView；
+  同类 `automation_id` 会复用（需组合 class_name）；`ElementFromPoint` 会被覆盖层欺骗。
 - 日志：`memory/2026-11-30.md`（最新）、`memory/2026-11-29.md`。
