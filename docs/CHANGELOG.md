@@ -1,12 +1,13 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 桌面驱动（DESK-01 / DESK-02 进行中）+ 抓取参数化（UX-01）
+## 未发布 · 2026-11-30 — 桌面链路（DESK-01 / DESK-02 完成）+ 抓取参数化（UX-01）
 
-**范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存，**只读**）
-+ `DESK-02` 的 driver 层（定位 / 计数 / 读取 / 点击；actions 门面尚未接通）
-+ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。版本号不变，跟随 v0.3.0 发布。
-**验证**：`test_desktop.py` 9 项 + `test_desktop_locate.py` 11 项 + 抓取参数化 4 项；
-全量 **90 passed / 35 skipped**；`ruff` 0 告警；影刀设计器 200 控件 dump **1109ms**。
+**范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存）+ `DESK-02`（定位 / 计数 /
+读取 / 点击 / 输入 + actions 门面按 kind 路由）+ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。
+版本号不变，跟随 v0.3.0 发布。
+**验证**：`test_desktop.py` 9 + `test_desktop_locate.py` 14 + `test_facade_desktop.py` 14
++ 抓取参数化 4；全量 **99 passed / 43 skipped / 12 deselected**；`ruff` 0 告警；
+影刀设计器 200 控件 dump **1109ms**；最小化窗口 `restore=True` 后 65 控件 / **345ms**。
 
 ### 1. 概览
 
@@ -15,13 +16,17 @@
 | A | 新增桌面 driver：`DesktopDriver.windows / attach / dump / wrapper_of` | 新功能 | 否 |
 | B | 新增 CLI `elementrpa desk windows` 与 `desk dump`（均支持 `--json`） | 新功能 | 否 |
 | C | 新增依赖 `pywinauto>=0.6.9`，仅 Windows（`sys_platform` 标记） | 依赖 | 否 |
-| D | 新增错误 `DesktopUnavailable` / `WindowNotFound` | 新增 API | 否 |
+| D | 新增错误 `DesktopUnavailable` / `WindowNotFound` / `WindowMinimized` / `UnsupportedAction` | 新增 API | 否 |
 | E | 新增 pytest marker `desktop`，CI 排除（需要真实业务窗口） | 工程化 | 否 |
 | F | 抓取对话框「设为参数…」：策略值里拖选片段 → `{{name}}` + 自动登记 `ParamSpec` | 新功能 | 否 |
 | G | `slice_to_placeholder()` 落在 `core/render.py`（纯函数，GUI / CLI / API 均可复用） | 新增 API | 否 |
 | H | `Engine` 新增 5 个 UIA 引擎：`uia_automation_id` / `uia_name` / `uia_class_name` / `uia_control_type` / `uia_path` | 新增 API | 否 |
 | I | `DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input`，新增 `DesktopHandle` | 新功能 | 否 |
 | J | **歧义不猜**：多命中即跳过并报「歧义 N 个」；`read` 作为只读例外取第一个 | 行为约定 | 否 |
+| K | **`RPA` 按 `target.kind` 路由**：`desktop` 目标走 UIA 驱动，脚本无需区分驱动 | 新功能 | 否 |
+| L | 新增门面 `RPA.count(...)`（浏览器与桌面均可回报匹配数） | 新增 API | 否 |
+| M | 桌面 `click` 只支持单击；`button="right"` / `double=True` 抛 `UnsupportedAction` | 行为约定 | 否 |
+| N | 最小化窗口：`attach` 抛 `WindowMinimized`，`restore=True` 代为还原 | 行为约定 | 否 |
 
 ### 2. 行为说明
 
@@ -34,13 +39,18 @@
 - **抓取参数化（UX-01）**：抓取对话框选中一行 → 「设为参数…」→ 在只读文本里拖选片段 →
   填参数名 → 策略值改写为 `{{name}}`，匹配数置为 `?`（原值上的命中数已失效，需试值验证），
   参数（含示例值）随入库写入 `params`。片段为空、参数名非法、名重复、片段不存在均被拒。
+- **门面路由**：`rpa.click/input/read/count` 接收 `browser` 与 `desktop` 目标；`wait` /
+  `assert_that` / `query` / `screenshot` / `scroll` 目前仅浏览器，对桌面目标抛
+  `UnsupportedAction`（不静默返回）。同一 `app` 选择器复用同一个桌面驱动与控件树缓存。
+- **最小化语义**：默认报错而不擅自还原窗口（会抢焦点、改桌面状态），需要时
+  `DesktopDriver.attach(..., restore=True)`。
 
 ### 3. 变更文件
 
 | 文件 | 说明 |
 |------|------|
 | `src/elementrpa/drivers/desktop.py` | **新增**：`Rect` / `WindowInfo` / `ControlNode` / `DesktopDriver` / `format_tree` |
-| `src/elementrpa/core/errors.py` | 新增 `DesktopUnavailable` / `WindowNotFound` |
+| `src/elementrpa/core/errors.py` | 新增 `DesktopUnavailable` / `WindowNotFound` / `WindowMinimized` / `UnsupportedAction` |
 | `src/elementrpa/cli.py` | 新增 `desk` 子命令组（`windows` / `dump`） |
 | `src/elementrpa/drivers/__init__.py` | 导出桌面类型 |
 | `tests/test_desktop.py` | **新增** 9 项（单元 5 + 集成 4） |
@@ -49,11 +59,12 @@
 | `tests/test_grab.py` | 新增 4 项（3 纯逻辑 + 1 对话框参数回传）；对话框测试改用共享 `tk_root` fixture |
 | `src/elementrpa/core/models.py` | `Engine` 加 5 个 `uia_*` 引擎 |
 | `src/elementrpa/core/result.py` | `ActionResult.ok` 只读属性（失败一律抛异常） |
-| `src/elementrpa/drivers/desktop.py` | 新增 `DesktopHandle`；`DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input` 及过滤辅助 |
-| `tests/test_desktop_locate.py` | **新增** 11 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成） |
-| `docs/DESIGN.md` | §3 引擎表与多条件说明；§11.7 定位与动作契约 |
+| `src/elementrpa/drivers/desktop.py` | 新增 `DesktopHandle`；`DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input`、`_ready`（最小化判定）及过滤辅助 |
+| `src/elementrpa/actions/api.py` | **按 `target.kind` 路由**；新增 `RPA.count` 与 `count` 代理；`_browser_ref` 护栏；桌面驱动按窗口缓存 |
+| `tests/test_desktop_locate.py` | **新增** 14 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成 + 最小化 3 fake） |
+| `tests/test_facade_desktop.py` | **新增** 14 项（路由 5 + 驱动缓存 2 + 护栏 4 + 库路径串 1 + 真实窗口 1） |
+| `docs/DESIGN.md` | §3 引擎表与多条件说明；§5 按 kind 分派；§11.7 定位 / 动作 / 最小化 / 门面路由 |
 | `pyproject.toml` / `uv.lock` | 新增 `pywinauto` 依赖与 `desktop` marker |
-| `docs/DESIGN.md` | 新增 §11（path 契约、性能、已知限制） |
 | `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `desktop` marker |
 
 ## v0.2.1 · 2026-11-30 — 选择器体验补齐 + 工程化收尾

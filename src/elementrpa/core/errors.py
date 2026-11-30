@@ -104,6 +104,24 @@ class EnvironmentMismatch(ElementRPAError):
     """Capture environment (DPI / theme / app version) no longer matches."""
 
 
+class UnsupportedAction(ElementRPAError):
+    """The action exists for other target kinds but not for this one.
+
+    Raised when a script mixes a kind-specific option with a kind that does
+    not implement it (for example ``button="right"`` on a desktop element),
+    instead of silently ignoring the option.
+    """
+
+    def __init__(self, action: str, kind: str, detail: str, hint: str = "") -> None:
+        message = f"{kind} 元素不支持 {action}：{detail}"
+        if hint:
+            message += f"\n  → {hint}"
+        super().__init__(message)
+        self.action = action
+        self.kind = kind
+        self.detail = detail
+
+
 class DesktopUnavailable(ElementRPAError):
     """The desktop (UIA) backend cannot be used on this machine.
 
@@ -121,3 +139,20 @@ class WindowNotFound(ElementRPAError):
             "  → run `elementrpa desk windows` to list visible windows"
         )
         self.selector = selector
+
+
+class WindowMinimized(ElementRPAError):
+    """The target window is minimized, so its controls cannot be acted on.
+
+    A minimized window reports off-screen rectangles and rejects coordinate
+    clicks, which would otherwise fail deep inside an action with a confusing
+    message. Raised up-front so the caller can restore the window first (or
+    pass ``restore=True`` when attaching).
+    """
+
+    def __init__(self, title: str) -> None:
+        super().__init__(
+            f"窗口已最小化，无法定位控件：{title!r}\n"
+            "  → 先还原窗口，或用 DesktopDriver.attach(..., restore=True) 让驱动代为还原"
+        )
+        self.title = title

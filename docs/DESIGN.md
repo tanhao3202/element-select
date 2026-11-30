@@ -185,6 +185,7 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
 click(target, *, button="left", double=False, timeout=10s, params=None) -> ActionResult
 input(target, text, *, mode="clipboard"|"keyboard", clear=True, timeout=10s, params=None) -> ActionResult
 read(target, *, timeout=10s, params=None) -> str
+count(target, *, timeout=10s, params=None) -> int                        # 当前匹配数
 wait(target, *, state="appear"|"disappear"|"enabled"|"disabled"|"stable", timeout=30s, params=None) -> None
 assert_that(target, condition, *, value=None, timeout=10s, params=None) -> None
 scroll(target_or_direction, amount=500) -> None
@@ -192,6 +193,10 @@ query(target, *, timeout=10s, params=None) -> ElementCollection   # 集合查询
 screenshot(target, *, timeout=10s) -> bytes                       # 元素截图（抓取溯源）
 switch_tab(*, title=None, url=None, index=None) -> None           # 多标签页
 ```
+
+**按 kind 分派**：以上动作接收 `browser` / `desktop` 目标，由 `target.kind` 路由到对应
+驱动（桌面侧目前只有 `click` / `input` / `read` / `count`，其余抛 `UnsupportedAction`；
+详见 §11.7）。不支持的动作与选项一律**报错，不静默降级**。
 
 ### 5.1 集合型元素与循环操作（多目标场景）
 
@@ -813,7 +818,7 @@ elementrpa desk dump (-w TITLE | --pid N | --handle 0x...) \
   树渲染、非 Windows 报错）+ 集成 4 项（Windows / `desktop` marker：窗口枚举、
   dump 与 path 稳定、limit 截断、未知窗口报错）。
 
-### 11.7 定位与动作（DESK-02，进行中）
+### 11.7 定位与动作（DESK-02）
 
 **API**
 
@@ -852,11 +857,48 @@ elementrpa desk dump (-w TITLE | --pid N | --handle 0x...) \
 - 全部返回 `ActionResult`（`action` / `target` / `engine` / `strategy_index` /
   `matched` / `elapsed_ms`），失败抛 `ActionFailed` 且消息含控件 label。
 
-**窗口最小化**：`locate` / `count` / `read` 不受影响（UIA 可读后台窗口）；
-`click` / `input` 在最小化时由 pywinauto 抛错，当前包成 `ActionFailed`。
-**不自动恢复窗口**——那会抢用户焦点；调用方需要时自行 `set_focus`。
+**窗口最小化**：`locate` / `count` / `read` 理论上可读后台窗口，但最小化窗口报的是
+离屏矩形（`-32000`），坐标点击必然失效。因此**在 attach 阶段就判定**，而不是让错误
+下沉到动作里：
 
-**未完成**：`actions/api.py` 门面仍只路由浏览器，「库里桌面元素 `rpa.click(...)`」
-尚未接通（ROADMAP DESK-02 剩余项）。
+- 默认 `DesktopDriver.attach(...)` 遇到最小化窗口抛 `WindowMinimized`（消息含窗口标题
+  与修复方式）；
+- `attach(..., restore=True)` 时由驱动 `restore()` 后再读取几何，返回在屏矩形。
+
+**不默认恢复**——那会抢用户焦点、改动桌面状态。默认报错让调用方显式选择。
+
+实测（2026-11-30，影刀最小化状态）：
+
+```
+attach(title="影刀")                -> WindowMinimized
+attach(title="影刀", restore=True)  -> rect 52,52,1492,964；dump 65 控件 / 345ms
+```
+
+**门面路由（`actions/api.py`）**
+
+`RPA` 按 `target.kind` 分派，脚本无需关心驱动：
+
+| 方法 | `browser` | `desktop` | `image` |
+|------|-----------|-----------|---------|
+| `click` / `input` / `read` | CDP 驱动 | UIA 驱动 | 抛 `UnsupportedAction`（IMG-01 未做） |
+| `count` | locate 后回报匹配数 | `DesktopDriver.count` | 同上 |
+| `wait` / `assert_that` / `query` / `screenshot` / `scroll` | CDP 驱动 | 抛 `UnsupportedAction` | 同上 |
+
+细节：
+
+- **参数先渲染再传驱动**：`params` 在门面层用 `render_target` 展开，库记录不被改写。
+- **驱动按窗口缓存**：同一 `app` 选择器复用同一个 `DesktopDriver`（因此复用同一棵
+  控件树 dump）；换窗口时关闭旧驱动。
+- **不静默忽略选项**：桌面 `click` 只支持单击，`button="right"` / `double=True`
+  直接抛 `UnsupportedAction`，而不是悄悄按左键。
+- `DesktopHandle` 可直接传给 `click` / `input` / `read`（已定位过就不必再定位）。
+
+**验收证据（2026-11-30）**
+
+- `tests/test_desktop_locate.py` 14 项（含 3 项最小化行为，纯 fake 跨平台可跑）
+- `tests/test_facade_desktop.py` 14 项：路由 5 / 驱动缓存 2 / 护栏 4 /
+  库路径串 `rpa.click("desktop/poc/main/提交按钮")` 1 / 真实窗口 1（`desktop` marker）
+- 全量 **99 passed / 43 skipped / 12 deselected**（合计 154 项），`ruff` 0 告警
+
 
 

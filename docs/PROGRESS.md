@@ -44,6 +44,10 @@
 | 2026-11-30 | 抓取参数化（UX-01）的替换逻辑放 `core/render.py` 的 `slice_to_placeholder()`，不埋在 GUI | 纯字符串操作、无 UI 依赖，可直接单测；将来 CLI / API 抓取可复用同一实现 |
 | 2026-11-30 | 桌面引擎命名沿用 DESIGN §3 的 `uia_*` 前缀，共 5 个（补 `class_name` / `control_type`） | `text` 在桌面语境下歧义（UIA Name vs 文本内容）；实测同一 `automation_id` 挂了 5 个控件，靠 class / type 消歧是必需的 |
 | 2026-11-30 | `locate` 遇到歧义**不猜**（跳过并报「歧义 N 个」），`read` 作为只读例外取第一个 | 桌面同名控件远多于网页，取第一个等于"点哪个看运气"；读取无副作用，放宽可接受 |
+| 2026-11-30 | 门面按 `target.kind` 路由，脚本不感知驱动；桌面侧只开 `click/input/read/count` | 一个 `RPA` 会话同时管浏览器与桌面，脚本写法不变；没实现的动作显式抛 `UnsupportedAction` 而非静默降级 |
+| 2026-11-30 | 桌面驱动按 `app` 选择器缓存（同窗口复用、换窗口先 `close`） | 每次动作重新 attach 会重建 COM 连接与控件树 dump；实测全量 dump 200 控件需 1109ms，复用能省掉这笔开销 |
+| 2026-11-30 | 最小化窗口**默认报错**（`WindowMinimized`），不自动还原；`attach(..., restore=True)` 才还原 | 自动还原会抢焦点、改变用户桌面状态；RPA 里"窗口没在前台"应是显式决策而不是隐式副作用 |
+| 2026-11-30 | 桌面 `click` 拒绝 `button="right"` / `double=True`，抛 `UnsupportedAction` | 静默按左键会让人以为点了右键；宁可报错让人知道 UIA 侧只实现了单击 |
 
 ## 里程碑
 
@@ -56,9 +60,9 @@
   - [x] **UIA 读取（2026-11-30，DESK-01）**：窗口枚举 + 控件树 dump + 句柄缓存；
         影刀设计器 200 控件 / 1109ms；`tests/test_desktop.py` 9 项；
         副产物：确认影刀为 WPF（无 WebView），`ElementFromPoint` 会被覆盖层欺骗
-  - [ ] 控件操作（click / input / read，DESK-02）
-    - [x] driver 层：5 个 UIA 引擎 + `locate/count/read/click/input`（11 项测试，歧义不猜）
-    - [ ] actions 门面：库里桌面元素走 `rpa.click(...)`
+  - [x] **控件操作（2026-11-30，DESK-02）**：5 个 UIA 引擎 + `locate/count/read/click/input`
+        + `actions` 门面按 kind 路由；`test_desktop_locate.py` 14 项 +
+        `test_facade_desktop.py` 14 项；最小化窗口显式报错 / `restore=True` 还原
 - [ ] **M3 SAP PoC**：确认 scripting 开关 + win32com 拿到 session
 - [ ] **M4 内核实现**：统一 Locator 抽象 + 三 driver + Action 语义层
   - [x] **浏览器部分（2026-11-29 完成）**：`core`（models / errors / result）+
@@ -146,15 +150,18 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 137 项**（90 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
+- **测试总计 154 项**（99 passed / 43 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
-  **只读，不含点击/输入**（属 DESK-02）。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
   改写成 `{{name}}` 并自动登记 `ParamSpec`；替换逻辑在 `core/render.slice_to_placeholder()`。
-- **DESK-02 driver 层完成（2026-11-30，进行中）**：`Engine` 新增 5 个 `uia_*` 引擎 +
+- **DESK-02 已完成（2026-11-30）**：`Engine` 新增 5 个 `uia_*` 引擎 +
   `DesktopDriver.for_target / locate / count / read / click / input` + `DesktopHandle`；
-  `test_desktop_locate.py` 11 项。**`actions/api.py` 门面尚未接通**（`rpa.click` 待做）。
+  `actions/api.py` 按 `target.kind` 路由并新增 `RPA.count`；最小化窗口在 attach 阶段显式
+  报错或按 `restore=True` 还原。测试：`test_desktop_locate.py` 14 项 +
+  `test_facade_desktop.py` 14 项。
+  **遗留**：真实 `library/` 仍无桌面元素（等 DESK-03 抓取写入）；桌面侧暂无
+  `wait / assert_that / query / screenshot`。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据

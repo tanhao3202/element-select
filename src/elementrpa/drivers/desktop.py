@@ -30,6 +30,7 @@ from elementrpa.core.errors import (
     ActionFailed,
     DesktopUnavailable,
     LocateTimeout,
+    WindowMinimized,
     WindowNotFound,
 )
 from elementrpa.core.models import Engine, Strategy, Target
@@ -382,6 +383,7 @@ class DesktopDriver:
         pid: int | None = None,
         handle: int | None = None,
         exact: bool = False,
+        restore: bool = False,
     ) -> DesktopDriver:
         """Attach to one window by handle, pid or title.
 
@@ -391,6 +393,9 @@ class DesktopDriver:
             pid: Owning process id.
             handle: Native window handle (takes precedence over title/pid).
             exact: Require an exact, case-sensitive title match.
+            restore: Restore the window when it is minimized; otherwise a
+                minimized window raises :class:`WindowMinimized` instead of
+                failing later with off-screen rectangles.
 
         Returns:
             A driver bound to the first matching window.
@@ -398,6 +403,7 @@ class DesktopDriver:
         Raises:
             DesktopUnavailable: Backend not usable.
             WindowNotFound: Nothing matched the selector.
+            WindowMinimized: Window is minimized and ``restore`` is false.
         """
         _require_backend()
         from pywinauto import Desktop
@@ -407,7 +413,8 @@ class DesktopDriver:
             if wrapper is None:
                 wrapper = Desktop(backend="uia").window(handle=handle).wrapper_object()
                 cls._handle_cache[handle] = wrapper
-            return cls(wrapper, cls._describe(wrapper))
+            info = cls._ready(wrapper, restore=restore)
+            return cls(wrapper, info)
 
         candidates = cls.windows()
         if title is not None:
@@ -430,7 +437,42 @@ class DesktopDriver:
                 Desktop(backend="uia").window(handle=target.handle).wrapper_object()
             )
             cls._handle_cache[target.handle] = wrapper
-        return cls(wrapper, target)
+        return cls(wrapper, cls._ready(wrapper, restore=restore, info=target))
+
+    @classmethod
+    def _ready(
+        cls,
+        wrapper: Any,
+        *,
+        restore: bool,
+        info: WindowInfo | None = None,
+    ) -> WindowInfo:
+        """Return usable window info, restoring or rejecting a minimized window.
+
+        Args:
+            wrapper: Live UIA window wrapper.
+            restore: Restore the window instead of raising.
+            info: Already computed window info (avoids a second UIA round-trip).
+
+        Returns:
+            Window info with an on-screen rectangle.
+
+        Raises:
+            WindowMinimized: Window is minimized and ``restore`` is false.
+        """
+        try:
+            minimized = bool(wrapper.is_minimized())
+        except Exception:  # noqa: BLE001 - wrapper without that API
+            return info if info is not None else cls._describe(wrapper)
+
+        if not minimized:
+            return info if info is not None else cls._describe(wrapper)
+
+        title = (info.title if info is not None else None) or cls._describe(wrapper).title
+        if not restore:
+            raise WindowMinimized(title)
+        wrapper.restore()
+        return cls._describe(wrapper)
 
     @classmethod
     def _cached(cls, handle: int) -> Any | None:

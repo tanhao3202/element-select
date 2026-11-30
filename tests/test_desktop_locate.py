@@ -16,7 +16,7 @@ from collections import Counter
 
 import pytest
 
-from elementrpa.core.errors import LocateTimeout, WindowNotFound
+from elementrpa.core.errors import LocateTimeout, WindowMinimized, WindowNotFound
 from elementrpa.core.models import Engine, Kind, Strategy, Target
 
 WINDOWS_ONLY = pytest.mark.skipif(
@@ -38,13 +38,15 @@ def _target(*strategies: Strategy, window: str = APP) -> Target:
 
 
 def _driver_or_skip():
-    """Attach to 影刀, skipping when the app is not open."""
+    """Attach to 影刀, skipping when the app is not open or is minimized."""
     from elementrpa.drivers.desktop import DesktopDriver
 
     try:
         return DesktopDriver.attach(title=APP)
     except WindowNotFound:
         pytest.skip(f"目标窗口未打开：{APP}")
+    except WindowMinimized as exc:
+        pytest.skip(f"目标窗口已最小化（DESK-02 明确报错）：{exc.title}")
 
 
 # ------------------------------------------------------------------ 模型层
@@ -233,3 +235,89 @@ def test_click_reports_action_result() -> None:
     assert result.ok is True
     assert result.engine == "uia_automation_id"
     assert result.matched == 1
+
+
+# ------------------------------------------------------- 最小化窗口的行为
+
+
+class _FakeRect:
+    """Minimal stand-in for a UIA rectangle."""
+
+    def __init__(self, left: int, top: int, right: int, bottom: int) -> None:
+        self.left, self.top, self.right, self.bottom = left, top, right, bottom
+
+    def width(self) -> int:
+        return self.right - self.left
+
+    def height(self) -> int:
+        return self.bottom - self.top
+
+
+class _FakeElementInfo:
+    """Element info of a fake window wrapper."""
+
+    def __init__(self, rect: _FakeRect) -> None:
+        self.rectangle = rect
+        self.process_id = 4242
+        self.name = "影刀"
+        self.class_name = "HwndWrapper"
+
+
+class _FakeWindow:
+    """A window wrapper that can be minimized and restored, without UIA."""
+
+    def __init__(self, *, minimized: bool) -> None:
+        self.handle = 1234
+        self._minimized = minimized
+        self.restored = False
+        # Minimized windows report the classic off-screen rectangle.
+        rect = _FakeRect(-32000, -32000, -31840, -31972) if minimized else None
+        self.element_info = _FakeElementInfo(rect or _FakeRect(0, 0, 800, 600))
+
+    def is_minimized(self) -> bool:
+        return self._minimized
+
+    def restore(self) -> None:
+        self._minimized = False
+        self.restored = True
+        self.element_info.rectangle = _FakeRect(0, 0, 800, 600)
+
+
+def test_minimized_window_raises_instead_of_failing_later() -> None:
+    """A minimized window is reported up-front, never silently acted on."""
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    window = _FakeWindow(minimized=True)
+
+    with pytest.raises(WindowMinimized) as info:
+        DesktopDriver._ready(window, restore=False)
+
+    assert "影刀" in str(info.value)
+    assert "restore=True" in str(info.value)
+    assert window.restored is False, "the default must not touch the desktop"
+
+
+def test_minimized_window_is_restored_on_request() -> None:
+    """``restore=True`` brings the window back and returns on-screen geometry."""
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    window = _FakeWindow(minimized=True)
+
+    info = DesktopDriver._ready(window, restore=True)
+
+    assert window.restored is True
+    assert info.rect.left == 0
+    assert info.rect.right == 800
+
+
+def test_normal_window_passes_through_untouched() -> None:
+    """A normal window costs no extra UIA round-trip and is not restored."""
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    window = _FakeWindow(minimized=False)
+
+    info = DesktopDriver._ready(window, restore=True)
+
+    assert window.restored is False
+    assert info.title == "影刀"
+    assert info.rect.width == 800
