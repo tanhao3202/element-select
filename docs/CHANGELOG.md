@@ -3,7 +3,7 @@
 ## v0.4.0 · 2026-11-30（发布摘要）
 
 桌面线与图片线合并发布，**三库（浏览器 / 桌面 / 图片）均可交付**；SAP 线仍暂缓（外部开关未确认）。
-279 项测试（205 passed / 35 skipped 无 CDP / 39 deselected），`ruff` 0，`scripts/ci.sh` 全绿。
+280 项测试（206 passed / 35 skipped 无 CDP / 39 deselected），`ruff` 0，`scripts/ci.sh` 全绿。
 
 | 范围 | 内容 |
 |------|------|

@@ -12,7 +12,8 @@
 - 浏览器接管：路径 A（CDP，PoC）→ 路径 B（扩展桥，产品化），终态双通道。
 - 元素库：`library/` 固定，分组目录强制 ASCII（中文在 `name` / `_group.yaml` `title`）；
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
-- 版本：git `master`，已发布 `v0.1.0`、`v0.2.0`、`v0.2.1`；origin 为 Gitee。
+- 版本：git `master`，已发布 `v0.1.0`、`v0.2.0`、`v0.2.1`（tag 后补）、**`v0.4.0`（三库补齐，2026-11-30）**；
+  origin 为 Gitee；CLI 有 `--version`（Typer 需 `is_eager=True`，否则无子命令时报 Missing command）。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
 - 当前 **v0.2.1 + DESK-01~04 + IMG-01/02/03 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
   （CLI / 导入导出 + id 重映射 / 抓取截图 / URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 /
@@ -23,7 +24,7 @@
   OpenCV 匹配 + NMS + `img match` CLI）；IMG-02 = 图片 click + 链尾跨库兜底（`Strategy.timeout`
   独立预算 + 物理→逻辑坐标换算）；IMG-03 = 图片抓取（全屏框选 → `tpl/<名>_<缩放>.png` +
   capture 环境 + 同名追加变体，图片库闭环）；UX-01 = 抓取设参数。
-  **277 项测试**（203 passed / 35 skipped / 39 deselected），ruff 0。**P4 已全部完成。**
+  **280 项测试**（206 passed / 35 skipped / 39 deselected），ruff 0。**P4 已全部完成。**
 - 环境：`.venv` = CPython **3.13.13**（`.python-version` 写 3.13）；**系统 `UV_PYTHON` 已删**；
   `UV_INDEX_URL`=阿里云 → 所有 uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管

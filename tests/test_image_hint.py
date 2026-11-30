@@ -256,6 +256,28 @@ def test_no_note_when_nothing_matches_anywhere(tmp_path: Path) -> None:
     assert note is None
 
 
+def test_note_distinguishes_a_weak_look_alike_from_a_changed_screen(
+    tmp_path: Path,
+) -> None:
+    """Below the threshold everywhere means "gone", not "look-alike refused"."""
+    frame = _frame()
+    similar = np.zeros((6, 10, 3), dtype=np.uint8)
+    similar[...] = 230
+    similar[2, 1:9] = 20
+    similar[1:5, 1:4] = 20  # L-shape: correlates ~0.59 with the real patch
+    _paste(frame, similar, 200, 120)
+    _write(tmp_path / "tpl" / "a.png", _patch())
+
+    with FakeScreen(frame, tmp_path) as driver:
+        handle = driver.locate_first(_target(_payload(), capture_rect=[30, 30, 60, 50]))
+        note = driver.last_note
+
+    assert handle is None
+    assert note is not None
+    assert "也未达阈值" in note
+    assert "已拒绝" not in note
+
+
 # --------------------------------------------------------------- miss anchor
 
 

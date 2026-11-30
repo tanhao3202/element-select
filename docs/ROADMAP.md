@@ -261,7 +261,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 根因 B | `_draft_target()` 丢 `capture` / `app`：验证时既无抓取矩形（先验），桌面元素还丢了窗口选择器 |
 | 修复 | `capture.rect` + `TemplatePayload.hint`（默认 true，只在抓取矩形外扩窗口内搜索，别处命中拒绝并写进诊断）；未命中画橙色框在 `capture.rect`；`pick_rect(snapshot=)` 隐藏态截图；编辑稿以存盘目标为底 |
 | 真机 | 原元素：`未命中 · 抓取位置附近最高分 0.422 / 全屏最高分 0.978 @ (917,340) 已忽略`；同区域重抓后 `rect=(86,506,281,540)`、`score=1.0`、`hinted=true` |
-| 测试 | `test_image_hint.py` 22 + `test_picker_draft.py` 4（gui）+ `test_cli.py` 1；全量 **205 passed / 35 skipped / 39 deselected**，`gui` 21 passed，ruff 0 |
+| 测试 | `test_image_hint.py` 22 + `test_picker_draft.py` 4（gui）+ `test_cli.py` 1；全量 **206 passed / 35 skipped / 39 deselected**，`gui` 21 passed，ruff 0 |
 | 取舍 | 窗口拖动后会因"不在老地方"判失败；`hint: false` 显式全屏匹配 |
 
 ## 6. P2 · 执行层（目标 v0.5.0）

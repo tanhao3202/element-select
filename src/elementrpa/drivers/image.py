@@ -769,12 +769,18 @@ class ImageDriver:
         self._last_offsite = (best, rect)
         if best > 0 and rect is not None:
             threshold = self._threshold(payload.templates[0], strategy)
-            verdict = "已忽略" if best >= threshold else "也未达阈值"
-            self.last_note = (
-                f"抓取位置附近最高分 {self._last_best_local:.3f}（阈值 {threshold:.2f}）；"
-                f"全屏最高分 {best:.3f} @ {rect.as_tuple()} {verdict}"
-                " —— 疑似同款外观，已拒绝以免点错控件（hint: false 可全屏匹配）"
-            )
+            local = f"抓取位置附近最高分 {self._last_best_local:.3f}（阈值 {threshold:.2f}）"
+            if best >= threshold:
+                self.last_note = (
+                    f"{local}；全屏最高分 {best:.3f} @ {rect.as_tuple()} 已忽略"
+                    " —— 疑似同款外观，已拒绝以免点错控件（hint: false 可全屏匹配）"
+                )
+            else:
+                self.last_note = (
+                    f"{local}；全屏最高分 {best:.3f} @ {rect.as_tuple()} 也未达阈值"
+                    " —— 屏幕上看不到该元素：界面已变 / 被遮挡 / 换了机器"
+                    "（重新框选，或核对 theme 与 dpi_scale）"
+                )
 
     def _peek(
         self,
