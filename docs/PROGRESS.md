@@ -95,6 +95,11 @@
 | 2026-11-30 | 报告里凭据步骤记 `<cred:name>`（不是 `<cred>`） | 排障时要知道"用的是哪条凭据"，但不能看到值；名字本身不敏感 |
 | 2026-11-30 | UIPI **先检测再报错**，读不到级别时放行 | 读 token 失败（老系统/权限不足）不能变成"所有窗口都打不开"；反过来静默点不动是最难查的失败 |
 | 2026-11-30 | 不做 `{{env.X}}` 环境变量引用 | 环境变量会进子进程、进程列表、常被日志采集；需要时由调用方自己读 `os.environ` 传 vars |
+| 2026-11-30 | 扩展桥 PoC 先只做 3 原语，**先证策略翻译**再谈产品化 | 策略翻译不过，后面全是白干；13/13 通过后才知道 role/text/css 能落到同一节点 |
+| 2026-11-30 | PoC 传输层用**本地 HTTP 轮询**（零依赖），不用 Native Messaging | 传输层是 PROD-02 才换的东西；先证 DOM 语义，别把两件事绑在一起 |
+| 2026-11-30 | 点击走 `element.click()`，不做坐标点击 | 绕开 DPI 与遮挡问题；坐标点击是图片库的活 |
+| 2026-11-30 | `text` 引擎取**最深命中** | 否则 `<body>` 也命中，和 Playwright `text=` 不一致；先在 PoC 里对齐，省得 PROD-01 返工 |
+| 2026-11-30 | **品牌版 Chrome 已禁止 `--load-extension`**，PoC 改用 Playwright Chromium | 这条直接决定 PROD-03 交付形态：只能手动加载/商店/企业策略，不能再假设命令行装扩展 |
 
 ## 里程碑
 
@@ -201,7 +206,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 417 项**（343 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
+- **测试总计 425 项**（350 passed / 36 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -229,6 +234,11 @@
   `rect=(172,165,266,189)` 与 UIA 一致、`score=1.000`；**最小化影刀后同一命令「未命中」**。
   依赖 `opencv-python-headless` + `mss`；抓屏前判 `GetForegroundWindow()==0`（锁屏会抓到全黑帧，
   黑模板与黑屏是满分假命中）。
+- **PROD-01 PoC 通过（2026-11-30，任务未完成）**：`poc/browser_ext/` —— MV3 扩展 +
+  `find/click/read_text` 三原语 + 零依赖 HTTP 桥；13/13 检查通过（role/text/css 命中同一矩形，
+  click 让计数 0→1→2）。**发现**：品牌版 Chrome 已禁止 `--load-extension`（M137+），
+  `match` 挂在 `Strategy` 上而非 `value`，`text` 引擎必须取最深命中。
+  **未做**：input/scroll/wait_for/iframe、Native Messaging、双通道探测（PROD-02）。
 - **PROD-04 已完成（2026-11-30，未发版）**：DPAPI 凭据库（`%LOCALAPPDATA%\elementRPA\credentials.dat`）
   + `{{creds.name}}` 渲染 + `cred set/list/rm` + `rpa.cred()` + 报告脱敏（`<cred:name>`）
   + UIPI 完整性级别检查（`PrivilegeRequired`）。真机：影刀控制台搜索框读回 `'凭据真机-2026'`。

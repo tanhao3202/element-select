@@ -2,8 +2,9 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（**v0.5.0 已发布**；**PROD-04 凭据与权限 ✅**；
-> 下一步 PROD-01/02 扩展桥、PROD-03 打包、PROD-05 CI 托管；SAP 线暂缓）
+> 最后更新：2026-11-30（**v0.5.0 已发布**；**PROD-04 ✅**；
+> **PROD-01 PoC 通过**（三原语 + 策略翻译验证），待补 input/scroll/wait_for 与传输层；
+> 下一步 PROD-02 双通道、PROD-03 打包、PROD-05 CI 托管；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -307,7 +308,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | PROD-01 | **浏览器扩展（路径 B）**：content script 指令协议 | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
+| [ ] | PROD-01 | **浏览器扩展（路径 B）**：content script 指令协议（**PoC 已通过，见 §7 证据**） | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
 | [ ] | PROD-02 | **Native Messaging + 双通道探测** | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [ ] | PROD-03 | **打包分发**：便携包 + 调试快捷方式改写 + 自动更新 | LIB-01 | L | 干净 Win10/11 解压即用（含 Python 运行时）；桌面快捷方式指向调试 profile 且用户无感；升级不丢 `library/` |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
@@ -332,6 +333,17 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 真机 | 影刀控制台搜索框：`{{creds.erp_pwd}}` → `input` → 读回 `'凭据真机-2026'`，随后清空；流程 2 步 ok / 1157ms |
 | 测试 | `test_credentials.py` 11 + `test_creds_flow.py` 12 + `test_privilege.py` 7；全量 **343 passed / 35 skipped / 39 deselected（417 项）**，`ruff` 0 |
 | 未覆盖 | 提权窗口的真机验证（本机没有常驻管理员窗口，只有单测）；凭据轮换 / 过期提醒（明确不做） |
+
+**PROD-01 PoC 证据（2026-11-30，13/13 通过，**不是**任务完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 策略链能翻成 DOM 查询 | `role` / `text` / `css` 三条策略命中同一节点，矩形完全一致 `(344,217,68,36)`；`xpath`、`label` 亦通过 |
+| 原语可用 | `find`（含 count/rect/tag/id）、`click`（页面计数 0→1→2）、`read_text`（「点击次数: 2」） |
+| 语义与库一致 | `match` 读 `Strategy.match`；`text` 取最深命中；歧义（6 个命中）拒绝而不猜；未命中报 `count=0` |
+| 传输 | 零依赖 HTTP 桥（`/poll` `/result` `/page/*`），token 保护 + 路径穿越防护，8 项契约测试 |
+| 关键限制 | **品牌版 Chrome 禁止 `--load-extension`**（M137+）→ 交付形态受限于手动加载/商店/企业策略；PoC 用 Playwright Chromium 验证 |
+| 未完成 | `input` / `scroll` / `wait_for` / iframe / 虚拟滚动；Native Messaging 与双通道探测（PROD-02） |
 
 ## 8. P4 · 体验项（可随时插队）
 

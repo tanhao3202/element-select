@@ -1572,3 +1572,83 @@ Windows 的 UIPI 会让中等完整性进程**无法向管理员窗口发送输�
 - **不做轮换与过期提醒**：密码过期由目标系统拒绝，流程失败信息里能看到，但这里不预测；
 - **`eval` 类步骤能看到明文**：流程里若用 `{{creds.x}}` 拼进日志/备注字段，明文会写进报告——
   这是使用者主动选择，文档里写明风险（报告默认只回显 `<cred:name>`）。
+
+
+## 18. 浏览器扩展桥（PROD-01 / PROD-02）
+
+路径 A（CDP）要求 Chrome 用调试端口启动——对最终用户是"要改启动方式"，不可接受。
+路径 B 用一个 MV3 扩展接管：扩展能读 DOM、能点、能输入，不需要调试端口。
+
+### 18.1 分三层，PoC 只证中间那层
+
+```
+Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 操作──>  页面
+             ↑
+        传输层（PoC：本地 HTTP 轮询；产品：Native Messaging）
+```
+
+- **传输层是可替换的**：PoC 用 `127.0.0.1:PORT` 的 HTTP 轮询（零依赖、无需注册表），
+  产品化换 Native Messaging 时**指令协议与 content script 不动**——这正是先做 PoC 的意义；
+- **要证的只有一件事**：库里现有的策略链（role / text / css / xpath / label / placeholder /
+  test_id）能不能准确翻成 DOM 查询。翻不准，后面做什么都是白干。
+
+### 18.2 指令协议（8 原语）
+
+```json
+{"id": "c1", "cmd": "find",      "args": {"strategy": {"engine": "css", "value": "#login-btn"}}}
+{"id": "c2", "cmd": "click",     "args": {"strategy": {...}, "button": "left", "double": false}}
+{"id": "c3", "cmd": "read_text", "args": {"strategy": {...}}}
+{"id": "c4", "cmd": "input",     "args": {"strategy": {...}, "text": "admin", "clear": true}}
+{"id": "c5", "cmd": "list_tabs", "args": {}}
+{"id": "c6", "cmd": "scroll",    "args": {"amount": 500}}
+{"id": "c7", "cmd": "wait_for",  "args": {"strategy": {...}, "state": "appear", "timeout_ms": 5000}}
+{"id": "c8", "cmd": "eval",      "args": {"script": "document.title"}}
+```
+
+响应统一：`{"id": "c1", "ok": true, "rect": {...}, "count": 1, "text": "...", "error": null}`。
+**只返回矩形、文本、计数**——坐标由 Python 侧决定怎么用（点击走 DOM `element.click()`，
+不做坐标点击，避免 DPI 与遮挡问题）。
+
+### 18.3 策略翻译表（PoC 的核心）
+
+| 库引擎 | DOM 查询 | 备注 |
+|--------|----------|------|
+| `css` | `querySelectorAll` | 原样 |
+| `xpath` | `document.evaluate` | 需要 `ORDERED_NODE_SNAPSHOT_TYPE` |
+| `role` | `[role=…]` + 隐式 role（`button`/`a`/`input` 等）用 jsdom 风格启发式 | `name` 走可及名称：`aria-label` → 文本 → `title` |
+| `label` | `label` 的 `for` → `#id`，或包裹式 `label input` | 表单专用 |
+| `placeholder` | `[placeholder=…]`（exact）/ `*=`（contains） | |
+| `test_id` | `[data-testid=…]` | |
+| `text` | 遍历元素取 `innerText.trim()` 比较 | `exact` / `contains` / `regex` / `glob` 四种匹配沿用库语义 |
+
+**匹配数语义与路径 A 对齐**：`expect: one` 时 >1 个命中是歧义（不猜），
+`find` 的响应同时带 `count`，让上层决定"歧义"还是"集合"。
+
+### 18.5 PoC 结论（2026-11-30，13/13 通过）
+
+代码在 `poc/browser_ext/`，结果见 `poc/browser_ext/RESULT.md`。三条结论会改变后续实现方式：
+
+1. **品牌版 Chrome 屏蔽 `--load-extension`**（`extension_service.cc:423`：
+   `--load-extension is not allowed in Google Chrome, ignoring`，`--disable-extensions-except`
+   同样被拒）。命令行装载扩展这条路对**最终用户的 Chrome 是堵死的**，
+   PROD-01/03 只能走「手动在 chrome://extensions 加载」或「商店上架 / 企业策略」。
+   PoC 因此改用 Playwright 自带的 **Chromium**（非品牌版）验证。
+2. **headless 下命令行 URL 不可靠**：带扩展启动并传 URL 时，`chrome.tabs.query` 只看到一个
+   `url=""` 的标签页。→ 由扩展自己 `chrome.tabs.create({url})`，顺手成为协议里的
+   `open_tab`（`list_tabs` / `open_tab` 都由 service worker 直接回答，不经过 content script）。
+3. **`match` 挂在 `Strategy` 上，不在 `value` 里**（§5.2）。第一版把 `match: contains`
+   写在 `value` 旁边，扩展读不到 → 退化成 `exact` → `text=点击次数:` 静默 0 命中。
+   这是"语义位置错一格、行为就是 0 命中"的典型，已对齐为 `strategy.match` 优先、
+   `value.match` 可覆盖。
+
+**语义对齐要点**：`text` 引擎必须取**最深命中**（先匹配再剔除包含其它命中的祖先），
+否则 `<body>` 也会命中，与 Playwright `text=` 不一致；`role` 的 `name` 取可及名称
+（`aria-label` → `aria-labelledby` → `label[for]` → 包裹 label → 自身文本/value/title/alt）。
+
+### 18.4 PoC 的边界（写清楚，免得高估）
+
+- **不做**：Native Messaging 注册、双通道探测（PROD-02）、iframe 穿透、虚拟滚动收集、
+  `switch_tab`、剪贴板输入；
+- **只验证**：三个原语（find / click / read_text）在 `localhost` 页面上，
+  用库里已有的 `role` / `text` / `css` 策略命中同一个元素，且点击真的改变了页面状态；
+- **不做坐标点击**：扩展里 `element.click()`，不模拟鼠标事件——这也顺带绕开了 DPI 问题。

@@ -1,5 +1,34 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 浏览器扩展桥 PoC（PROD-01 前置验证）
+
+**范围**：MV3 扩展骨架 + `find / click / read_text` 三原语 + 本地 HTTP 桥 + 一键运行的
+PoC 脚本；**只验证"库里的策略链能不能翻成 DOM 查询"，不是 PROD-01 完成**。
+
+**验证**：`python poc/browser_ext/run_poc.py` → **13/13 PASS**（Chromium headless）：
+role / text / css 三条策略在 `#login-btn` 上得到完全相同的矩形 `(344,217,68,36)`；
+`click` 让页面计数 `0 → 1 → 2`；`read_text` 读回「点击次数: 2」；`css=button` 命中 6 个时
+`click` 报「歧义 6 个（不猜）」；xpath / label 也翻得动。
+
+### 1. 概览
+
+| # | 变更 | 类型 |
+|---|------|------|
+| A | `poc/browser_ext/manifest.json`（MV3）+ `content.js`（7 引擎翻译）+ `background.js`（轮询桥） | PoC |
+| B | `poc/browser_ext/bridge.py`：零依赖 HTTP 桥（`/poll` `/result` `/page/*`，token 保护、路径穿越防护） | PoC |
+| C | `poc/browser_ext/run_poc.py`：启动 Chromium + 扩展，跑 13 项检查并打印结论 | PoC |
+| D | `poc/browser_ext/RESULT.md`：结果表 + 三个坑 + 语义对齐记录 | 文档 |
+| E | DESIGN §18：新增 §18.5「PoC 结论」（含品牌版 Chrome 限制） | 契约 |
+| F | `tests/test_ext_bridge.py`：8 项传输层契约测试（无需 Chrome） | 测试 |
+
+### 2. 三条会改变后续实现的结论
+
+- **品牌版 Chrome 已禁止 `--load-extension`**（M137+）→ 交付形态只能是"手动加载 / 商店 / 企业策略"，
+  这直接影响 PROD-03 的打包与安装引导；
+- **headless 下命令行 URL 不可靠** → 由扩展 `chrome.tabs.create` 打开目标页；
+- **`match` 在 `Strategy` 上，不在 `value` 里** → 扩展必须读 `strategy.match`；
+  `text` 引擎要取**最深命中**才与 Playwright 的 `text=` 一致。
+
 ## 未发布 · 2026-11-30 — 凭据与权限（PROD-04）
 
 **范围**：DPAPI 加密的凭据库 + `{{creds.name}}` 渲染 + `elementrpa cred set/list/rm` +

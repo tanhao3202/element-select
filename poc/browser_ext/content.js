@@ -1,0 +1,261 @@
+/*
+ * content.js — DOM primitives for the extension bridge (DESIGN.md §18.3).
+ *
+ * The whole point of the PoC lives in `findAll()`: our library stores strategies
+ * (role / text / css / xpath / label / placeholder / test_id), and every one of
+ * them has to resolve to *the same* element. Matching semantics (exact /
+ * contains / regex / glob) are copied from the Python library so a selector that
+ * works through CDP also works here.
+ */
+(function () {
+  "use strict";
+
+  const IMPLICIT_ROLES = {
+    button: (el) => el.tagName === "BUTTON",
+    link: (el) => el.tagName === "A" && el.hasAttribute("href"),
+    textbox: (el) =>
+      (el.tagName === "INPUT" &&
+        ["", "text", "search", "email", "tel", "url"].includes(
+          (el.getAttribute("type") || "").toLowerCase()
+        )) ||
+      el.tagName === "TEXTAREA",
+    checkbox: (el) =>
+      el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "checkbox",
+    radio: (el) =>
+      el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "radio",
+    combobox: (el) => el.tagName === "SELECT",
+    heading: (el) => /^H[1-6]$/.test(el.tagName),
+    list: (el) => el.tagName === "UL" || el.tagName === "OL",
+    listitem: (el) => el.tagName === "LI",
+    img: (el) => el.tagName === "IMG",
+    table: (el) => el.tagName === "TABLE",
+    row: (el) => el.tagName === "TR",
+    cell: (el) => el.tagName === "TD" || el.tagName === "TH",
+  };
+
+  function norm(value) {
+    return (value == null ? "" : String(value)).replace(/\s+/g, " ").trim();
+  }
+
+  function globToRegExp(pattern) {
+    const escaped = pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*/g, ".*")
+      .replace(/\?/g, ".");
+    return new RegExp("^" + escaped + "$");
+  }
+
+  function textMatches(value, expected, mode) {
+    const text = norm(value);
+    const wanted = norm(expected);
+    switch (mode || "exact") {
+      case "contains":
+        return text.includes(wanted);
+      case "regex":
+        return new RegExp(wanted).test(text);
+      case "glob":
+        return globToRegExp(wanted).test(text);
+      default:
+        return text === wanted;
+    }
+  }
+
+  function labelFor(el) {
+    if (el.id) {
+      const explicit = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (explicit) return norm(explicit.innerText);
+    }
+    const wrapping = el.closest("label");
+    return wrapping ? norm(wrapping.innerText) : "";
+  }
+
+  function accessibleName(el) {
+    const aria = el.getAttribute("aria-label");
+    if (norm(aria)) return norm(aria);
+    const labelledBy = el.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      const joined = labelledBy
+        .split(/\s+/)
+        .map((id) => {
+          const node = document.getElementById(id);
+          return node ? node.innerText : "";
+        })
+        .join(" ");
+      if (norm(joined)) return norm(joined);
+    }
+    const fromLabel = labelFor(el);
+    if (fromLabel) return fromLabel;
+    const own = el.innerText || el.value || el.getAttribute("title") || "";
+    if (norm(own)) return norm(own);
+    return norm(el.getAttribute("alt") || "");
+  }
+
+  function roleOf(el) {
+    const explicit = el.getAttribute("role");
+    if (explicit) return norm(explicit).split(" ")[0];
+    for (const [role, test] of Object.entries(IMPLICIT_ROLES)) {
+      if (test(el)) return role;
+    }
+    return "";
+  }
+
+  // 库里的 match 挂在 Strategy 上（DESIGN §5.2），不是塞在 value 里；
+  // value 内联 match 允许覆盖，方便单条策略试验。
+  function mode(value, strategyMatch) {
+    if (value && typeof value === "object" && value.match) return value.match;
+    return strategyMatch || "exact";
+  }
+
+  function payload(value) {
+    if (value && typeof value === "object") return value;
+    return { value: value };
+  }
+
+  function allElements() {
+    return Array.from(document.querySelectorAll("*"));
+  }
+
+  function byEngine(engine, rawValue, strategyMatch) {
+    const spec = payload(rawValue);
+    const matchMode = mode(rawValue, strategyMatch);
+    switch (engine) {
+      case "css": {
+        return Array.from(document.querySelectorAll(String(spec.value || spec.selector || "")));
+      }
+      case "xpath": {
+        const expression = String(spec.value || spec.expression || "");
+        const result = document.evaluate(
+          expression,
+          document,
+          null,
+          XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+          null
+        );
+        const nodes = [];
+        for (let i = 0; i < result.snapshotLength; i += 1) nodes.push(result.snapshotItem(i));
+        return nodes.filter((node) => node && node.nodeType === 1);
+      }
+      case "role": {
+        const wantedRole = norm(spec.role || spec.value || "");
+        const wantedName = spec.name == null ? null : spec.name;
+        return allElements().filter((el) => {
+          if (roleOf(el) !== wantedRole) return false;
+          if (wantedName == null) return true;
+          return textMatches(accessibleName(el), wantedName, spec.name_match || matchMode);
+        });
+      }
+      case "label": {
+        const wanted = String(spec.value || spec.label || "");
+        return allElements().filter((el) =>
+          ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)
+            ? textMatches(labelFor(el), wanted, matchMode)
+            : false
+        );
+      }
+      case "placeholder": {
+        const wanted = String(spec.value || spec.placeholder || "");
+        return allElements().filter((el) => {
+          const attr = el.getAttribute("placeholder");
+          if (!attr) return false;
+          return textMatches(attr, wanted, matchMode);
+        });
+      }
+      case "test_id": {
+        const wanted = String(spec.value || spec.test_id || "");
+        return Array.from(
+          document.querySelectorAll('[data-testid="' + CSS.escape(wanted) + '"]')
+        );
+      }
+      case "text": {
+        const wanted = String(spec.value || spec.text || "");
+        const candidates = allElements().filter((el) =>
+          textMatches(el.innerText, wanted, matchMode)
+        );
+        // Keep the deepest matches only: <body> also "contains" the text, but the
+        // element the user means is the innermost one (Playwright semantics).
+        return candidates.filter(
+          (el) => !candidates.some((other) => other !== el && el.contains(other))
+        );
+      }
+      default:
+        throw new Error("unsupported engine: " + engine);
+    }
+  }
+
+  function describe(el) {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      tag: el.tagName.toLowerCase(),
+      id: el.id || "",
+      role: roleOf(el),
+      name: accessibleName(el).slice(0, 120),
+      text: norm(el.tagName === "INPUT" ? el.value : el.innerText).slice(0, 200),
+    };
+  }
+
+  function find(strategy) {
+    if (!strategy || !strategy.engine) throw new Error("strategy.engine is required");
+    const hits = byEngine(strategy.engine, strategy.value, strategy.match).filter(
+      (el) => el && el.getClientRects().length > 0
+    );
+    return {
+      ok: true,
+      count: hits.length,
+      engine: strategy.engine,
+      ...describe(hits[0]),
+    };
+  }
+
+  function click(strategy, options) {
+    const found = find(strategy);
+    if (found.count === 0) return { ok: false, count: 0, error: "0 命中" };
+    if (found.count > 1) return { ...found, ok: false, error: "歧义 " + found.count + " 个（不猜）" };
+    const el = byEngine(strategy.engine, strategy.value, strategy.match)[0];
+    el.scrollIntoView({ block: "center", inline: "center" });
+    el.click();
+    return { ...describe(el), ok: true, count: 1 };
+  }
+
+  function readText(strategy) {
+    const found = find(strategy);
+    if (found.count === 0) return { ok: false, count: 0, error: "0 命中" };
+    if (found.count > 1) return { ...found, ok: false, error: "歧义 " + found.count + " 个（不猜）" };
+    const el = byEngine(strategy.engine, strategy.value, strategy.match)[0];
+    const value = el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? el.value : el.innerText;
+    return { ok: true, count: 1, text: norm(value), ...describe(el) };
+  }
+
+  function handle(message) {
+    const args = message.args || {};
+    switch (message.cmd) {
+      case "ping":
+        return { ok: true, text: document.title, count: 1 };
+      case "find":
+        return find(args.strategy);
+      case "click":
+        return click(args.strategy, args);
+      case "read_text":
+        return readText(args.strategy);
+      case "eval":
+        return { ok: true, text: String(window.eval(args.script)), count: 1 };
+      default:
+        return { ok: false, error: "unsupported cmd: " + message.cmd };
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    try {
+      sendResponse(handle(message));
+    } catch (error) {
+      sendResponse({ ok: false, error: String(error && error.message ? error.message : error) });
+    }
+    return true;
+  });
+})();
