@@ -1,5 +1,71 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 修复：图片验证把红框画到别处（IMG-03 修复）
+
+**现象**：框选抓取一张图片后点「验证（编辑稿）」，红框出现的位置不是自己框的区域。
+
+**实测根因**：模板 195×34、横跨「深色列表项 + 浅色空白」两个平面。全屏 `matchTemplate`
+在完全无关的窗口边缘给出 `0.978`，而在真正抓取的位置只有 `0.156` —— 红框按最高分画到了
+假命中上。第二处根因是 `_draft_target()` 只用控件字段重建 Target，把 `capture` / `app`
+丢了，所以验证阶段既没有抓取矩形（搜索先验），桌面元素也丢了窗口选择器。
+
+**修复后真机结果**（影刀设计器左栏，100% 缩放）：
+
+```
+未命中：屏幕上没有达到阈值的匹配
+  抓取位置附近最高分 0.422（阈值 0.85）；全屏最高分 0.978 @ (917, 340, 1112, 374) 已忽略
+  —— 疑似同款外观，已拒绝以免点错控件（hint: false 可全屏匹配）
+  抓取位置：(86, 506, 281, 540)
+```
+同一区域重新抓取（记录 `capture.rect`）后：`rect=[86,506,281,540]`、`score=1.0`、
+`hinted: true` —— 命中的就是框选的那个矩形。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | `Capture.rect`：记录抓取矩形（`[left, top, right, bottom]` 物理像素），带 4 值 / 非退化校验 | 契约扩展 | 否 |
+| B | `TemplatePayload.hint`（默认 `true`）：只在抓取矩形附近搜索；别处命中一律丢弃 | 契约扩展 | 否 |
+| C | `hint_rect()` 纯函数：抓取矩形外扩 `max(64px, 0.5×长边)`，裁剪到屏幕 | 新增 API | 否 |
+| D | `ImageDriver.last_note` + 全屏探针：未命中时说明「抓取位置附近最高分 / 全屏最高分 @ 位置 已忽略」 | 新功能 | 否 |
+| E | `ImageHandle.hinted`：告诉调用方这次是「抓取位置附近」还是「全屏」命中 | 新增 API | 否 |
+| F | 验证未命中：橙色边框（无填充）画在 `capture.rect` 上，状态栏给同一条诊断 | 新功能 | 否 |
+| G | **截图时机**：`pick_rect(snapshot=...)` 在主窗口仍隐藏时截图 + 80ms 重绘等待 | 修复 | 否 |
+| H | **编辑稿保真**：`_draft_target()` 以存盘目标为底，只覆盖可编辑字段 | 修复 | 否 |
+| I | 抓取质量守门：模板灰度 std < 8 时对话框红字提示「近乎纯色，容易误匹配」 | 新功能 | 否 |
+| J | CLI `img match`：命中报「抓取位置附近 / 全屏」，未命中输出诊断与抓取矩形；`--json` 增 `hinted` / `note` | 新功能 | 否 |
+
+### 2. 行为说明
+
+- **抓取位置是搜索先验**：UI 元素不会瞬移，而弱模板到处都是。`hint: true` 把搜索限制在
+  抓取矩形外扩后的窗口里；窗口外即使 1.000 也不返回，只写进错误信息。
+- **为什么拒绝而不是取最高分**：`click` 是破坏性动作，0.9 的假命中点在别的按钮上，
+  比"没找到"严重得多。代价是窗口被拖动后会判失败——重新框选即可，报错里写清了原因。
+- **`multi: true` 永远全屏**：计数语义不能只看家门口。
+- **`hint: false` 是显式逃生门**：元素确实会移动（浮窗、随机位置弹窗）时打开。
+- **截图发生在窗口隐藏态**：选择器销毁后、主窗口 `deiconify` 前截屏，并等 80ms 重绘，
+  否则可能截到半透明叠层（整图偏暗）或刚显示出来的选择器本身。
+- **编辑稿不再丢结构字段**：`capture`（抓取矩形）/ `app`（桌面窗口选择器）/ `context` / `sap`
+  从前被静默丢弃，导致桌面元素验证报「缺少 window_title / window_re」。
+- **未命中也有锚点**：橙色框 = 抓取时的位置，是"没找到"时唯一可核对的坐标。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/core/models.py` | `Capture.rect`（+ 校验）、`TemplatePayload.hint` |
+| `src/elementrpa/drivers/image.py` | `hint_rect` / `HINT_MARGIN_*`、`_search_area` / `_scan` / `_probe_offsite` / `_peek`、`last_note`、`Hit.hinted` / `ImageHandle.hinted` |
+| `src/elementrpa/picker/screen_pick.py` | `pick_rect(snapshot=...)`：隐藏态回调 |
+| `src/elementrpa/picker/grab.py` | `image_capture` 写 `rect`、`template_contrast`、`grab_outline`、`FLAT_TEMPLATE_STD` |
+| `src/elementrpa/picker/highlight.py` | `MISS_COLOR`（未命中橙色） |
+| `src/elementrpa/picker/app.py` | 隐藏态截图、`ImageGrabDialog(contrast=...)`、`_validate_image` 未命中橙色框、`_draft_target` 保真 |
+| `src/elementrpa/cli.py` | `img match` 输出命中区域与未命中诊断 |
+| `tests/test_image_hint.py` | **新增** 22 项（schema 5 + hint 几何 3 + 搜索先验 4 + 诊断 2 + 锚点 4 + 对比度 2 + 其它） |
+| `tests/test_picker_draft.py` | **新增** 4 项（`gui`：编辑稿保真 2 + 橙色框 2） |
+| `tests/test_cli.py` | 新增 1 项（未命中诊断与抓取矩形） |
+| `library/image/grab/tgt_000015.yaml` | 补 `capture.rect`（原数据只有文字 note，无法参与 hint 搜索） |
+| `docs/DESIGN.md` | 新增 §13.6（搜索先验）、§15.6（未命中锚点 / 截图时机 / 编辑稿保真）；§4 补 `rect` / `hint` |
+
 ## 未发布 · 2026-11-30 — 图片抓取（IMG-03，图片库闭环）
 
 **范围**：`IMG-03` —— 选择器新增「抓取: 图片」：全屏拖拽框选 → 截图 → 写
