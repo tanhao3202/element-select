@@ -2,8 +2,8 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（**v0.5.0 已发布**：三库 + 流程执行器 + 数据驱动 + JSON/HTML 报告
-> + 错误策略；P2 全部完成；下一步 P3 产品化；SAP 线暂缓）
+> 最后更新：2026-11-30（**v0.5.0 已发布**；**PROD-04 凭据与权限 ✅**；
+> 下一步 PROD-01/02 扩展桥、PROD-03 打包、PROD-05 CI 托管；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -26,7 +26,7 @@
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
-| P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
+| P3 产品化 | 5 | 1（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
@@ -310,7 +310,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [ ] | PROD-01 | **浏览器扩展（路径 B）**：content script 指令协议 | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
 | [ ] | PROD-02 | **Native Messaging + 双通道探测** | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [ ] | PROD-03 | **打包分发**：便携包 + 调试快捷方式改写 + 自动更新 | LIB-01 | L | 干净 Win10/11 解压即用（含 Python 运行时）；桌面快捷方式指向调试 profile 且用户无感；升级不丢 `library/` |
-| [ ] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
+| [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
 | [ ] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**配置已就绪**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
 
 > **PROD-05 现状（2026-11-30）**：已提交 `.github/workflows/ci.yml`（ruff 固定 0.17.6 +
@@ -318,6 +318,20 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 > `scripts/ci.sh`（与 workflow 同一套命令，已实测 66 passed / 35 skipped / 12 deselected）。
 > **未勾选原因**：验收要求"push/PR 触发"，而 Gitee 个人仓库不提供托管 CI（Gitee Go 属企业版）。
 > 平台一旦接上（GitHub 镜像或 Gitee Go），跑通一次即可勾选。
+
+**PROD-04 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 密码不明文落盘 | `credentials.dat` 是 DPAPI blob：`test_file_hides_names_and_values` 断言文件名与密码都不以明文出现（实测 290 字节，`b'erp_pwd'` / `b'sup3r-secret'` 均不在其中） |
+| 绑定用户与机器 | 解密失败时给 `CredentialUnavailable`「在另一个 Windows 用户或另一台机器上创建」+ 重新录入命令 |
+| 流程里不写明文 | `{{creds.erp_pwd}}` 由 `lookup()` 解析；缺名抛 `CredentialMissing` 并列出已有名字与 `cred set` 命令 |
+| 报告不泄漏密码 | 真机报告 JSON 搜不到明文；凭据步骤 `text` 记为 `<cred:erp_pwd>`（`test_report_redacts_credential_steps`） |
+| 录入不落 shell history | `cred set` 只做隐藏输入两次确认，不接受 `--value`；不一致直接退出码 1 |
+| UIPI 明确报错而非静默 | `integrity_level()` 读 RID；目标更高抛 `PrivilegeRequired`（消息含「同等权限」「不做提权」）；读不到级别时放行（`test_unknown_level_does_not_block`） |
+| 真机 | 影刀控制台搜索框：`{{creds.erp_pwd}}` → `input` → 读回 `'凭据真机-2026'`，随后清空；流程 2 步 ok / 1157ms |
+| 测试 | `test_credentials.py` 11 + `test_creds_flow.py` 12 + `test_privilege.py` 7；全量 **343 passed / 35 skipped / 39 deselected（417 项）**，`ruff` 0 |
+| 未覆盖 | 提权窗口的真机验证（本机没有常驻管理员窗口，只有单测）；凭据轮换 / 过期提醒（明确不做） |
 
 ## 8. P4 · 体验项（可随时插队）
 

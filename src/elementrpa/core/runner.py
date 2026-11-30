@@ -28,6 +28,7 @@ from elementrpa.core.flows import (
     StepAction,
     flow_var_names,
     render_flow_value,
+    step_placeholders,
 )
 from elementrpa.core.report import write_report as write_reports
 
@@ -180,11 +181,17 @@ class FlowRunner:
         report_dir: Path | str = DEFAULT_REPORT_DIR,
         capture_failures: bool = True,
         screenshot: Any | None = None,
+        credentials: Any | None = None,
     ) -> None:
         self.session = session
         self.report_dir = Path(report_dir)
         self.capture_failures = capture_failures
         self._screenshot = screenshot
+        if credentials is None:
+            from elementrpa.core.credentials import CredentialStore
+
+            credentials = CredentialStore()
+        self.credentials = credentials
 
     # --------------------------------------------------------------- running
 
@@ -217,6 +224,7 @@ class FlowRunner:
         context: dict[str, Any] = {
             "vars": {**flow.vars, **(variables or {})},
             "steps": {},
+            "creds": self.credentials,
         }
         results: list[StepResult] = []
         failed = False
@@ -323,6 +331,14 @@ class FlowRunner:
         # Rendering happens before the retry loop: a missing variable is a flow
         # bug (FlowInvalid), not something a retry could fix.
         rendered = self._render_step(step, context)
+        secret_name = next(
+            (
+                name.split(".", 1)[1]
+                for name in sorted(step_placeholders(step))
+                if name.startswith("creds.")
+            ),
+            None,
+        )
 
         while True:
             attempts += 1
@@ -343,6 +359,8 @@ class FlowRunner:
 
             result.elapsed_ms = (time.perf_counter() - started) * 1000
             self._absorb(result, produced)
+            if secret_name:
+                result.text = f"<cred:{secret_name}>"
             context["steps"][step.key] = self._context_entry(result, produced)
             return result
 

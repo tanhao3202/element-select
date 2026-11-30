@@ -209,6 +209,7 @@ class RPA:
         self._image_driver: ImageDriver | None = None
         self._image_key: str | None = None
         self._shotter_driver: ImageDriver | None = None
+        self._credential_store: Any | None = None
         self.cdp_url = cdp_url
 
     # ------------------------------------------------------------- plumbing
@@ -850,6 +851,25 @@ class RPA:
         if isinstance(resolved, (BrowserHandle, DesktopHandle)):
             raise TypeError("this action needs a library target, not a resolved handle")
         return self._browser_ref(resolved, action)
+
+    def cred(self, name: str) -> str:
+        """Return a stored credential (DESIGN.md §17.2).
+
+        Args:
+            name: Credential name as registered with ``elementrpa cred set``.
+
+        Returns:
+            The secret, for passing straight into :meth:`input` etc.
+
+        Raises:
+            CredentialMissing: The name is not stored (message lists the rest).
+            CredentialUnavailable: DPAPI is unusable or the file is corrupt.
+        """
+        if self._credential_store is None:
+            from elementrpa.core.credentials import CredentialStore
+
+            self._credential_store = CredentialStore()
+        return self._credential_store.require(name)
 
     def goto(self, url: str) -> None:
         """Navigate the active tab."""

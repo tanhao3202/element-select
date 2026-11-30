@@ -42,9 +42,15 @@ img_app = typer.Typer(
     no_args_is_help=True,
     help="图片（模板匹配）：在当前屏幕上定位图片元素",
 )
+cred_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="凭据：DPAPI 加密存储，绑定当前 Windows 用户",
+)
 app.add_typer(lib_app, name="lib")
 app.add_typer(desk_app, name="desk")
 app.add_typer(img_app, name="img")
+app.add_typer(cred_app, name="cred")
 
 
 @dataclass
@@ -655,6 +661,73 @@ def run_flow(
             typer.echo(f"  网页：{result.html_path}")
 
     raise typer.Exit(code=0 if result.ok else 1)
+
+
+# --------------------------------------------------------------------- cred
+
+
+@cred_app.command("set")
+def cred_set(
+    name: Annotated[str, typer.Argument(help="凭据名（字母/下划线开头，可写进 {{creds.name}}）")],
+) -> None:
+    """录入一条凭据（交互输入两次，不回显；不接受命令行明文）。"""
+    from elementrpa.core.credentials import CredentialStore
+
+    try:
+        store = CredentialStore()
+        first = typer.prompt("密码", hide_input=True)
+        second = typer.prompt("再输一次", hide_input=True)
+        if first != second:
+            typer.secho("两次输入不一致，未保存", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        replaced = store.set(name, first)
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+
+    note = "（覆盖了旧值）" if replaced else ""
+    typer.secho(
+        f"已保存凭据 {name}{note} · 位置 {store.path}", fg=typer.colors.GREEN
+    )
+
+
+@cred_app.command("list")
+def cred_list() -> None:
+    """列出已保存的凭据名（不打印任何值）。"""
+    from elementrpa.core.credentials import CredentialStore
+
+    try:
+        store = CredentialStore()
+        names = store.names()
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+
+    if not names:
+        typer.echo(f"没有凭据（位置 {store.path}）")
+        return
+    typer.echo(f"共 {len(names)} 条（位置 {store.path}）：")
+    for item in names:
+        typer.echo(f"  - {item}")
+
+
+@cred_app.command("rm")
+def cred_remove(
+    name: Annotated[str, typer.Argument(help="要删除的凭据名")],
+) -> None:
+    """删除一条凭据。"""
+    from elementrpa.core.credentials import CredentialStore
+
+    try:
+        removed = CredentialStore().remove(name)
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+
+    if not removed:
+        typer.secho(f"没有这条凭据：{name}", fg=typer.colors.YELLOW, err=True)
+        raise typer.Exit(code=1)
+    typer.secho(f"已删除凭据 {name}", fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

@@ -246,6 +246,18 @@ def lookup(context: dict[str, Any], dotted: str) -> Any:
     Raises:
         FlowInvalid: The path does not exist (message lists what is available).
     """
+    if dotted.startswith("creds."):
+        # Secrets live outside the flow file (DESIGN.md §17.2); the store is
+        # injected into the run context so this module stays dependency-free.
+        store = context.get("creds")
+        require = getattr(store, "require", None)
+        name = dotted.split(".", 1)[1]
+        if require is None:
+            raise FlowInvalid(
+                f"引用不存在：{{{{{dotted}}}}}（本次运行没有配置凭据库）"
+            )
+        return require(name)
+
     node: Any = context
     walked: list[str] = []
     for part in dotted.split("."):

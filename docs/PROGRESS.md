@@ -89,6 +89,12 @@
 | 2026-11-30 | 重试曲线三档 `none/linear/exponential` + `max_interval_ms` | 三次重试挤在一秒里没有意义；指数退避是给"界面自己缓过来"留时间，同时避免无限拉长 |
 | 2026-11-30 | DPI 漂移时允许**重采样兜底**，但必须标 `degraded` | 与 §13.3「挑变体不缩放」不冲突：没有对应 DPI 的变体时重采样是唯一能命中的办法；冒充干净命中会让后续排障误判 |
 | 2026-11-30 | 重采样仍不中 → `EnvironmentMismatch`（而非普通超时） | "界面变了"和"换机器/换缩放"是两类问题，给的修复动作完全不同（重新框选 vs 改回缩放） |
+| 2026-11-30 | 凭据**整文件**加密（名字 + 值一起进 DPAPI blob） | 只加密 value 会泄漏"这台机器连哪些系统"；文件名同样是敏感信息 |
+| 2026-11-30 | 凭据**绑定 Windows 用户 + 机器**，不随库迁移 | 库要能随便拷给别人、进 git；凭据跟着走等于把密码一起交付。代价是换机器重录，写在文档里 |
+| 2026-11-30 | `cred set` **不接受命令行明文** | `--value xxx` 会进 shell history、进程参数列表，还能被任务管理器看到 |
+| 2026-11-30 | 报告里凭据步骤记 `<cred:name>`（不是 `<cred>`） | 排障时要知道"用的是哪条凭据"，但不能看到值；名字本身不敏感 |
+| 2026-11-30 | UIPI **先检测再报错**，读不到级别时放行 | 读 token 失败（老系统/权限不足）不能变成"所有窗口都打不开"；反过来静默点不动是最难查的失败 |
+| 2026-11-30 | 不做 `{{env.X}}` 环境变量引用 | 环境变量会进子进程、进程列表、常被日志采集；需要时由调用方自己读 `os.environ` 传 vars |
 
 ## 里程碑
 
@@ -195,7 +201,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 387 项**（313 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
+- **测试总计 417 项**（343 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -223,6 +229,10 @@
   `rect=(172,165,266,189)` 与 UIA 一致、`score=1.000`；**最小化影刀后同一命令「未命中」**。
   依赖 `opencv-python-headless` + `mss`；抓屏前判 `GetForegroundWindow()==0`（锁屏会抓到全黑帧，
   黑模板与黑屏是满分假命中）。
+- **PROD-04 已完成（2026-11-30，未发版）**：DPAPI 凭据库（`%LOCALAPPDATA%\elementRPA\credentials.dat`）
+  + `{{creds.name}}` 渲染 + `cred set/list/rm` + `rpa.cred()` + 报告脱敏（`<cred:name>`）
+  + UIPI 完整性级别检查（`PrivilegeRequired`）。真机：影刀控制台搜索框读回 `'凭据真机-2026'`。
+  **未覆盖**：提权窗口真机（单测覆盖）；凭据轮换不做。
 - **P2 全部完成（v0.5.0，2026-11-30 发布）**：`--data` 表格驱动（CSV/xlsx，缺列先报）、
   JSON + 自包含 HTML 报告（命中策略分布 / 失败截图）、重试曲线三档、图片 DPI 漂移重采样兜底。
   真机：`run 数据-桌面计数 --data rows.csv` → 2/2 行 ok；失败行带截图且退出码 1。

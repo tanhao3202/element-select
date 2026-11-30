@@ -1,5 +1,53 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 凭据与权限（PROD-04）
+
+**范围**：DPAPI 加密的凭据库 + `{{creds.name}}` 渲染 + `elementrpa cred set/list/rm` +
+`rpa.cred()`；桌面驱动 attach 时检查 UIPI 完整性级别，高于本进程直接拒绝并给提权路径。
+
+**验证**：真机在影刀控制台搜索框上验证：`{{creds.erp_pwd}}` → `input` → 控件读回
+`'凭据真机-2026'`（与密文来源一致），随后清空；报告 JSON 里**搜不到明文**，该步 `text` 记为
+`<cred:erp_pwd>`。417 项测试（343 passed / 35 skipped / 39 deselected），`ruff` 0，`ci.sh` 绿。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增 `core/credentials.py`：`CredentialStore`（DPAPI 整文件加密，`%LOCALAPPDATA%\elementRPA\credentials.dat`） | 新功能 | 否 |
+| B | 流程渲染新增 `{{creds.<name>}}` 命名空间（`vars` / `steps` 之外的第三个） | 契约扩展 | 否 |
+| C | 新增 CLI `elementrpa cred set / list / rm`（`set` 只能交互输入，不接受命令行明文） | 新功能 | 否 |
+| D | 新增 `RPA.cred(name)`，脚本里可直接取回密码 | 新增 API | 否 |
+| E | 报告脱敏：用到凭据的步骤，`text` 记为 `<cred:name>`，明文不进 JSON/HTML | 新功能 | 否 |
+| F | UIPI：`DesktopDriver.attach` 校验目标进程完整性级别，高于本进程抛 `PrivilegeRequired` | 新功能 | 否 |
+| G | 新增错误 `CredentialUnavailable` / `CredentialMissing` / `PrivilegeRequired` | 新增 API | 否 |
+| H | `ELEMENTRPA_CRED_FILE` 可覆盖凭据库位置（便携/测试） | 工程化 | 否 |
+
+### 2. 行为说明
+
+- **整文件加密**：名字、用户名、密码一起进 DPAPI blob——只加密 value 会泄漏"这台机器连哪些系统"。
+- **绑定 Windows 用户 + 机器**：库可以拷给别人，凭据不跟着走；换机器/换账号要重录（刻意取舍）。
+- **`cred set` 不收 `--value`**：命令行明文会进 shell history 和进程参数列表；只做隐藏输入两次确认。
+- **缺凭据报可用名单**：`CredentialMissing` 列出已有名字（不含值）与修复命令。
+- **报告脱敏**：`text` 记为 `<cred:erp_pwd>`——看得出"用了哪条凭据"，但看不到密码。
+- **UIPI 先检测再报错**：读不到完整性级别时放行（不能因为读不到就把正常窗口挡在门外）；
+  目标更高时明确说"用同等权限启动"，**不做提权/注入绕过**。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/core/credentials.py` | **新增**：DPAPI 封装、`CredentialStore`（set/get/names/remove）、名字与空密码校验、原子写 |
+| `src/elementrpa/core/errors.py` | 新增 `CredentialUnavailable` / `CredentialMissing` / `PrivilegeRequired` |
+| `src/elementrpa/core/flows.py` | `lookup()` 支持 `creds.` 命名空间（凭据库由上下文注入） |
+| `src/elementrpa/core/runner.py` | 注入 `CredentialStore`；凭据步骤 `text` 脱敏为 `<cred:name>` |
+| `src/elementrpa/actions/api.py` | `RPA.cred(name)` |
+| `src/elementrpa/cli.py` | `cred set/list/rm` 子命令组 |
+| `src/elementrpa/drivers/desktop.py` | `integrity_level()` + `_ensure_privilege()`（attach 时校验） |
+| `tests/test_credentials.py` | **新增** 11 项（读写、替换、密文不含明文、缺名报名单、非法名/空密码、损坏文件、路径覆盖） |
+| `tests/test_creds_flow.py` | **新增** 12 项（渲染、缺凭据、runner 输入与脱敏、CLI set/list/rm、`rpa.cred`） |
+| `tests/test_privilege.py` | **新增** 7 项（自身级别、不可读进程、提权拒绝、同级/低级放行、未知放行） |
+| `docs/DESIGN.md` | 新增 §17（存储 / 引用 / 录入 / UIPI / 已知限制） |
+
 ## v0.5.0 · 2026-11-30（发布摘要）
 
 P2 执行层补齐并发布：流程模型 + 执行器 + 数据驱动 + JSON/HTML 报告 + 错误策略；

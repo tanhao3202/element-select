@@ -218,3 +218,46 @@ class StepFailed(ElementRPAError):
         )
         self.step_index = step_index
         self.step_id = step_id
+
+
+class CredentialUnavailable(ElementRPAError):
+    """The credential store cannot be used on this machine.
+
+    Raised when DPAPI is unavailable (non-Windows) or the store file cannot be
+    read/decrypted. The message carries the fix.
+    """
+
+
+class CredentialMissing(ElementRPAError):
+    """A ``{{creds.x}}`` reference points at a name that is not stored."""
+
+    def __init__(self, name: str, known: list[str]) -> None:
+        available = ", ".join(sorted(known)) or "（空）"
+        super().__init__(
+            f"没有凭据 {name!r}\n"
+            f"  已有：{available}\n"
+            f"  → elementrpa cred set {name}"
+        )
+        self.name = name
+        self.known = sorted(known)
+
+
+class PrivilegeRequired(ElementRPAError):
+    """The target window runs at a higher integrity level than this process.
+
+    Windows UIPI silently drops input aimed at elevated windows, so the desktop
+    driver refuses up front instead of "clicking with no effect"
+    (DESIGN.md §17.4).
+    """
+
+    def __init__(self, window: str, target_level: str, own_level: str) -> None:
+        super().__init__(
+            f"无法操作 {window!r}：目标窗口以更高权限运行（{target_level}），"
+            f"当前进程是 {own_level}\n"
+            "  → 用同等权限启动 elementRPA（右键以管理员身份运行），"
+            "或从目标应用里去掉管理员权限\n"
+            "  → 本工具不做提权/注入绕过"
+        )
+        self.window = window
+        self.target_level = target_level
+        self.own_level = own_level

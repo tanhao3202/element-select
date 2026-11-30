@@ -19,6 +19,7 @@ Example:
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -31,6 +32,7 @@ from elementrpa.core.errors import (
     DesktopUnavailable,
     LocateTimeout,
     NoControlAtPoint,
+    PrivilegeRequired,
     WindowMinimized,
     WindowNotFound,
 )
@@ -90,6 +92,51 @@ class Rect:
     def center(self) -> tuple[int, int]:
         """Center point in physical pixels (what coordinate clicks aim at)."""
         return ((self.left + self.right) // 2, (self.top + self.bottom) // 2)
+
+
+#: Windows integrity levels (UIPI): RID → readable name.
+INTEGRITY_LEVELS = {
+    4096: "低完整性",
+    8192: "中完整性",
+    8448: "中+完整性",
+    12288: "高完整性（管理员）",
+    16384: "系统完整性",
+}
+
+
+def integrity_level(pid: int) -> tuple[int, str] | None:
+    """Integrity level of a process as ``(rid, label)``, or ``None``.
+
+    Reading the token needs only ``PROCESS_QUERY_LIMITED_INFORMATION``, which
+    works for elevated processes too. ``None`` means "cannot tell" — callers
+    must let the call through rather than block a normal window.
+
+    Args:
+        pid: Process id.
+
+    Returns:
+        Tuple of the integrity RID and a readable label, or ``None``.
+    """
+    try:
+        import win32api
+        import win32con
+        import win32security
+
+        handle = win32api.OpenProcess(
+            win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+        )
+        try:
+            token = win32security.OpenProcessToken(handle, win32con.TOKEN_QUERY)
+            sid, _size = win32security.GetTokenInformation(
+                token, win32security.TokenIntegrityLevel
+            )
+            text = win32security.ConvertSidToStringSid(sid)
+        finally:
+            handle.Close()
+    except Exception:  # noqa: BLE001 - "cannot tell" must not block the call
+        return None
+    rid = int(text.rsplit("-", 1)[-1])
+    return rid, INTEGRITY_LEVELS.get(rid, f"RID {rid}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -472,6 +519,7 @@ class DesktopDriver:
                 wrapper = Desktop(backend="uia").window(handle=handle).wrapper_object()
                 cls._handle_cache[handle] = wrapper
             info = cls._ready(wrapper, restore=restore)
+            cls._ensure_privilege(info)
             return cls(wrapper, info)
 
         candidates = cls.windows()
@@ -495,7 +543,9 @@ class DesktopDriver:
                 Desktop(backend="uia").window(handle=target.handle).wrapper_object()
             )
             cls._handle_cache[target.handle] = wrapper
-        return cls(wrapper, cls._ready(wrapper, restore=restore, info=target))
+        info = cls._ready(wrapper, restore=restore, info=target)
+        cls._ensure_privilege(info)
+        return cls(wrapper, info)
 
     @classmethod
     def _ready(
@@ -531,6 +581,26 @@ class DesktopDriver:
             raise WindowMinimized(title)
         wrapper.restore()
         return cls._describe(wrapper)
+
+    @classmethod
+    def _ensure_privilege(cls, info: WindowInfo) -> None:
+        """Refuse a window that UIPI will silently ignore our input on.
+
+        Args:
+            info: Target window info (needs ``pid``).
+
+        Raises:
+            PrivilegeRequired: The target runs at a higher integrity level than
+                this process (DESIGN.md §17.4).
+        """
+        if not info.pid:
+            return
+        target = integrity_level(info.pid)
+        own = integrity_level(os.getpid())
+        if target is None or own is None:
+            return
+        if target[0] > own[0]:
+            raise PrivilegeRequired(info.title, target[1], own[1])
 
     @classmethod
     def _cached(cls, handle: int) -> Any | None:
