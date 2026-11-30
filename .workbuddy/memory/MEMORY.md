@@ -18,7 +18,9 @@
   Chrome 调试 profile、临时截图不入库。
 - 当前版本：**v0.2.0**（P0 完成：CLI `elementrpa lib …`、导入导出 + id 重映射、抓取截图、
   `url_pattern` 守卫、断线自愈、`wait/assert_that/scroll`、集合增强、多标签/iframe）；
-  98 项测试全绿。下一步 v0.3.0：桌面 driver（DESK-01/02）+ SAP-00 开关确认。
+  **113 项测试全绿**。v0.2.x 未发布增量：选择器 P4 体验项 UX-02~05（搜索过滤 / 库操作菜单 +
+  体检页签 / 分组中文标题 / 窗口列宽记忆，状态存 `<project>/.cache/picker-ui.json`）。
+  下一步 v0.3.0：桌面 driver（DESK-01/02）+ SAP-00 开关确认。
 - 权威文档：`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`（**待办唯一权威**：
   任务 ID + 依赖 + 验收标准 + 版本门禁）、`docs/PROGRESS.md`（已完成与决策）、
   `docs/CHANGELOG.md`（迭代变更说明）。
