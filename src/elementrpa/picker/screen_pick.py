@@ -13,6 +13,7 @@ pixels on the way out, so the rectangle matches what ``mss`` will capture at
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable
 from typing import Any
 
 from elementrpa.picker.highlight import screen_scale, to_physical_box
@@ -171,6 +172,7 @@ def pick_rect(
     *,
     timeout_s: int = DEFAULT_TIMEOUT_S,
     min_size: int = MIN_SIZE,
+    snapshot: Callable[[tuple[int, int, int, int]], None] | None = None,
 ) -> tuple[int, int, int, int] | None:
     """Hide ``root``, let the user drag a rectangle, and return it.
 
@@ -178,6 +180,9 @@ def pick_rect(
         root: Picker window (hidden while selecting, restored afterwards).
         timeout_s: Safety net; the overlay closes itself after this long.
         min_size: Smallest accepted drag, in logical pixels.
+        snapshot: Called with the rectangle while ``root`` is **still hidden**,
+            so whatever the caller captures cannot contain the picker window
+            itself (DESIGN.md §15.6). Exceptions propagate to the caller.
 
     Returns:
         ``(left, top, right, bottom)`` in **physical** pixels, or ``None`` when
@@ -188,7 +193,10 @@ def pick_rect(
         selector = ScreenSelector(root, min_size=min_size)
         root.after(timeout_s * 1000, selector.cancel)
         selector.wait_window()
-        return selector.result
+        result = selector.result
+        if result is not None and snapshot is not None:
+            snapshot(result)
+        return result
     finally:
         root.deiconify()
         root.lift()

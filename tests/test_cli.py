@@ -192,16 +192,18 @@ def _add_image_target(project: Path) -> None:
     )
 
 
-def _fake_image_driver(found: bool):
+def _fake_image_driver(found: bool, note: str | None = None):
     """Build a stand-in ``ImageDriver`` class for CLI tests."""
     from elementrpa.drivers import image as image_mod
     from elementrpa.drivers.desktop import Rect
 
     class FakeDriver:
         scale = 1.0
+        last_note: str | None = None
 
         def __init__(self, base_dir: Path) -> None:
             self.base_dir = base_dir
+            self.last_note = note
 
         def locate_first(self, target):
             if not found:
@@ -256,6 +258,38 @@ def test_img_match_exits_1_when_nothing_matches(
 
     assert result.exit_code == 1
     assert "未命中" in result.output
+
+
+def test_img_match_reports_the_hint_diagnostic_on_a_miss(
+    runner: CliRunner, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look-alike outside the grab window must be explained, not clicked."""
+    _add_image_target(project)
+    element = project / "library/image/poc/tgt_000200.yaml"
+    element.write_text(
+        element.read_text(encoding="utf-8").replace(
+            "  theme: light\n",
+            "  theme: light\n"
+            "  rect:\n"
+            "    - 86\n"
+            "    - 506\n"
+            "    - 281\n"
+            "    - 540\n",
+        ),
+        encoding="utf-8",
+    )
+    from elementrpa.drivers import image as image_mod
+
+    note = "抓取位置附近最高分 0.422（阈值 0.85）；全屏最高分 0.978 @ (917, 340, 1112, 374) 已忽略"
+    monkeypatch.setattr(
+        image_mod, "ImageDriver", _fake_image_driver(found=False, note=note)
+    )
+    result = _invoke(runner, project, "img", "match", "image/poc/图片按钮")
+
+    assert result.exit_code == 1
+    assert "全屏最高分 0.978" in result.output
+    assert "(86, 506, 281, 540)" in result.output
+    assert "hint: false" in result.output
 
 
 def test_img_match_rejects_a_non_image_target(

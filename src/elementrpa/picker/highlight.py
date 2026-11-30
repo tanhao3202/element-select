@@ -23,6 +23,9 @@ BORDER_ALPHA = 0.95
 FILL_ALPHA = 0.12
 TABLE_COLOR = "#ff9f0a"
 
+#: Colour for "this is where it was grabbed, and it did not match" (DESIGN §15.6).
+MISS_COLOR = "#ff9f0a"
+
 
 def rect_strips(
     x: int, y: int, w: int, h: int, border: int = 3

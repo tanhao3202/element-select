@@ -207,6 +207,9 @@ def browser_target(
 #: Sub-directory (next to the element YAML) that holds template PNGs.
 TEMPLATE_DIR = "tpl"
 
+#: Below this grayscale std a template is too flat to match reliably.
+FLAT_TEMPLATE_STD = 8.0
+
 #: Characters Windows forbids in a file name (plus path separators and spaces).
 _FILE_UNSAFE = re.compile(r'[\\/:*?"<>|\s]+')
 
@@ -265,11 +268,61 @@ def image_capture(
         dpi_scale=round(dpi_scale, 2),
         resolution=[int(resolution[0]), int(resolution[1])],
         theme=theme or None,
+        rect=[int(left), int(top), int(right), int(bottom)],
         note=(
             f"GUI 抓取（图片框选）· 区域 ({left}, {top}) "
             f"{right - left}×{bottom - top} @ {round(dpi_scale * 100)}%"
         ),
     )
+
+
+def grab_outline(
+    captured: list[int] | tuple[int, int, int, int] | None,
+) -> tuple[int, int, int, int] | None:
+    """Turn a stored grab rectangle into overlay ``(left, top, width, height)``.
+
+    Used to mark *where the template came from* when validation finds nothing:
+    the user asked for a box around the region they grabbed, and on a miss that
+    region is the only meaningful coordinate left (DESIGN.md §15.6).
+
+    Args:
+        captured: ``[left, top, right, bottom]`` in physical pixels, if known.
+
+    Returns:
+        ``(left, top, width, height)``, or ``None`` when the element predates
+        ``capture.rect`` or the rectangle is degenerate.
+    """
+    if not captured or len(captured) != 4:
+        return None
+    left, top, right, bottom = (int(value) for value in captured)
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    return left, top, width, height
+
+
+def template_contrast(png: bytes) -> float:
+    """Grayscale standard deviation of a captured template.
+
+    A nearly flat crop (std < :data:`FLAT_TEMPLATE_STD`) has almost no signal
+    for ``matchTemplate`` — it will happily score high on any similarly flat
+    area elsewhere on screen. The picker warns about it at grab time instead of
+    letting the user discover it during a failed validate (DESIGN.md §15.6).
+
+    Args:
+        png: PNG bytes of the cropped region.
+
+    Returns:
+        The standard deviation, or ``0.0`` when the bytes cannot be decoded.
+    """
+    import cv2
+    import numpy as np
+
+    data = np.frombuffer(png, dtype=np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return 0.0
+    return float(image.std())
 
 
 def image_target(

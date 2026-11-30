@@ -432,10 +432,22 @@ def img_match(
         driver.close()
 
     if handle is None:
+        note = driver.last_note
         if as_json:
-            typer.echo(json.dumps({"ok": False, "matched": 0}, ensure_ascii=False))
+            typer.echo(
+                json.dumps(
+                    {"ok": False, "matched": 0, "note": note}, ensure_ascii=False
+                )
+            )
         else:
             typer.secho("未命中：屏幕上没有达到阈值的匹配", fg=typer.colors.YELLOW)
+            if note:
+                typer.echo(f"  {note}")
+            if target.capture is not None and target.capture.rect:
+                typer.echo(
+                    f"  抓取位置：{tuple(target.capture.rect)}"
+                    "（元素换了位置就重新框选；确需全屏匹配可在策略里设 hint: false）"
+                )
         raise typer.Exit(code=1)
 
     if as_json:
@@ -454,9 +466,10 @@ def img_match(
         f"score={handle.score:.3f}  matched={matched}",
         fg=typer.colors.GREEN,
     )
+    area = "抓取位置附近" if handle.hinted else "全屏"
     typer.echo(
         f"  模板：{handle.template.file}（scale={handle.template.scale}）"
-        f" · 策略 #{handle.strategy_index} · 当前缩放 {driver.scale}"
+        f" · 策略 #{handle.strategy_index} · {area} · 当前缩放 {driver.scale}"
     )
     if written is not None:
         typer.echo(f"  截图：{written}")

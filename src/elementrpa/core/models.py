@@ -105,6 +105,34 @@ class Capture(BaseModel):
     dpi_scale: float | None = None
     resolution: list[int] | None = None
     theme: str | None = None
+    rect: list[int] | None = None
+
+    @model_validator(mode="after")
+    def _check_rect(self) -> Capture:
+        """Validate ``rect`` as ``[left, top, right, bottom]`` physical pixels.
+
+        The grab rectangle is the image library's only positional prior
+        (DESIGN.md §13.6): without it a weak template happily "matches" an
+        unrelated look-alike somewhere else on screen.
+
+        Raises:
+            ValueError: When ``rect`` is not four values with right > left and
+                bottom > top.
+        """
+        rect = self.rect
+        if rect is None:
+            return self
+        if len(rect) != 4:
+            raise ValueError(
+                f"capture.rect needs [left, top, right, bottom], got {len(rect)} value(s)"
+            )
+        left, top, right, bottom = rect
+        if right <= left or bottom <= top:
+            raise ValueError(
+                "capture.rect must be left < right and top < bottom, "
+                f"got {rect}"
+            )
+        return self
 
 
 class TemplateVariant(BaseModel):
@@ -138,6 +166,10 @@ class TemplatePayload(BaseModel):
         grayscale: Compare in grayscale (faster, tolerant to theme colours).
         region: ``[x1, y1, x2, y2]`` screen ratios to restrict the search.
         multi: Allow multiple hits (``expect: many`` scenarios).
+        hint: Search around ``capture.rect`` first, and **only** there
+            (DESIGN.md §13.6). Off, matching scans the whole screen — needed
+            for elements that legitimately move, but it also lets a weak
+            template match a look-alike elsewhere.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -146,6 +178,7 @@ class TemplatePayload(BaseModel):
     grayscale: bool = True
     region: list[float] | None = None
     multi: bool = False
+    hint: bool = True
 
     @model_validator(mode="after")
     def _check_region(self) -> TemplatePayload:

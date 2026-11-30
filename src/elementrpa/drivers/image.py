@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -55,6 +55,12 @@ NMS_IOU = 0.3
 
 #: Poll interval between match attempts inside :meth:`ImageDriver.locate`.
 POLL_INTERVAL_S = 0.15
+
+#: Smallest margin around ``capture.rect`` when searching near the grab point.
+HINT_MARGIN_PX = 64
+
+#: Margin as a fraction of the grabbed size (bigger elements drift further).
+HINT_MARGIN_RATIO = 0.5
 
 
 def _require_backend() -> None:
@@ -283,6 +289,44 @@ def region_rect(region: list[float] | None, screen: Rect) -> Rect:
     return Rect(left, top, right, bottom)
 
 
+def hint_rect(
+    capture_rect: list[int] | tuple[int, int, int, int] | None,
+    screen: Rect,
+    *,
+    margin_px: int = HINT_MARGIN_PX,
+    margin_ratio: float = HINT_MARGIN_RATIO,
+) -> Rect | None:
+    """Search window around the grab rectangle (``None`` when there is none).
+
+    The template was cut out at a known place, and UI elements rarely teleport.
+    Searching *only* there is what stops a low-contrast template from
+    "confidently" matching an unrelated look-alike on the other side of the
+    screen (DESIGN.md §13.6).
+
+    Args:
+        capture_rect: ``[left, top, right, bottom]`` of the grab, physical px.
+        screen: Screen rectangle reported by the capture backend.
+        margin_px: Minimum margin on every side.
+        margin_ratio: Extra margin as a fraction of the larger side.
+
+    Returns:
+        The clamped search window, or ``None`` when ``capture_rect`` is absent.
+    """
+    if not capture_rect or len(capture_rect) != 4:
+        return None
+    left, top, right, bottom = (int(value) for value in capture_rect)
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    margin = max(int(margin_px), round(max(width, height) * margin_ratio))
+    return Rect(
+        max(screen.left, left - margin),
+        max(screen.top, top - margin),
+        min(screen.right, right + margin),
+        min(screen.bottom, bottom + margin),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Hit:
     """One template match on screen."""
@@ -290,6 +334,7 @@ class Hit:
     rect: Rect
     score: float
     variant: TemplateVariant
+    hinted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +348,7 @@ class ImageHandle:
     strategy: Strategy
     strategy_index: int
     matched: int
+    hinted: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         """Serialise for ``--json`` output."""
@@ -314,6 +360,7 @@ class ImageHandle:
             "scale": self.template.scale,
             "strategy_index": self.strategy_index,
             "matched": self.matched,
+            "hinted": self.hinted,
         }
 
 
@@ -352,6 +399,10 @@ class ImageDriver:
         self._scale = scale
         self._sct: Any | None = None
         self._last_best = 0.0
+        self._last_offsite: tuple[float, Rect | None] | None = None
+        self._last_best_local = 0.0
+        #: Human-readable explanation of the last search (``None`` when clean).
+        self.last_note: str | None = None
 
     # ------------------------------------------------------------- screens
 
@@ -504,17 +555,19 @@ class ImageDriver:
                 return handle
             if time.monotonic() >= deadline:
                 seconds = (timeout_ms or DEFAULT_TIMEOUT_MS) / 1000
-                raise LocateTimeout(
-                    target.name,
-                    [
-                        (
-                            f"最高分 {self._last_best:.3f}，未达阈值"
-                            f"（缩放 {self.scale}，尝试 {attempts} 次）"
-                        ),
-                        "确认模板与当前界面一致：主题、DPI 缩放、是否被遮挡",
-                    ],
-                    seconds,
+                details = [
+                    (
+                        f"最高分 {self._last_best:.3f}，未达阈值"
+                        f"（缩放 {self.scale}，尝试 {attempts} 次）"
+                    )
+                ]
+                if self.last_note:
+                    details.append(self.last_note)
+                details.append(
+                    "确认模板与当前界面一致：主题、DPI 缩放、是否被遮挡；"
+                    "元素换了位置就重新框选（抓取位置是搜索先验）"
                 )
+                raise LocateTimeout(target.name, details, seconds)
             time.sleep(POLL_INTERVAL_S)
 
     def locate_all(self, target: Target) -> list[ImageHandle]:
@@ -585,6 +638,7 @@ class ImageDriver:
             strategy=strategy,
             strategy_index=index,
             matched=matched,
+            hinted=best.hinted,
         )
 
     def _search(
@@ -592,12 +646,21 @@ class ImageDriver:
     ) -> tuple[list[Hit], int, Strategy | None]:
         """Walk the strategy chain once and return the first strategy's hits.
 
+        When the element remembers where it was grabbed (``capture.rect``) and
+        the strategy keeps ``hint: true``, the search is confined to a window
+        around that rectangle. Matching elsewhere on speculative grounds is
+        what makes a weak template "hit" a look-alike and puts the highlight
+        over the wrong widget (DESIGN.md §13.6) — so an off-site match is
+        reported in :attr:`last_note` instead of being returned.
+
         Raises:
             ActionFailed: The target declares no ``template`` strategy, so the
                 image driver has nothing it can resolve (silently reporting
                 "0 matches" would look like a threshold problem instead).
         """
         self._last_best = 0.0
+        self._last_offsite = None
+        self.last_note = None
         screen = self.screen()
         saw_template = False
         for index, strategy in enumerate(target.strategies):
@@ -605,14 +668,15 @@ class ImageDriver:
                 continue
             saw_template = True
             payload = strategy.template_payload
-            area = region_rect(payload.region, screen)
-            frame = self.grab(area)
-            for variant in pick_variants(payload.templates, self.scale):
-                hits = self._match(
-                    frame, area, variant, payload, strategy, target
-                )
-                if hits:
-                    return hits, index, strategy
+            full = region_rect(payload.region, screen)
+            area = self._search_area(payload, target, screen)
+            hits = self._scan(area, payload, strategy, target)
+            if hits:
+                if area != full:
+                    hits = [replace(hit, hinted=True) for hit in hits]
+                return hits, index, strategy
+            if area != full:
+                self._probe_offsite(full, area, payload, strategy, target)
         if not saw_template:
             engines = ", ".join(item.engine.value for item in target.strategies)
             raise ActionFailed(
@@ -620,6 +684,108 @@ class ImageDriver:
                 "  → 图片库元素的第一条策略应为 engine: template + templates 列表"
             )
         return [], -1, None
+
+    def _scan(
+        self,
+        area: Rect,
+        payload: TemplatePayload,
+        strategy: Strategy,
+        target: Target,
+    ) -> list[Hit]:
+        """First variant that matches inside ``area`` (empty list on a miss)."""
+        frame = self.grab(area)
+        for variant in pick_variants(payload.templates, self.scale):
+            hits = self._match(frame, area, variant, payload, strategy, target)
+            if hits:
+                return hits
+        return []
+
+    def _search_area(
+        self, payload: TemplatePayload, target: Target, screen: Rect
+    ) -> Rect:
+        """Where to look: the grab window when known, else the full region.
+
+        ``multi`` (``expect: many``) always scans the whole region — counting
+        occurrences only near the grab would answer a different question.
+        """
+        full = region_rect(payload.region, screen)
+        if payload.multi or not payload.hint:
+            return full
+        capture = target.capture
+        hint = hint_rect(capture.rect if capture is not None else None, screen)
+        if hint is None:
+            return full
+        return hint if hint.width < full.width or hint.height < full.height else full
+
+    def _probe_offsite(
+        self,
+        full: Rect,
+        area: Rect,
+        payload: TemplatePayload,
+        strategy: Strategy,
+        target: Target,
+    ) -> None:
+        """Record what the rest of the screen would have matched.
+
+        Runs only after the grab window missed, purely so the failure message
+        can tell "nothing there" from "a look-alike elsewhere". The result is
+        never returned as a hit.
+        """
+        self._last_best_local = self._last_best
+        best, rect = 0.0, None
+        frame = self.grab(full)
+        for variant in pick_variants(payload.templates, self.scale):
+            path = self._template_path(variant.file)
+            template = self._read_image(path, payload.grayscale, target)
+            if (
+                template.shape[0] > frame.shape[0]
+                or template.shape[1] > frame.shape[1]
+            ):
+                continue
+            score, box = self._peek(frame, full, template, payload)
+            if score > best:
+                best, rect = score, box
+        self._last_offsite = (best, rect)
+        if best > 0 and rect is not None:
+            threshold = self._threshold(payload.templates[0], strategy)
+            verdict = "已忽略" if best >= threshold else "也未达阈值"
+            self.last_note = (
+                f"抓取位置附近最高分 {self._last_best_local:.3f}（阈值 {threshold:.2f}）；"
+                f"全屏最高分 {best:.3f} @ {rect.as_tuple()} {verdict}"
+                " —— 疑似同款外观，已拒绝以免点错控件（hint: false 可全屏匹配）"
+            )
+
+    def _peek(
+        self,
+        frame: Any,
+        area: Rect,
+        template: Any,
+        payload: TemplatePayload,
+    ) -> tuple[float, Rect | None]:
+        """Best score of ``template`` in ``frame`` without threshold filtering."""
+        import cv2
+        import numpy as np
+
+        image = frame
+        if payload.grayscale:
+            image = cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
+        else:
+            image = cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
+        scores = cv2.matchTemplate(image, template, cv2.TM_CCOEFF_NORMED)
+        scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        if not scores.size:
+            return 0.0, None
+        y, x = np.unravel_index(int(scores.argmax()), scores.shape)
+        height, width = template.shape[:2]
+        return (
+            float(scores[y, x]),
+            Rect(
+                area.left + int(x),
+                area.top + int(y),
+                area.left + int(x) + int(width),
+                area.top + int(y) + int(height),
+            ),
+        )
 
     def _match(
         self,

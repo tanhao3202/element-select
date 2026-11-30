@@ -1,0 +1,29 @@
+id: tgt_000015
+name: 图片元素-195x34
+kind: image
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  captured_at: '2026-11-30T13:22:19.405831'
+  note: GUI 抓取（图片框选）· 区域 (86, 506) 195×34 @ 100%
+  dpi_scale: 1.0
+  resolution:
+    - 1920
+    - 1080
+  theme: light
+  rect:
+    - 86
+    - 506
+    - 281
+    - 540
+params: []
+strategies:
+  - engine: template
+    value:
+      templates:
+        - file: tpl/图片元素-195x34_100.png
+          scale: 1.0
+      grayscale: true
+      multi: false

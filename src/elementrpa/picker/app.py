@@ -32,17 +32,20 @@ from elementrpa.core.render import (
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
 from elementrpa.picker.grab import (
+    FLAT_TEMPLATE_STD,
     TEMPLATE_DIR,
     append_variant,
     browser_target,
     desktop_target,
+    grab_outline,
     group_kind_error,
     image_target,
     suggest_desktop_name,
     suggest_image_name,
+    template_contrast,
     template_filename,
 )
-from elementrpa.picker.highlight import ScreenHighlighter
+from elementrpa.picker.highlight import MISS_COLOR, ScreenHighlighter
 from elementrpa.picker.screen_pick import pick_rect
 from elementrpa.picker.state import PickerState
 
@@ -67,6 +70,9 @@ STATUS_COLORS = {
 
 # How long the page highlight stays visible after a verify action.
 HIGHLIGHT_MS = 2000
+
+#: Let the desktop repaint after the overlay is destroyed (框选后的截图时机).
+SNAPSHOT_SETTLE_S = 0.08
 
 
 class ElementPickerApp:
@@ -781,6 +787,12 @@ class ElementPickerApp:
     def _draft_target(self) -> Target:
         """Build a target from the current edit widgets (not yet saved).
 
+        Everything the editor does not touch is carried over from the stored
+        target — ``capture`` (image grab rectangle), ``app`` (desktop window
+        selector), ``context``, ``sap``. Rebuilding from widgets alone used to
+        drop them, which silently disabled desktop verification (no window
+        selector) and the image grab-locality search (no rectangle).
+
         Returns:
             A validated ``Target`` reflecting the on-screen edits.
 
@@ -789,11 +801,10 @@ class ElementPickerApp:
         """
         if self._current_target is None:
             raise ValueError("未选择元素")
-        return Target.model_validate(
+        data = self._current_target.model_dump(mode="json", exclude_none=True)
+        data.update(
             {
-                "id": self._current_target.id,
                 "name": self.name_var.get().strip() or self._current_target.name,
-                "kind": self._current_target.kind.value,
                 "expect": self.expect_var.get(),
                 "tags": _split_csv(self.tags_var.get()),
                 "aliases": _split_csv(self.aliases_var.get()),
@@ -801,6 +812,7 @@ class ElementPickerApp:
                 "strategies": self._draft_strategies,
             }
         )
+        return Target.model_validate(data)
 
     def _render_strategies(self) -> None:
         """Redraw the strategy table from ``_draft_strategies``."""
@@ -1117,20 +1129,28 @@ class ElementPickerApp:
     def _validate_image(
         self, target: Target, params: dict[str, str], started: float
     ) -> None:
-        """Verify an image element: match on screen, then flash the match.
+        """Verify an image element: match on screen, then show *where* it landed.
 
-        Mirrors :meth:`_validate_desktop`: the rectangle is in physical pixels,
-        so the overlay converts it to logical coordinates (DESIGN.md §10.4).
+        On a hit the box is red at the matched rectangle; on a miss an orange
+        outline marks the region the template was grabbed from, so "not found"
+        is still anchored to something the user recognises instead of being an
+        invisible failure. Rectangles are physical pixels, so the overlay
+        converts them to logical coordinates (DESIGN.md §10.4, §15.6).
         """
         from elementrpa.drivers.image import ImageDriver
 
         if self.library is None:  # pragma: no cover - guarded by the caller
             return
+        captured: list[int] | None = None
+        note: str | None = None
         try:
             rendered = render_target(target, params)
+            if rendered.capture is not None:
+                captured = rendered.capture.rect
             folder = self.library.path_of(rendered).parent
             with ImageDriver(folder) as driver:
                 handle = driver.locate_first(rendered)
+                note = driver.last_note
         except ElementRPAError as exc:
             self._set_status(f"验证失败：{type(exc).__name__}", "error")
             messagebox.showerror("验证失败", str(exc), parent=self.root)
@@ -1138,8 +1158,12 @@ class ElementPickerApp:
 
         elapsed = round((time.perf_counter() - started) * 1000)
         if handle is None:
+            self._show_grab_outline(captured)
+            message = "验证失败：抓取位置没有达到阈值的匹配"
+            if note:
+                message = f"{message} · {note}"
             self._set_status(
-                "验证失败：屏幕上没有达到阈值的匹配（检查缩放 / 主题 / 是否被遮挡）",
+                message + "（橙色框 = 抓取时的位置，可重新框选或核对 hint）",
                 "error",
             )
             return
@@ -1150,7 +1174,8 @@ class ElementPickerApp:
                 rect.left, rect.top, rect.width, rect.height, physical=True
             )
 
-        hit = f"命中策略 #{handle.strategy_index} (template)"
+        area = "抓取位置附近" if handle.hinted else "全屏"
+        hit = f"命中策略 #{handle.strategy_index} (template · {area})"
         detail = (
             f"匹配 {handle.matched} 个 · score {handle.score:.3f} · "
             f"{handle.template.file} · {hit} · {elapsed}ms"
@@ -1159,6 +1184,23 @@ class ElementPickerApp:
             self._set_status(f"验证通过：{detail}", "ok")
         else:
             self._set_status(f"歧义警告：{detail}（expect: one）", "warn")
+
+    def _show_grab_outline(self, captured: list[int] | None) -> None:
+        """Outline the grab rectangle in orange (the miss-state anchor)."""
+        box = grab_outline(captured)
+        if box is None:
+            return
+        left, top, width, height = box
+        self.highlighter.highlight(
+            left,
+            top,
+            width,
+            height,
+            physical=True,
+            color=MISS_COLOR,
+            fill=False,
+            border=2,
+        )
 
     def _save_yaml(self) -> None:
         """Validate the YAML tab content and write it back to disk."""
@@ -1568,8 +1610,9 @@ class ElementPickerApp:
 
         The picker hides itself, the user drags a rectangle, and the cropped
         PNG becomes ``tpl/<name>_<scale>.png`` next to the element YAML. Scale,
-        resolution and theme are recorded so a later mismatch is diagnosable
-        (DESIGN.md §15).
+        resolution, theme **and the rectangle itself** are recorded so a later
+        mismatch is diagnosable and the locate step can search near the grab
+        (DESIGN.md §15, §13.6).
         """
         if self.library is None:
             return
@@ -1577,8 +1620,24 @@ class ElementPickerApp:
         self._set_status("图片抓取：拖拽框选区域（Esc 取消）", "idle")
         self.root.update_idletasks()
 
+        # Captured in the hidden window state: an overlay destroyed a moment ago
+        # still needs a repaint, and a re-shown picker could end up in the shot.
+        shot: dict[str, Any] = {}
+
+        def snapshot(rect: tuple[int, int, int, int]) -> None:
+            from elementrpa.drivers.desktop import Rect
+            from elementrpa.drivers.image import ImageDriver
+
+            time.sleep(SNAPSHOT_SETTLE_S)
+            with ImageDriver(".") as shotter:
+                shot["png"] = shotter.png_bytes(Rect(*rect))
+                shot["resolution"] = (
+                    shotter.screen().width,
+                    shotter.screen().height,
+                )
+
         try:
-            rect = pick_rect(self.root)
+            rect = pick_rect(self.root, snapshot=snapshot)
         except Exception as exc:  # noqa: BLE001 - surfaced to the user
             self._set_status("图片抓取不可用", "error")
             messagebox.showerror("图片抓取失败", str(exc), parent=self.root)
@@ -1588,33 +1647,30 @@ class ElementPickerApp:
             self._set_status("图片抓取已取消（未框选区域）", "idle")
             return
 
-        self._finish_image_grab(rect)
+        if "png" not in shot:
+            messagebox.showerror(
+                "截图失败",
+                "没有拿到截图：框选结束后截屏失败（会话可能已锁屏或远程桌面断开）\n"
+                "  → 解锁屏幕后重新框选",
+                parent=self.root,
+            )
+            self._set_status("截图失败", "error")
+            return
 
-    def _finish_image_grab(self, rect: tuple[int, int, int, int]) -> None:
-        """Crop the rectangle, then name and file it as an image target."""
-        from elementrpa.drivers.image import ImageDriver, system_scale
+        self._finish_image_grab(rect, shot["png"], shot["resolution"])
+
+    def _finish_image_grab(
+        self,
+        rect: tuple[int, int, int, int],
+        png: bytes,
+        resolution: tuple[int, int],
+    ) -> None:
+        """Name and file an already-cropped template as an image target."""
+        from elementrpa.drivers.image import system_scale
 
         left, top, right, bottom = rect
         width, height = right - left, bottom - top
         scale = system_scale()
-
-        self._set_status(f"已框选 {width}×{height}，正在截图…", "idle")
-        self.root.update_idletasks()
-
-        try:
-            from elementrpa.drivers.desktop import Rect
-
-            with ImageDriver(".") as shotter:
-                png = shotter.png_bytes(Rect(left, top, right, bottom))
-                resolution = (shotter.screen().width, shotter.screen().height)
-        except ElementRPAError as exc:
-            messagebox.showerror("截图失败", str(exc), parent=self.root)
-            self._set_status("截图失败", "error")
-            return
-        except Exception as exc:  # noqa: BLE001 - missing backend, no display
-            messagebox.showerror("截图失败", str(exc), parent=self.root)
-            self._set_status("截图失败", "error")
-            return
 
         group = self._suggest_image_group()
         name = suggest_image_name(width, height)
@@ -1629,6 +1685,7 @@ class ElementPickerApp:
             default_group=group,
             default_name=name,
             existing=existing,
+            contrast=template_contrast(png),
         )
         self.root.wait_window(dialog)
         if dialog.result is None:
@@ -2345,6 +2402,7 @@ class ImageGrabDialog(tk.Toplevel):
         default_group: str,
         default_name: str,
         existing: Target | None,
+        contrast: float | None = None,
     ) -> None:
         super().__init__(parent)
         self.title("抓取图片 — 确认模板")
@@ -2377,6 +2435,17 @@ class ImageGrabDialog(tk.Toplevel):
             text=f"{width} × {height} px · 缩放 {round(scale * 100)}%",
             font=FONT_UI,
         ).pack(anchor="w", pady=(6, 0))
+        if contrast is not None:
+            flat = contrast < FLAT_TEMPLATE_STD
+            ttk.Label(
+                preview,
+                text=(
+                    f"对比度 std={contrast:.1f}"
+                    + ("（近乎纯色，容易误匹配）" if flat else "")
+                ),
+                font=FONT_SMALL,
+                foreground="#c0392b" if flat else "#57606a",
+            ).pack(anchor="w", pady=(2, 0))
 
         form = ttk.Frame(body)
         form.pack(side="left", fill="both", expand=True)
