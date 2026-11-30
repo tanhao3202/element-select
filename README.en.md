@@ -36,7 +36,10 @@ drivers are on the roadmap.
   The `template` engine picks template variants by display scale and supports
   `grayscale` / relative `region` / `multi`; `elementrpa img match <ref>` returns
   `rect` / `score` / the winning template (exit code 1 when nothing matches).
-  `rpa.count(image_target)` works; click-type actions land with IMG-02
+  `rpa.count` / `rpa.click` work on image targets (clicks the rectangle centre,
+  physical→logical coordinate conversion). **Cross-library fallback**: append
+  `engine: image, ref: tgt_xxx` to a browser/desktop chain and it degrades to
+  pixels once every semantic engine timed out (`Strategy.timeout`, default 2000ms)
 
 ## Quick start
 

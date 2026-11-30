@@ -938,7 +938,8 @@ attach(title="影刀", restore=True)  -> rect 52,52,1492,964；dump 65 控件 / 
 
 | 方法 | `browser` | `desktop` | `image` |
 |------|-----------|-----------|---------|
-| `click` / `input` / `read` | CDP 驱动 | UIA 驱动 | 抛 `UnsupportedAction`（IMG-02 补动作） |
+| `click` | CDP 驱动 | UIA 驱动 | `ImageDriver.click`（点 rect 中心，IMG-02） |
+| `input` / `read` | CDP 驱动 | UIA 驱动 | 抛 `UnsupportedAction`（像素无读写语义） |
 | `count` | locate 后回报匹配数 | `DesktopDriver.count` | `ImageDriver.count`（IMG-01） |
 | `wait` / `assert_that` / `query` / `screenshot` / `scroll` | CDP 驱动 | 抛 `UnsupportedAction` | 抛 `UnsupportedAction` |
 
@@ -1107,3 +1108,66 @@ target.strategies（按序）
 - **半透明覆盖层**：抓到的像素被叠加色，分数下降；属"照片式定位"的固有局限。
 - **不做模板旋转/透视**：RPA 场景几乎不出现，投入产出比极低。
 - **仅当前桌面**：锁屏、切换虚拟桌面、远程会话最小化时抓屏为空。
+
+## 14. 图片动作与跨库兜底（IMG-02）
+
+图片库有两种用途：**自己作为目标被点击**（`kind: image` 的元素直接 `click`），以及
+**给浏览器 / 桌面元素当最后一道兜底**（策略链末尾 `engine: image, ref: tgt_xxx`）。
+两者共用同一个点击原语，区别只在 rect 从哪来。
+
+### 14.1 策略链末尾的 `image` 引擎
+
+```yaml
+# library/browser/.../tgt_000031.yaml —— 语义定位全失败时用截图兜底
+kind: browser
+strategies:
+  - engine: css
+    value: "#submit-btn"
+  - engine: role
+    value: button
+  - engine: image          # 必须在最后
+    ref: tgt_000042        # 指向图片库里的目标
+    timeout: 2000          # 独立预算（毫秒），默认 2000
+```
+
+规则：
+
+| 规则 | 原因 |
+|------|------|
+| `image` 策略**只能出现在链尾**（`Target` 加载时校验，`audit` 复查） | 图片兜底是"最后一道"；放中间会让语义定位失去意义，也让耗时不可预测 |
+| 只在**前序引擎全部超时**后触发（捕获 `LocateTimeout`） | 语义定位先失败、兜底才补位；正常路径零额外开销 |
+| **独立超时**（`Strategy.timeout`，默认 2000ms） | 共享预算会出现"一次失败等两轮超时"，流程体感极差 |
+| 命中后 `ActionResult.engine = "image"`、`strategy_index` = 该策略在链中的下标 | 报告与日志要能看出"这次是靠像素兜住的" |
+| 只对 `click` / `count` 生效 | `read` / `input` 需要语义，像素给不了 |
+
+### 14.2 点击原语与 DPI 换算
+
+```
+image rect（物理像素，mss/UIA 坐标系）
+  → 中心点 (cx, cy)
+  → physical_to_input(cx, cy, scale=system_scale())   # 物理 → 逻辑
+  → SendInput(MOVE_ABSOLUTE) + LEFTDOWN/LEFTUP
+```
+
+- **为什么换算**：本进程是 DPI-unaware，`SetCursorPos` / `SendInput` 的绝对坐标按
+  **逻辑像素**解释；而 mss 与 UIA 给的是**物理像素**。125% 缩放下不换算会点偏 1/4。
+- **为什么不改成 DPI-aware**：那会连带改变 Tk 的缩放语义与选择器里已实现的高亮换算
+  （§10.4），属于全局改动；换算只在点击处做，影响面最小。
+- **换算公式**：`input = round(physical / scale)`；`scale=1.0` 时是恒等映射
+  （`test_physical_to_input_*` 锁定 1.0 / 1.25 / 1.5 三种情形）。
+- **混合 DPI 多屏**：用系统缩放近似，跨屏拖动的极端场景可能偏；属已知限制。
+
+### 14.3 错误与提示
+
+| 情况 | 异常 | 消息要点 |
+|------|------|----------|
+| 链尾 `image` 策略的 `ref` 指向不存在的元素 | `TargetNotFound` | 引用 id + 「先抓图入库，或修正 ref」 |
+| 兜底也超时 | `LocateTimeout` | 报主链失败原因 **+** 兜底最高分，「语义定位与像素定位都没找到」 |
+| 非 Windows 上点图片元素 | `ImageUnavailable` | 图片定位本身跨平台，但**点击**只有 Win32 实现 |
+
+### 14.4 已知限制
+
+- **兜底只补"位置"，不补"语义"**：点到的是矩形中心，若控件被动画/遮挡改变形状，仍会点偏。
+- **`expect: many` 的兜底**：只能拿第一个命中，集合语义无法从像素推断。
+- **兜底失败不重试主链**：主链已经等过一整轮超时，再来一次只会让流程更慢。
+

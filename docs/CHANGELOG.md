@@ -1,5 +1,62 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 图片动作与跨库兜底（IMG-02）
+
+**范围**：`IMG-02` —— 图片元素可 `click`（点 rect 中心）；浏览器/桌面元素链尾的
+`engine: image, ref: tgt_xxx` 在语义定位全部超时后降级为像素定位；`Strategy.timeout`
+给兜底独立预算；物理→逻辑坐标换算。版本号不变，跟随 v0.3.0 发布。
+
+**验证**：`test_image_fallback.py` 17 项；全量 **168 passed / 35 skipped / 30 deselected**；
+`ruff` 0 告警。真机：主策略必失败的桌面元素 `rpa.click()` → `engine="image"`、
+`strategy_index=1`、warning 提示兜底；纯图片点击后 UIA 读回 `has_keyboard_focus()==True`。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | `ImageDriver.click()`：定位后点 rect 中心，返回 `ActionResult` | 新功能 | 否 |
+| B | `Rect.center` 属性（物理像素中心点） | 新增 API | 否 |
+| C | `click_physical()`：Win32 `SetCursorPos` + `mouse_event` 单击 | 新增 API | 否 |
+| D | `physical_to_input()`：物理→逻辑坐标换算（纯函数，100/125/150% 有测试） | 新增 API | 否 |
+| E | 门面：图片目标 `click` 路由到图片驱动；`input` / `read` 仍抛 `UnsupportedAction` | 新功能 | 否 |
+| F | 门面：浏览器/桌面 `click` 在 `LocateTimeout` 后按链尾 `image` 策略兜底，`strategy_index` 报兜底位置 | 新功能 | 否 |
+| G | 门面：`count` 同链路兜底（含桌面 `count` 返回 0 时的补位） | 新功能 | 否 |
+| H | `Strategy.timeout`：兜底独立预算，默认 2000ms（`DEFAULT_FALLBACK_TIMEOUT_MS`） | 契约扩展 | 否 |
+| I | `Target` 加载校验：`image` 策略**必须在链尾**；`lib audit` 复查 | 契约收紧 | **是**（越位 YAML 现在会拒收） |
+| J | 抓屏防呆加短重试（3 次 / 50ms），避免窗口切换瞬间 `GetForegroundWindow()==0` 误判 | 修复 | 否 |
+| K | 图片样本补第二个同缩放变体（图标态 / 纯文字态） | 数据 | 否 |
+
+### 2. 行为说明
+
+- **兜底只在最后一道**：主链全部引擎超时（`LocateTimeout`）才触发；桌面 `count` 返回 0
+  时也补一次（它按约定不抛异常）。命中后 `engine="image"` + `strategy_index` 指向兜底，
+  `warnings` 写明用了哪个图片元素。
+- **独立超时**：`strategy.timeout`（默认 2000ms）只给兜底用，不与主链共享预算——
+  否则一次失败要等两轮主链超时，流程体感极差。
+- **点击坐标**：图片 rect 是物理像素，本进程 DPI-unaware，注入前除以 `system_scale()`
+  换算成逻辑像素；`scale=1.0` 时是恒等映射。
+- **动作边界**：图片目标 `input` / `read` 抛 `UnsupportedAction`（像素没有读写语义）；
+  兜底 click 只支持左键单击，`double=True` / 右键直接报错。
+- **校验前移**：`image` 策略越位现在在 `Target` 校验阶段就报错（YAML 拒收），
+  避免"后面那个引擎永远不会赢"的静默错误。
+- **样本变体**：影刀搜索框在「带放大镜图标」与「纯文字」两种外观间切换过，样本因此存了两个
+  同缩放变体；实测旧变体失效时自动落到新变体（`score=0.937`）。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/drivers/image.py` | 新增 `click` / `click_physical` / `physical_to_input` / `_wait_for_desktop` 与 `DEFAULT_FALLBACK_TIMEOUT_MS` |
+| `src/elementrpa/drivers/desktop.py` | `Rect.center` |
+| `src/elementrpa/core/models.py` | `Strategy.timeout`；`Target` 校验 `image` 必须在链尾 |
+| `src/elementrpa/actions/api.py` | 图片 click 路由；`_image_fallback` / `_click_by_image` / `_count_by_image`；浏览器/桌面兜底接线 |
+| `src/elementrpa/library/library.py` | `audit()` 增加「image 策略不在链尾」 |
+| `tests/test_image_fallback.py` | **新增** 17 项（坐标换算 4 + 点击 3 + 契约 2 + 兜底 8） |
+| `tests/test_facade_image.py` | `click` 由「被拒」改为「路由到图片驱动」；补 `FakeImageDriver.click` |
+| `tests/test_facade_desktop.py` | 原「图片 click 被拒」改为「图片 read 被拒」 |
+| `library/image/poc/tgt_000014.yaml` + `tpl/搜索指令_100_b.png` | 第二个同缩放变体 |
+| `docs/DESIGN.md` | 新增 §14（链条规则、点击原语与 DPI 换算、错误表、限制）；§11.7 动作矩阵 |
+
 ## 未发布 · 2026-11-30 — 图片定位（IMG-01）
 
 **范围**：`IMG-01` 图片定位 —— 新增 `image` driver（`mss` 抓屏 + OpenCV 模板匹配 + NMS）

@@ -14,28 +14,37 @@
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
 - 版本：git `master`，已发布 `v0.1.0`、`v0.2.0`、`v0.2.1`；origin 为 Gitee。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
-- 当前 **v0.2.1 + DESK-01/02/03 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
+- 当前 **v0.2.1 + DESK-01~04 + IMG-01/02 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
   （CLI / 导入导出 + id 重映射 / 抓取截图 / URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 /
   多标签 iframe）；v0.2.1 = UX-02~05 + `__version__` 动态化 + CI；DESK-01 = 桌面 UIA 只读 dump；
   DESK-02 = 5 个 UIA 引擎 + locate/count/read/click/input + **`RPA` 按 kind 路由** + 最小化语义；
   DESK-03 = 桌面抓取（倒计时点选 → Win32 定窗 → rect 最小面积取控件 → 候选 → 入库）；
-  UX-01 = 抓取设参数。**171 项测试**（114 passed / 44 skipped / 13 deselected），ruff 0。
-  **P4 已全部完成。**
+  DESK-04 = 桌面验证高亮（穿透/不抢焦点/DPI）；IMG-01 = 图片定位（`template` 引擎 + mss 抓屏 +
+  OpenCV 匹配 + NMS + `img match` CLI）；IMG-02 = 图片 click + 链尾跨库兜底（`Strategy.timeout`
+  独立预算 + 物理→逻辑坐标换算）；UX-01 = 抓取设参数。
+  **233 项测试**（168 passed / 35 skipped / 30 deselected），ruff 0。**P4 已全部完成。**
 - 环境：`.venv` = CPython **3.13.13**（`.python-version` 写 3.13）；**系统 `UV_PYTHON` 已删**；
   `UV_INDEX_URL`=阿里云 → 所有 uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管
   CI，PROD-05 仅「配置就绪」。
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
-- 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01 / 02 / 03 ✅**，下一步 DESK-04（桌面验证高亮）
-  或 IMG-01（图片定位，与桌面零耦合）。首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
+- 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01~04 ✅ + IMG-01/02 ✅**，下一步 IMG-03（框选抓图）
+  / RUN-01（流程执行器）。首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
   （`tgt_000012`，影刀左侧指令搜索框），count/read/input/click 真机闭环。
-  **注意**：本会话注入点击无效（`mouse_event` / `SendInput` 都观测不到），倒计时点选需真人验证。
+  **注意**：注入点击**是有效的**（IMG-02 实测：点图片元素后 UIA 焦点落在输入框）；
+  旧记录「`mouse_event` 观测不到」的结论作废——`GetAsyncKeyState` 不是可靠观测手段。
   影刀实测：**WPF 非 Electron**，设计器 252 控件 / 1128ms；`IconStudioButton` 一个 id 挂 **5 个**控件；
   `ElementFromPoint` 会被覆盖层欺骗（返回 `TaskBarView`）；最小化 `restore=True` 后 65 控件 / 345ms。
 - 桌面抓取实现要点：窗口用 Win32 `WindowFromPoint`+`GetAncestor(GA_ROOT)`，控件用
   `_nodes_at`（rect 包含点 + 面积最小 + 更深优先）；候选顺序 id → id+类型 → name → 类型+类名 → path，
   匹配数就地计数、唯一才自动勾选；`picker/grab.py` 纯函数组装 YAML，`picker/desk_pick.py` 负责倒计时取点。
-- 门面约定：`click/input/read/count` 接收 browser + desktop；`wait/assert_that/query/screenshot/scroll`
-  仅浏览器，桌面目标抛 `UnsupportedAction`；桌面驱动按 `app` 选择器缓存复用。
+- 门面约定：`click/input/read/count` 接收 browser + desktop；图片目标支持 `count` / `click`
+  （`input/read` 抛 `UnsupportedAction`）；链尾 `image` 策略是跨库兜底（只对 click/count 生效）；`wait/assert_that/query/screenshot/scroll`
+  仅浏览器；桌面驱动按 `app` 选择器缓存复用，图片驱动按元素所在分组目录缓存。
+- 图片实现要点：`template` 引擎（库内匹配，value 带 templates/grayscale/region/multi）与 `image`
+  引擎（跨库引用 ref）**语义分离**；模板按 `scale` 挑变体（不缩放模板）；坐标一律物理像素；
+  抓屏前判 `GetForegroundWindow()==0`（锁屏会返回全黑帧，黑模板与黑屏满分假命中）。
+- 工具坑：bash heredoc 写 Python 源码会把 `\n` 变成 `/n`，且可能重复追加 → 多行源码一律用
+  Write 工具；`uv add` 必须 `env -u UV_INDEX_URL`（否则 uv.lock 写阿里云地址）。
 - 日志：`memory/2026-11-30.md`（最新）、`memory/2026-11-29.md`。

@@ -31,7 +31,9 @@
 - **图片定位**（v0.4.0）：`mss` 抓屏 + OpenCV 模板匹配 + NMS 去重；`template` 引擎按
   DPI 缩放挑模板变体，支持 `grayscale` / `region` 相对区域 / `multi` 多命中；
   `elementrpa img match image/poc/指令搜索框` 返回 `rect` / `score` / 命中模板（未命中退出码 1）。
-  门面 `rpa.count(图片元素)` 可用；点击等动作随 IMG-02 补齐
+  门面 `rpa.count` / `rpa.click` 均可用于图片元素（点 rect 中心，物理→逻辑坐标换算）。
+  **跨库兜底**：浏览器 / 桌面元素链尾写 `engine: image, ref: tgt_xxx`，语义定位全部超时后
+  自动降级为像素定位（`Strategy.timeout` 独立预算，默认 2000ms）
 
 ## 快速开始
 
