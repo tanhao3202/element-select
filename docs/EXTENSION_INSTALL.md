@@ -1,4 +1,26 @@
-# 手动安装浏览器扩展（PoC 版）
+# 安装浏览器扩展（路径 B）
+
+> 扩展目录：`poc/browser_ext/`（PROD-03 会迁移到 `extension/`）。装一次即可，Chrome 重启后仍在。
+
+## 0. 两条起桥方式（二选一）
+
+```bash
+# A. 让驱动自启（推荐）：browser="extension" 时驱动自己绑 8765 端口并等扩展轮询
+python -c "from elementrpa import RPA; RPA(browser='extension')"
+
+# B. 手动起桥（多脚本共用，或要反复排查"连不上"）
+elementrpa bridge serve          # 默认 8765 / dev-poc
+elementrpa bridge info           # 退出码 0 = 桥 + 扩展都在线
+```
+
+驱动不再需要 `poc/browser_ext/serve.py`；那份脚本是 PoC 时代的参考实现，两者端口/令牌一致，
+但**不要同时起**（端口会冲突，驱动会报"端口被占用"）。
+
+> 升级到扩展 0.3.0 后权限从 `127.0.0.1` 扩到 `http(s)://*/*`，Chrome 会要求重新授权：
+> `chrome://extensions` → 找到 elementRPA bridge → 点「重新启用」并确认。
+
+## 1. 原 PoC 流程（仍然可用，用于对照）
+
 
 > 适用：`poc/browser_ext/`。装一次即可，Chrome 重启后仍在（已解压扩展会被记住）。
 
@@ -17,7 +39,7 @@ python poc/browser_ext/serve.py
 2. 右上角打开 **开发者模式**
 3. 点 **加载已解压的扩展程序**
 4. 选目录：`<项目根>\poc\browser_ext`（选到含 `manifest.json` 的这一层）
-5. 列表里出现 **elementRPA bridge (PoC)** 即成功
+5. 列表里出现 **elementRPA bridge**（0.3.0）即成功；旧版显示 `(PoC)`，需删掉重装
 
 > 品牌版 Chrome 允许**手动**加载；它禁止的只是命令行 `--load-extension`（DESIGN §18.5）。
 

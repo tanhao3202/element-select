@@ -1792,3 +1792,34 @@ RPA(project, browser="auto" | "cdp" | "extension")
 `ActionResult` 增加可选字段 `transport: "cdp" | "extension"`（默认 `"cdp"`，向后兼容），
 `StepResult` / 报告 JSON / HTML 同步显示。理由：同一份流程在两条通道上跑出的失败原因不同，
 排障时第一句要问的就是"这次走的哪条通道"。
+
+### 19.11 实现落点（PROD-01，2026-11-30）
+
+| 部件 | 位置 | 说明 |
+|------|------|------|
+| 生产桥 | `src/elementrpa/extension/bridge.py` | 协议超集：`/poll` `/result` `/page/*` + **`/info`** + **`/command`**；`/command` 是驱动与扩展之间的唯一入口（PoC 是同进程 `enqueue()`，进程外必须走 HTTP） |
+| HTTP 客户端 | `src/elementrpa/extension/client.py` | 只管传输：URL/token/超时/错误映射；PROD-02 换成 Native Messaging 客户端时只替换这一个类 |
+| 驱动 | `src/elementrpa/drivers/extension.py` | `ExtensionBrowserDriver` + `ExtensionHandle`；12 个公共方法、能力拒收表、`transport="extension"` |
+| 门面 | `actions/api.py` | `RPA(browser="auto"\|"cdp"\|"extension")` + `rpa.transport` |
+| CLI | `elementrpa bridge serve / bridge info` | 起桥（多脚本共用）与探活；驱动自启时不需手动起 |
+| 扩展 | `poc/browser_ext/`（PROD-03 迁 `extension/`） | 见下 |
+
+**桥的归属**：`browser="extension"` 会在端口空闲时**自启**一个进程内桥并把端口绑定到自己（多一个进程都不需要）；
+端口已被占用则报错提示先停掉旧桥。`auto` 只做只读探测（`/info`），不产生副作用。
+
+**扩展侧为接入驱动做的三处改动**（§19.2 的实现前提）：
+
+1. `use_tab` 命令 + SW 侧 `pinnedTabId`：驱动固定目标标签页，`list_tabs` 增加 `active` 字段；
+2. `targetTab()` 不再只认 `http://127.0.0.1/*`，改成任意 `http/https/file` 页面（原来只服务 PoC 测试页）；
+3. 内容脚本的选取改成"驱动给 index"，歧义判定上移到驱动——DOM 层不知道 `expect: one/many`，
+   否则同一份库在两条通道上对"多命中"的处理会不一致。不传 `index` 时保留 PoC 旧行为（多命中报歧义）。
+
+**实现期确认的两个取舍**（原 §19.3/§19.9 已定，此处记录理由）：
+
+- `goto` 不加 `navigate`：`open_tab` + 固定新 tab 已能覆盖"打开页面再操作"，
+  同 tab 跳转等 PROD-02 换传输层时一起做，避免 v1 引入第二个未验证路径；
+- `assert_that(visible)` 用 `find` 的 `getClientRects().length > 0` 近似：与 CDP `is_visible`
+  的差异只出现在"有盒子但被遮挡/透明"的极端情况，报告里按通道区分，可接受。
+
+**已知边界**：`file://` 页面需要用户在 `chrome://extensions` 打开"允许访问文件网址"；
+iframe、集合、文本断言、元素截图、抓取器一律 `UnsupportedAction` 并附替代做法（§19.3）。

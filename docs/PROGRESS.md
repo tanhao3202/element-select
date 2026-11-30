@@ -108,6 +108,11 @@
 | 2026-11-30 | 探测顺序 `auto` = **CDP 优先，再扩展** | CDP 能力全（抓取、iframe、截图都在），能用就不该退到扩展；扩展是"不想改启动方式"时的降级通道 |
 | 2026-11-30 | `ActionResult` 加可选 `transport` 字段（报告显示通道） | 同一流程两条通道失败原因不同，排障第一句要问"这次走的哪条" |
 | 2026-11-30 | 扩展通道的 `rect` 只用于报告，不进动作路径 | `getBoundingClientRect()` 是视口坐标，不是屏幕坐标；按坐标点的做法在扩展通道下会点错 |
+| 2026-11-30 | **PROD-01 落地**：桥提升为 `elementrpa/extension/bridge.py`（新增 `/info` + `/command`），驱动 `drivers/extension.py`，门面 `browser=` 路由 | PoC 的 `enqueue()` 是同进程调用，进程外必须有 HTTP 入口；`/info` 同时充当存活探针与 `auto` 的判据 |
+| 2026-11-30 | `auto` 探测**不产生副作用**（只读 `/info`）；`extension` 模式才自启桥并等首个 poll（8s） | 探测里起进程/绑端口会让"试一下"变成"改了环境"；显式选了模式才该动手 |
+| 2026-11-30 | 歧义判定从 content script **上移到驱动**（`click/read/input` 支持 `index`，不传时保留旧行为） | DOM 层不知道 `expect: one/many`；不上移就会出现"同一份库 CDP 点第一个、扩展报歧义" |
+| 2026-11-30 | 扩展的 `targetTab()` 从"只认 127.0.0.1"放开到任意 http(s) 页，并加 `use_tab` 固定目标 | 原实现只服务 PoC 测试页，接真实业务页必须放开；固定 tab 是驱动与 SW 一致的前提 |
+
 
 ## 里程碑
 
@@ -183,7 +188,7 @@
 |----|----|
 | 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1） |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519），`master` 与本地同步 |
-| 测试 | **430 项**：355 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected（gui/desktop/screen） |
+| 测试 | **430 项** + PROD-01 新增 43 项（协议 7 / 假扩展驱动 27 / 真机集成 9） |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（`--basetemp=.cache/pt`） |
 
 **能力面**
@@ -325,11 +330,11 @@
 
 > **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期）；P2 已全部完成；P3 进行中。
 
-1. **PROD-01 收尾（当前）**：实现 `ExtensionBrowserDriver`（契约见 DESIGN §19）——
-   公共面 12 个方法、能力差异显式拒收、`RPA(browser="auto"|"cdp"|"extension")` 路由、
-   `ActionResult.transport` 报告字段；用 `test_page` 跑真实元素回归。
-   **开工前需你拍两点**：`goto` 是否加 `navigate` 原语、`visible` 是否接受近似语义。
-2. **PROD-02**：Native Messaging 替换 HTTP 轮询 + 双通道探测；同一套 integration 用例两通道各跑一遍。
+1. ~~**PROD-01 收尾**~~ ✅（2026-11-30 完成，未发版）：`ExtensionBrowserDriver` 12 方法 +
+   生产桥 `/command` `/info` + `RPA(browser=...)` 路由 + `ActionResult.transport`；
+   两个待拍点按 DESIGN §19.9/§19.3 定案（v1 不加 `navigate`；`visible` 接受近似并标注）。
+   **剩余真机动作**：手动加载扩展后，用 `elementrpa bridge info` + 一次真实点击确认通道可用。
+2. **PROD-02（当前）**：Native Messaging 替换 HTTP 轮询 + 双通道探测；同一套 integration 用例两通道各跑一遍。
 3. **PROD-03**：打包（PyInstaller onedir）+ 带上 `extension/` 目录与 `docs/EXTENSION_INSTALL.md` 引导；
    升级不丢 `library/`。
 4. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发。

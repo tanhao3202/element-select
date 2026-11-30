@@ -50,7 +50,7 @@ Requires Python ≥ 3.11, [uv](https://docs.astral.sh/uv/) and Chrome.
 ```bash
 uv sync                                        # create .venv + install deps
 poc/browser_poc/start_chrome_debug.bat         # Chrome with CDP on 127.0.0.1:9222
-uv run pytest -q                               # 113 tests (integration tests skip without CDP)
+uv run pytest -q                               # 473 tests (CDP / desktop / gui ones skip)
 bash scripts/ci.sh                             # same gate as CI: frozen sync + ruff + pytest
 uv run python examples/params_quickstart.py    # parameterised locator demo
 uv run elementrpa-picker --project .           # open the element picker

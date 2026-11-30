@@ -19,6 +19,9 @@ SAP 线暂缓（等外部开关确认）。
   `mutation_safe` 反向遍历避免索引漂移
 - **健壮性**：`url_pattern` 错页守卫（`ContextMismatch`）、CDP 断线自动重连一次、
   `wait` / `assert_that` / `scroll`、多标签 `switch_tab()`、嵌套 iframe `frame_path`
+- **双通道浏览器**：`RPA(browser="auto"|"cdp"|"extension")` —— 有调试端口走 Playwright（能力全），
+  没有就用扩展桥（`elementrpa bridge serve`，免调试端口、免改启动方式）；`rpa.transport` 与报告
+  都标出实际通道，不支持的能力（坐标点击 / iframe / 集合 / 截图）**显式拒收**并给替代做法
 - **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI 选择器**：库树浏览（显示分组中文标题）、属性与策略链编辑、页面高亮验证（2 秒自动消失）、
   浏览器 / 桌面抓取（候选策略自动勾选 + 选中片段设为参数 + 元素截图入库）、搜索过滤、
@@ -127,7 +130,7 @@ elementSelect/
 │   └── paths.py     项目根 ↔ library/ 路径约定
 ├── library/         元素库（本项目示例）：browser/poc/{login,tasks,orders}
 ├── examples/        端到端示例
-├── tests/           单元 + 真实 Chrome 集成 + GUI 闭环（113 项）
+├── tests/           单元 + 真实 Chrome 集成 + GUI 闭环（473 项）
 ├── docs/            架构、设计、待办（ROADMAP）、进度、变更说明
 └── poc/             PoC 资产：测试页、动态页、iframe/虚拟列表页、调试启动脚本、演示脚本
 ```
@@ -153,14 +156,14 @@ elementSelect/
 - [x] **v0.3.0** 桌面 driver（pywinauto / UIA）：DESK-01 读取 / DESK-02 动作 / DESK-03 抓取 / DESK-04 验证高亮（随 v0.4.0 发布）
 - [x] **v0.4.0** 图片 driver（mss + OpenCV）：IMG-01 定位 / IMG-02 动作 + 跨库兜底 / IMG-03 框选抓取（SAP driver 暂缓）
 - [x] **v0.5.0** 流程执行器（RUN-01/05）+ 数据驱动（RUN-02）+ JSON/HTML 报告（RUN-03）+ 错误策略（RUN-04）
-- [ ] **v1.0.0** 路径 B 扩展桥、打包分发、CI
+- [x] **路径 B 驱动**（PROD-01，未发版）`ExtensionBrowserDriver` + 生产桥 `/command` + `browser=` 路由 + `transport` 上报
+- [ ] **v1.0.0** 路径 B 收尾（Native Messaging / 双通道回归）、打包分发、托管 CI
 
 ## 已知限制
 
 - 桌面 driver 支持 `click / input / read / count`；`wait / assert_that / query / screenshot` 仍只由浏览器实现（桌面目标调用会抛 `UnsupportedAction`）。桌面验证高亮（DESK-04）已完成，但只在 100% 缩放实测，125%/150% 与双屏待验证
 - 桌面抓取只能抓**当前屏幕上可见**的控件；被遮挡的控件按屏幕坐标取不到（本来就是「所见即所点」）
 - 桌面元素暂不存截图（需要 mss 截屏裁剪，随 IMG-01 一起做），`audit` 不对桌面元素报截图缺失
-- 图片 driver 尚未实现，对应元素只能存储、不能验证与执行
 - `css` / `xpath` 策略不支持 `match`；浏览器仅实现 XPath 1.0（无 `matches()`）
 - `texts(scroll_collect=True)` 按文本去重，完全相同的行会合并
 - 结构化重写策略链时，紧贴 `strategies:` 的 YAML 注释可能丢失（ruamel 限制），维护笔记建议写文件头部
@@ -170,7 +173,7 @@ elementSelect/
 ## 测试
 
 ```bash
-uv run pytest -q        # 113 项（66 passed / 35 skipped 无 CDP / 12 deselected gui）
+uv run pytest -q        # 473 项（424 passed / 49 skipped：无 CDP、影刀未开、无显示）
 uvx ruff check src tests examples
 bash scripts/ci.sh      # 本地完整闸门：frozen 同步 + ruff + pytest，与 CI 同一套命令
 ```

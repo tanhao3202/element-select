@@ -3,7 +3,7 @@
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
 > 最后更新：2026-11-30（**v0.5.0 已发布**；**PROD-04 ✅**；
-> **PROD-01 PoC 通过**（三原语 + 策略翻译验证），待补 input/scroll/wait_for 与传输层；
+> **PROD-01 已实现**（`ExtensionBrowserDriver` + 桥 `/command` + 门面 `browser=` 路由，见 §7 证据）；
 > 下一步 PROD-02 双通道、PROD-03 打包、PROD-05 CI 托管；SAP 线暂缓）
 
 ## 0. 使用约定
@@ -27,7 +27,7 @@
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
-| P3 产品化 | 5 | 1（PROD-05 配置就绪） | v1.0.0 |
+| P3 产品化 | 5 | 2（PROD-01 / PROD-04；PROD-05 配置就绪未勾） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
@@ -308,7 +308,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | PROD-01 | **浏览器扩展（路径 B）**：content script 指令协议（**PoC 已通过：8 原语齐、分发定手动加载**；还差 Python 驱动） | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
+| [x] | PROD-01 | **浏览器扩展（路径 B）**：`ExtensionBrowserDriver` + 生产桥 + 门面路由（8 原语齐、分发定手动加载） | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
 | [ ] | PROD-02 | **Native Messaging + 双通道探测**（契约见 DESIGN §19） | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [ ] | PROD-03 | **打包分发**：便携包 + 调试快捷方式改写 + 自动更新 | LIB-01 | L | 干净 Win10/11 解压即用（含 Python 运行时）；桌面快捷方式指向调试 profile 且用户无感；升级不丢 `library/` |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
@@ -346,7 +346,21 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 关键限制 | **品牌版 Chrome 禁止 `--load-extension`**（M137+）→ 交付形态受限于手动加载/商店/企业策略；PoC 用 Playwright Chromium 验证 |
 | 原语覆盖 | `find / click / read_text / input / scroll / wait_for / list_tabs / eval` **八项全通**；iframe / 虚拟滚动未做 |
 | 分发方式 | **手动加载**（`chrome://extensions` → 加载已解压扩展）：不需账号/域控，代价是一次性手工步骤 + 升级点一次「重新加载」 |
-| 未完成 | **Python 端 `ExtensionBrowserDriver`**（契约已定，见 DESIGN §19）；Native Messaging 与双通道探测（PROD-02）；iframe / 虚拟滚动 / 抓取器 |
+| 未完成 | ~~Python 端 `ExtensionBrowserDriver`~~（已随 PROD-01 交付，见下）；Native Messaging 与双通道探测（PROD-02）；iframe / 虚拟滚动 / 抓取器 |
+
+**PROD-01 驱动证据（2026-11-30，实现完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 驱动公共面 | `drivers/extension.py`：`connect / close / check_url / locate / count / click / input / read / wait / assert_that / goto / tabs / use_tab / scroll` + `version`；`ExtensionHandle` 带 engine / strategy_index / matched / rect |
+| 生产桥 | `extension/bridge.py`：`/poll` `/result` `/page/*` + `/info`（存活探针）+ `/command`（驱动入口）；`/info` 统计 `polls`、`extension_connected`、`last_poll_age_ms` |
+| 门面路由 | `RPA(browser="auto"\|"cdp"\|"extension")`：`auto` = CDP 300ms 探测 → `/info` 1000ms，都不通抛 `ContextGone` 并列出两条修复路径；`rpa.transport` 报告实际通道 |
+| 能力拒收 | 右键/双击、`wait enabled/stable`、文本断言、`query`、`screenshot`、`pick_element`、`build_candidates`、iframe 均 `UnsupportedAction` 且附替代做法（单测逐项断言） |
+| 可观测 | `ActionResult.transport`（默认 `cdp`）→ `StepResult.transport` → 报告 JSON + HTML「通道」列 + 汇总「浏览器通道：extension × N」 |
+| 测试 | `test_extension_bridge.py` 7（token / 存活 / 往返 / 504 / 参数 / 静态页防穿越）；`test_extension_driver.py` 27（链式回退 / 超时 attempts / 歧义两种 expect / click·input·read / 能力拒收 / URL 守卫含 pinned tab / tabs·goto / 门面四模式）；`test_extension_integration.py` 9（**真 Chromium + 真扩展 + 真驱动**） |
+| 扩展改动 | `use_tab` + `pinnedTabId`；`targetTab()` 支持任意 http(s) 页（原仅 127.0.0.1）；歧义判定上移驱动（content.js 支持 `index`，不传时保留旧行为）；manifest 版本 0.3.0、host_permissions 扩到 `http(s)://*/*` |
+| CLI | `elementrpa bridge serve` / `elementrpa bridge info`（退出码 1 = 桥或扩展不在线） |
+| 未覆盖 | 真机双通道一致性（PROD-02 的"同一套用例跑两遍"）；`file://` 页面需手动开"允许访问文件网址" |
 
 ## 8. P4 · 体验项（可随时插队）
 

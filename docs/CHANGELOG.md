@@ -1,5 +1,72 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 浏览器扩展通道驱动（PROD-01）
+
+**范围**：路线图 PROD-01 的 Python 侧收尾——`ExtensionBrowserDriver` + 生产桥 + 门面路由 +
+通道可观测。契约见 `DESIGN.md §19`（实现落点 §19.11）。
+**主题**：免调试端口操作 Chrome（路径 B），与 CDP 并列而不是替换。
+
+**验证**：新增 **43 项**测试（`tests/test_extension_bridge.py` 7 / `tests/test_extension_driver.py` 27 /
+`tests/test_extension_integration.py` 9，后者用真 Chromium 加载仓库扩展），
+`ruff` 0 告警；不需要 Chrome（假扩展实现协议、按策略值查注册表）。
+真机一致性（同一套用例两通道各跑一遍）留给 **PROD-02**。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|--------------|
+| A | 新增 `ExtensionBrowserDriver`（12 公共方法 + 能力显式拒收） | 新功能 | 否 |
+| B | 桥提升为包内模块：新增 `/info`（存活）与 `/command`（驱动入口） | 新功能 | 否 |
+| C | `RPA(browser="auto"/"cdp"/"extension")` + `rpa.transport` | 新功能 | 否（默认 `auto`；CDP 在线时行为不变） |
+| D | `ActionResult.transport` → `StepResult.transport` → 报告 JSON/HTML「通道」列 | 新功能 | 否（默认 `cdp`） |
+| E | CLI `elementrpa bridge serve` / `bridge info` | 新功能 | 否 |
+| F | 扩展：`use_tab` 固定标签页、支持任意 http(s) 页、`index` 选取 | 行为变更 | **是**（见 §2，需重载扩展并重新授权） |
+
+### 2. 兼容性说明（只有 F 需要动作）
+
+- 扩展 `manifest.json` 的 `host_permissions` 从 `http://127.0.0.1/*` 扩到 `http(s)://*/*`，
+  版本号 0.3.0。**升级后 Chrome 会要求重新授权**：`chrome://extensions` → 该扩展 → 重新启用。
+- `targetTab()` 不再只认 `127.0.0.1`：以前只服务 PoC 测试页，现在对任意 http(s) 页面生效。
+- 内容脚本 `click/read_text/input` 新增可选 `index`：不传时行为与 PoC 完全一致（多命中报歧义）。
+- Python 侧无破坏性变更：`RPA()` 默认 `browser="auto"`。
+
+### 3. 用法
+
+```python
+from elementrpa import RPA
+
+with RPA("D:/Project/elementSelect") as rpa:          # auto：CDP 优先，再扩展
+    rpa.goto("https://erp.example.com/orders")
+    rpa.click("browser/erp/orders/编辑按钮")
+    print(rpa.transport)                              # "cdp" 或 "extension"
+
+with RPA(browser="extension") as rpa:                 # 只走扩展；桥不存在时自启
+    rpa.use_tab(url="erp.example.com")
+    rpa.input("browser/erp/orders/搜索框", "SO-2026")
+```
+
+```bash
+elementrpa bridge serve          # 手动起桥（多脚本共用）
+elementrpa bridge info           # 退出码 0=桥+扩展都在线，1=不通
+```
+
+### 4. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/extension/bridge.py` | **新增**：生产桥（`/poll` `/result` `/page/*` `/info` `/command`），token + 路径穿越防护 |
+| `src/elementrpa/extension/client.py` | **新增**：HTTP 客户端，错误映射（403 token / 503 无扩展 / 504 超时 / 连不上） |
+| `src/elementrpa/extension/__init__.py` | **新增**：包导出 |
+| `src/elementrpa/drivers/extension.py` | **新增**：`ExtensionBrowserDriver` + `ExtensionHandle` + 能力拒收表 |
+| `src/elementrpa/core/urls.py` | **新增**：`url_matches` / `glob_to_regex`，两通道共用一个 URL 守卫 |
+| `src/elementrpa/core/result.py` | `ActionResult.transport`（默认 `cdp`） |
+| `src/elementrpa/core/runner.py` | `StepResult.transport` + `_absorb` 透传 |
+| `src/elementrpa/core/report.py` | HTML 增加「通道」列与「浏览器通道」汇总 |
+| `src/elementrpa/actions/api.py` | `browser=` 模式、`transport` 属性、`auto` 探测（CDP 300ms → `/info` 1000ms） |
+| `src/elementrpa/cli.py` | `bridge serve` / `bridge info` |
+| `poc/browser_ext/{manifest,background,content}.js(on)` | `use_tab`、任意 http(s) 页、`index` 选取、`scroll` 支持 `dx/dy`；manifest 0.3.0 |
+| `tests/test_extension_bridge.py` / `test_extension_driver.py` / `test_extension_integration.py` | **新增** 43 项（协议 / 假扩展 / 真机） |
+
 ## 未发布 · 2026-11-30 — 浏览器扩展桥 PoC（PROD-01 前置验证）
 
 **范围**：MV3 扩展骨架 + **八个原语**（`find / click / read_text / input / scroll / wait_for /
