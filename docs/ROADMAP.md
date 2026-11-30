@@ -309,7 +309,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
 | [ ] | PROD-01 | **浏览器扩展（路径 B）**：content script 指令协议（**PoC 已通过：8 原语齐、分发定手动加载**；还差 Python 驱动） | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
-| [ ] | PROD-02 | **Native Messaging + 双通道探测** | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
+| [ ] | PROD-02 | **Native Messaging + 双通道探测**（契约见 DESIGN §19） | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [ ] | PROD-03 | **打包分发**：便携包 + 调试快捷方式改写 + 自动更新 | LIB-01 | L | 干净 Win10/11 解压即用（含 Python 运行时）；桌面快捷方式指向调试 profile 且用户无感；升级不丢 `library/` |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
 | [ ] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**配置已就绪**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
@@ -346,7 +346,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 关键限制 | **品牌版 Chrome 禁止 `--load-extension`**（M137+）→ 交付形态受限于手动加载/商店/企业策略；PoC 用 Playwright Chromium 验证 |
 | 原语覆盖 | `find / click / read_text / input / scroll / wait_for / list_tabs / eval` **八项全通**；iframe / 虚拟滚动未做 |
 | 分发方式 | **手动加载**（`chrome://extensions` → 加载已解压扩展）：不需账号/域控，代价是一次性手工步骤 + 升级点一次「重新加载」 |
-| 未完成 | **Python 端 `ExtensionDriver`**（把协议接进 `RPA`）；Native Messaging 与双通道探测（PROD-02）；iframe / 虚拟滚动 |
+| 未完成 | **Python 端 `ExtensionBrowserDriver`**（契约已定，见 DESIGN §19）；Native Messaging 与双通道探测（PROD-02）；iframe / 虚拟滚动 / 抓取器 |
 
 ## 8. P4 · 体验项（可随时插队）
 

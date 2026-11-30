@@ -1675,3 +1675,120 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 （用仓库里的扩展副本拉一个 Chromium，`SELFTEST PASS` 才算通）。安装引导见
 `docs/EXTENSION_INSTALL.md`。
 
+
+
+## 19. 浏览器双通道驱动契约（PROD-01 / PROD-02）
+
+§18 证明了扩展能翻策略、能点能读；这一节定"怎么把它接进 `RPA`"，以及**两条通道的差异必须写在哪**。
+
+### 19.1 为什么是"并列驱动"，不是"抽传输层"
+
+把 Playwright 抽成一层 `Transport` 再让扩展实现同一套接口，等于重写 Playwright——
+CDP 路径用到了 `Locator.count/nth`、`expect`、`texts(scroll_collect)`、iframe 切换、`stable` 检测，
+扩展协议没有对等能力。**做法：并列两个驱动，由门面按探测结果路由**。
+
+```
+RPA
+ ├── BrowserDriver          （CDP，Playwright）  ← 现状不动
+ └── ExtensionBrowserDriver （扩展桥，PoC 协议）  ← 新增
+```
+
+代价是**两套实现要保持行为一致**，所以 §19.6 要求同一套 integration 用例在两个通道各跑一遍。
+
+### 19.2 公共面（两个驱动都必须实现）
+
+| 方法 | 语义 | 扩展通道怎么实现 |
+|------|------|------------------|
+| `connect()` / `close()` | 连上 / 释放 | `/info` 探活；close 不发命令 |
+| `check_url(target)` | `context.url_pattern` 守卫 | 取 `list_tabs` 里当前 tab 的 url 比对 |
+| `locate(target, timeout_ms, params) -> Handle` | 策略链逐条试，轮询至超时 | 每条策略发 `find`，`count>0` 即命中 |
+| `count(target)` | 当前匹配数 | `find` 的 `count` |
+| `click(target \| handle, ...)` | 点击 | `click`（DOM `element.click()`） |
+| `input(target \| handle, text, clear)` | 输入 | `input`（原型 setter + input/change） |
+| `read(target \| handle)` | 读文本 | `read_text`（`innerText` / `value`） |
+| `wait(target, state, timeout_ms)` | 等状态 | `wait_for` |
+| `assert_that(target, condition, value)` | 断言 | `find`/`wait_for` 组合 |
+| `goto(url)` | 导航 | `open_tab` + `use_tab`（复用当前 tab 时用 `navigate`，见 §19.9） |
+| `tabs()` / `use_tab(...)` | 多标签页 | `list_tabs` + SW 侧记录"当前 tab id" |
+| `scroll(target_or_direction, amount)` | 滚动 | `scroll` |
+| `screenshot(target)` | 元素截图 | **v1 不支持**（见 §19.3） |
+
+### 19.3 能力差异矩阵（必须在代码里显式拒收，不许静默降级）
+
+| 能力 | CDP | 扩展 | 处理 |
+|------|-----|------|------|
+| 左键单击 | ✅ | ✅ | — |
+| 右键 / 双击 / 坐标点击 | ✅ | ❌ | `UnsupportedAction`（DOM click 没有按键与坐标语义） |
+| `input` 的 `clear=False` 追加 | ✅ | ✅ | 拼接后整段设值 |
+| `wait` 的 `appear` / `disappear` | ✅ | ✅ | — |
+| `wait` 的 `enabled` / `disabled` / `stable` | ✅ | ❌ | `UnsupportedAction`（DOM 层判不到稳定帧） |
+| `assert_that` 的 `exists` / `not_exists` / `count` / `count_at_least` | ✅ | ✅ | — |
+| `assert_that` 的 `visible` / `hidden` | ✅ | ✅ | 用 `getClientRects().length > 0` 近似（与 CDP `is_visible` 语义有细微差异，报告里标注） |
+| `assert_that` 的 `text_*` / `value_equals` | ✅ | ❌ v1 | 先拒收：半成品文本比对比不支持更危险 |
+| `query()` / `BrowserCollection` | ✅ | ❌ v1 | `UnsupportedAction`，提示"用 `count` + 逐次 `find`" |
+| `texts(scroll_collect=True)` | ✅ | ❌ v1 | 同上 |
+| iframe 内元素 | ✅ | ❌ v1 | content script 只注顶层帧；后续加 `all_frames` + frame 路由 |
+| `screenshot(target)` | ✅ | ❌ v1 | 需 `captureVisibleTab` 与额外权限；失败截图在扩展通道下退化为"无截图" |
+| 抓取 `pick_element` / `build_candidates` | ✅ | ❌ v1 | **抓取仍只能走 CDP**（写进 §19.9） |
+
+### 19.4 Handle 与坐标语义
+
+```
+ExtensionHandle(target, engine, strategy_index, matched, rect)
+```
+
+- `rect` 是 **`getBoundingClientRect()` 视口坐标**，不是屏幕坐标 → **不能**直接用于真实鼠标移动或屏幕截图；
+- 点击/输入都不走坐标（DOM 调用），所以 `rect` 只用于**报告与调试**，不进动作路径；
+- 抓取器、验证高亮依赖屏幕坐标 → 扩展通道 v1 不支持（§19.3 最后两行）。
+
+### 19.5 选择与探测
+
+```python
+RPA(project, browser="auto" | "cdp" | "extension")
+```
+
+| 值 | 行为 |
+|----|------|
+| `auto`（默认） | 先试 CDP（连接预算 300ms）→ 不通则试扩展（`/info`，预算 1000ms）→ 都不通：抛 `ContextGone`，消息里列两条修复路径（开调试端口 / 起桥并装扩展） |
+| `cdp` | 只走 Playwright；连不上直接报错，不偷偷降级 |
+| `extension` | 只走扩展；桥不在或扩展没装直接报错 |
+
+探测结果缓存在 session 上，暴露 `rpa.transport`（`"cdp"` / `"extension"`），并写进报告（§19.10）。
+
+### 19.6 一致性怎么保证（PROD-02 的验收原文）
+
+- 同一批 integration 用例（`test_page` 上那套：定位 / 点击 / 读 / 等 / 断言 / 参数化）**在两个通道各跑一遍**，
+  用 fixture 参数化：`browser=cdp` 与 `browser=extension`；
+- 判据：同一 target 的 `engine` / `strategy_index` / `matched` 一致；`read` 值一致；
+  `click` 后页面状态一致；**不支持的能力必须抛 `UnsupportedAction`，且消息里说明替代做法**；
+- 只跑一遍就宣布"两通道等价"= 造假。
+
+### 19.7 错误映射（扩展返回 → 领域错误）
+
+| 扩展返回 | 抛出的错误 | 备注 |
+|----------|------------|------|
+| 一直 `count=0` 到超时 | `LocateTimeout` | `attempts` 里逐条记 `#i engine: 0 匹配` |
+| `count>1` 且 `expect: one` | 与 CDP 同一种歧义错误 | 消息里带命中数，不猜 |
+| `ok:false` + 自定义 error | `ActionFailed` | 例如"元素不可输入" |
+| 桥没起 / 无 poll | `ContextGone` | 消息含"起桥 + 装扩展"两步 |
+| token 403 | `ContextGone` | 令牌不一致（`config.js` 与 `serve.py`） |
+| tab 被关 / 页面跳走 | `ContextGone`，重试一次 | 对齐 CDP 的 BR-02 断线自愈 |
+
+### 19.8 超时与重试
+
+- 定位轮询沿用 `POLL_INTERVAL_S`（当前 250ms）；每次 poll 发一条 `find`，
+  单条命令超时 = `max(剩余预算, 2s)`，避免一条卡死把整轮预算耗光；
+- 轮询期间不做"每条策略各轮一遍"以外的优化——先与 CDP 行为一致，再谈性能。
+
+### 19.9 v1 明确不做
+
+- **Native Messaging**（PROD-02 才换传输层，协议与 content script 不动）；
+- **`navigate`（复用当前 tab）**：v1 `goto` 用 `open_tab`，会新开标签页；"同 tab 跳转"留给 PROD-02；
+- **iframe**、**坐标点击**、**元素高亮**、**抓取器**、**`query` 集合**、**元素截图**；
+- **`button`/`double`/`modifiers`** 等点击修饰键。
+
+### 19.10 可观测：报告里要能看出走的哪条通道
+
+`ActionResult` 增加可选字段 `transport: "cdp" | "extension"`（默认 `"cdp"`，向后兼容），
+`StepResult` / 报告 JSON / HTML 同步显示。理由：同一份流程在两条通道上跑出的失败原因不同，
+排障时第一句要问的就是"这次走的哪条通道"。
