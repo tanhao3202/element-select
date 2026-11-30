@@ -1,0 +1,24 @@
+id: tgt_000012
+name: 指令搜索框
+kind: desktop
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  app_version: ShadowBot.Shell.exe
+  captured_at: '2026-11-30T10:52:55.414435'
+  note: GUI 抓取（桌面 pick）· 窗口「影刀应用设计器 (PC自动化)」pid 8124 · Edit @ (119, 122) · 程序化抓取（本会话无法注入点击，坐标取自控件中心）
+app:
+  window_title: 影刀应用设计器 (PC自动化)
+  process_name: ShadowBot.Shell.exe
+params: []
+strategies:
+  - engine: uia_automation_id
+    value: LeftPanel_SearchBox}
+  - engine: uia_automation_id
+    value:
+      automation_id: LeftPanel_SearchBox}
+      control_type: Edit
+  - engine: uia_path
+    value: Window[0]/Custom[1]/Custom[0]/Edit[3]

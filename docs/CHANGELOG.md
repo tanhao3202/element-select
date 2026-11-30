@@ -33,6 +33,8 @@
 | Q | **所有 `uia_*` 引擎的 value 都接受 dict**（AND 组合），不再只有 `uia_automation_id` | 契约扩展 | 否 |
 | R | 新增错误 `NoControlAtPoint`；新增 `picker/grab.py`（纯函数组装 Target）与 `picker/desk_pick.py`（倒计时取点） | 新增 API | 否 |
 | S | `GrabDialog` 改收预格式化的 `summary` / `source`，浏览器与桌面共用同一个确认对话框 | 内部重构 | 否 |
+| T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
+| T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
 
 ### 2. 行为说明
 
@@ -57,6 +59,12 @@
   区域的点击也被忽略；Esc 取消、60 秒超时。
 - **桌面元素不存截图**：需要 mss 截屏裁剪，随 IMG-01 一起做；`audit` 不对桌面元素报
   「截图缺失」。
+- **首个桌面样本**：`rpa.count` = 1、`read` 空串、`input("条件")` 后 `read` = `"条件"`、
+  清空后 `""`、`click` 返回 `ok`。其 `capture.note` 如实标注「程序化抓取」——本会话注入
+  点击不可观测（`mouse_event` / `SendInput` 均无效），倒计时点选仍需人工走一次。
+- **首个桌面样本**：`rpa.count` = 1、`read` 空串、`input("条件")` 后 `read` = `"条件"`、
+  清空后 `""`、`click` 返回 `ok`。其 `capture.note` 如实标注「程序化抓取」——本会话注入
+  点击不可观测（`mouse_event` / `SendInput` 均无效），倒计时点选仍需人工走一次。
 
 ### 3. 变更文件
 
@@ -78,6 +86,8 @@
 | `src/elementrpa/picker/desk_pick.py` | **新增**：`pick_point()` 置顶倒计时窗 + `GetAsyncKeyState` 取点 |
 | `src/elementrpa/picker/app.py` | 「抓取: 桌面」接入 `_grab_desktop` / `_finish_desktop_grab`；`_persist` 统一入库；`GrabDialog(summary, source)` |
 | `tests/test_desktop_grab.py` | **新增** 17 项（几何/候选/入库/取点判定 14 + `gui` 1 + 真机 `desktop` 1，含 1 项 gui 排除） |
+| `library/desktop/shadowbot/` | **新增**：`tgt_000012.yaml`（指令搜索框）+ `_group.yaml`（title 影刀设计器） |
+| `library/desktop/shadowbot/` | **新增**：`tgt_000012.yaml`（指令搜索框）+ `_group.yaml`（title 影刀设计器） |
 | `tests/test_desktop_locate.py` | **新增** 14 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成 + 最小化 3 fake） |
 | `tests/test_facade_desktop.py` | **新增** 14 项（路由 5 + 驱动缓存 2 + 护栏 4 + 库路径串 1 + 真实窗口 1） |
 | `docs/DESIGN.md` | §3 引擎表与多条件说明；§5 按 kind 分派；§11.7 定位 / 动作 / 最小化 / 门面路由 |

@@ -11,6 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from elementrpa.cli import app
+from elementrpa.library.library import ElementLibrary
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,13 +38,18 @@ def test_list_and_tree(runner: CliRunner, project: Path) -> None:
     assert listed.exit_code == 0
     assert "tgt_000001" in listed.output
     assert "browser/poc/login/登录按钮" in listed.output
-    assert "共 10 个元素" in listed.output
+    assert "desktop/shadowbot/指令搜索框" in listed.output, "桌面元素也要列出"
+    # Count follows the library instead of a hard-coded number that breaks
+    # every time an element is added.
+    total = len(ElementLibrary(project / "library").all_targets())
+    assert f"共 {total} 个元素" in listed.output
 
     tree = _invoke(runner, project, "lib", "tree")
     assert tree.exit_code == 0
     assert "PoC 验证 (poc)" in tree.output
     assert "登录表单 (login)" in tree.output
     assert "登录按钮  [tgt_000001]" in tree.output
+    assert "影刀设计器 (shadowbot)" in tree.output
 
 
 def test_list_json(runner: CliRunner, project: Path) -> None:

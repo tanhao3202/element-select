@@ -170,8 +170,9 @@
   `control_at` / `build_candidates` → 确认对话框 → 写入 `library/desktop/`（`app` 记窗口标题 +
   进程名，`capture` 记 pid 与控件矩形）。真机：影刀 252 控件 / 1128ms，候选匹配数
   1（path）/ 5（id）/ 5（id+type）/ 41（type）。
-  **遗留**：真实 `library/` 仍无桌面元素（抓取要人点一下，见下方「下一步」）；桌面侧暂无
-  `wait / assert_that / query / screenshot`；桌面元素无截图。
+  **样本**：`desktop/shadowbot/指令搜索框`（`tgt_000012`）已入库并真机闭环（count / read /
+  input / click）。**遗留**：桌面侧暂无 `wait / assert_that / query / screenshot`；
+  桌面元素无截图；倒计时「人工点选」这一环本会话无法验证（注入点击不可观测）。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据
@@ -209,6 +210,8 @@
 
 P4 已全部完成：**UX-01** 于 2026-11-30 落地（抓取时设参数），UX-02~05 随 v0.2.1 发布。
 
-**桌面元素首个入库样本待补**：DESK-03 已能抓取，但 `library/` 里还没有真实桌面元素——
-抓取需要人点一下目标控件。下一步任选其一：① 你启动影刀后点「抓取: 桌面」自己抓一个；
-② 我用 `control_at` + `build_candidates` 直接写一条（不需点选，但少了倒计时链路的实测）。
+**倒计时点选仍需人工验证一次**：DESK-03 的取点内核（`GetAsyncKeyState` + `interpret_click`）
+已由 `gui` 测试与单测覆盖，但「真人点一下能被捕获」这一环在本会话无法验证——
+`mouse_event` 与 `SendInput` 注入的点击都观测不到（`GetAsyncKeyState` 恒为 0），
+故首个元素是用控件中心坐标程序化写入的（见 `capture.note`）。
+建议你在影刀上点一次「抓取: 桌面」走完整链路，确认无误后再删掉这条备注。

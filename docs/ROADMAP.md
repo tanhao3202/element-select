@@ -141,8 +141,9 @@ B-05 ── PROD-01 ── PROD-02
 
 测试：`tests/test_desktop_locate.py` 14 项 + `tests/test_facade_desktop.py` 14 项；
 全量 **99 passed / 43 skipped / 12 deselected**（合计 154 项），`ruff` 0 告警。
-**注意**：真实 `library/` 里目前只有浏览器元素——桌面元素要等 DESK-03 的抓取写入，
-门面路由本身已用临时库路径串验证。
+**真实库样本**：DESK-03 落地后已写入首个桌面元素——`desktop/shadowbot/指令搜索框`
+（`tgt_000012`，影刀设计器左侧指令搜索框）。`rpa.count` = 1、`read` 取空串、
+`input("条件")` 后 `read` = `"条件"`、清空回到 `""`、`click` 返回 `ok`，闭环真机验证通过。
 
 **DESK-01 验收证据（2026-11-30）**
 
