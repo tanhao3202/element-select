@@ -76,6 +76,13 @@
 | 2026-11-30 | `multi: true` 不受 hint 限制 | 计数语义是"屏幕上有几个"，只看家门口会给出错误答案 |
 | 2026-11-30 | 截图改到**主窗口仍隐藏**时执行（+80ms 重绘等待） | 否则可能截到半透明叠层（整图偏暗）或刚 `deiconify` 的选择器自己，模板"天生不匹配" |
 | 2026-11-30 | `_draft_target()` 以存盘目标为底，只覆盖可编辑字段 | 只按控件重建会丢掉 `capture` / `app` / `context`：图片验证失去搜索先验，桌面验证直接报缺 `window_title` |
+| 2026-11-30 | 流程文件放 `library/flows/`（跟库一起导出），但**不进元素索引** | 流程引用全是库内元素，整库导出才是一套可交付方案；元素库只扫 `tgt_*.yaml`，所以 `list`/`audit`/分组树零影响 |
+| 2026-11-30 | 步骤引用**只能向后看**（`{{steps.x}}` 必须已执行），加载期就报错 | 前向引用不会立刻炸：它会在第 5 步才失败，而此时前 4 步已经点过按钮 |
+| 2026-11-30 | 渲染在**重试之外**做一次；变量缺失抛 `FlowInvalid` 而不是当步骤失败 | 变量缺失是配置错误，重试没有意义；把它当步骤失败会写出"试了 3 次仍失败"的误导性报告 |
+| 2026-11-30 | 失败默认 **abort**，本版不提供 `continue` | 用户决策：没有汇总报告时"继续跑"只会把错误状态叠成假象，等 RUN-03 能标注"踩在错误状态上"再放开 |
+| 2026-11-30 | 失败截图**先元素后全屏**，截图本身失败不影响失败结论 | 证据取不到只该丢证据，不能掩盖原始异常（否则排查会被"截图失败"带偏） |
+| 2026-11-30 | 桌面/图片的 `wait` 只收 `appear`/`disappear`，`assert_that` 不收文本类条件 | 像素与 UIA 没有可信的 enabled/文本语义；拒收并列出支持项，好过做一次假的比对 |
+| 2026-11-30 | 整串只有一个占位符时**保留类型**（`{{steps.rows.matched}}` → int） | 否则 `count` 比较要依赖字符串强转，`"3" == 3` 这种坑迟早踩到 |
 
 ## 里程碑
 
@@ -182,7 +189,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 280 项**（206 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
+- **测试总计 339 项**（265 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -210,6 +217,10 @@
   `rect=(172,165,266,189)` 与 UIA 一致、`score=1.000`；**最小化影刀后同一命令「未命中」**。
   依赖 `opencv-python-headless` + `mss`；抓屏前判 `GetForegroundWindow()==0`（锁屏会抓到全黑帧，
   黑模板与黑屏是满分假命中）。
+- **RUN-01 / RUN-05 已完成（2026-11-30）**：`library/flows/*.yaml` 流程（10 种动作、两层渲染、
+  加载期校验）+ `FlowRunner`（步骤日志 / 重试 / 失败截图 / abort）+ `elementrpa run`（JSON 报告、
+  退出码 0/1/2）；桌面与图片补齐 `screenshot` / `wait` / `assert_that`。
+  真机：`run 示例-桌面搜索框` 3 步 ok（2743ms）。**未覆盖**：浏览器 3 步流程（无 CDP）、HTML 报告。
 - **IMG-03 已完成（2026-11-30，图片库闭环）**：「抓取: 图片」→ 全屏半透明叠层拖拽框选 →
   截图 → `tpl/<名称>_<缩放>.png` → 入库（`capture` 记 `dpi_scale` / `resolution` / `theme`）；
   同名再抓默认追加变体；图片元素的「验证（编辑稿）」也换成真实匹配 + 2 秒红框 + `score`。

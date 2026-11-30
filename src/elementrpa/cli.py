@@ -197,16 +197,28 @@ def _print_tree(lib: ElementLibrary, group: str, depth: int) -> None:
 
 @lib_app.command("audit")
 def audit(ctx: typer.Context) -> None:
-    """体检元素库：空策略链、截图/模板缺失、悬空引用。"""
+    """体检元素库与流程：空策略链、截图/模板缺失、悬空引用、坏流程。"""
+    from elementrpa.core.flows import FLOW_DIR, FlowLibrary
+
     lib = _library(ctx)
     problems = lib.audit()
-    if not problems:
-        typer.secho(f"体检通过：{len(lib.all_targets())} 个元素无问题", fg=typer.colors.GREEN)
+    flows = FlowLibrary(lib.root / FLOW_DIR, library=lib)
+    flow_problems = flows.audit()
+    total_flows = len(flows.names())
+    if not problems and not flow_problems:
+        typer.secho(
+            f"体检通过：{len(lib.all_targets())} 个元素 · {total_flows} 个流程无问题",
+            fg=typer.colors.GREEN,
+        )
         return
 
-    typer.secho(f"发现 {len(problems)} 个问题：", fg=typer.colors.YELLOW)
+    typer.secho(
+        f"发现 {len(problems) + len(flow_problems)} 个问题：", fg=typer.colors.YELLOW
+    )
     for problem in problems:
         typer.echo(f"  - {problem}")
+    for problem in flow_problems:
+        typer.echo(f"  - 流程 {problem}")
     raise typer.Exit(code=1)
 
 
@@ -506,6 +518,94 @@ def _with_threshold(target: Any, threshold: float) -> Any:
         for variant in (strategy.get("value") or {}).get("templates", []):
             variant["threshold"] = threshold
     return type(target).model_validate(data)
+
+
+# ---------------------------------------------------------------------- run
+
+
+def _parse_vars(pairs: list[str]) -> dict[str, str]:
+    """Parse repeated ``--var k=v`` options, rejecting malformed pairs."""
+    values: dict[str, str] = {}
+    for pair in pairs:
+        name, separator, value = pair.partition("=")
+        if not separator or not name.strip():
+            raise typer.BadParameter(f"--var 需要 k=v 形式，收到 {pair!r}")
+        values[name.strip()] = value
+    return values
+
+
+@app.command("run")
+def run_flow(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="流程名（library/flows/<name>.yaml）")],
+    var: Annotated[
+        list[str] | None,
+        typer.Option("--var", "-v", help="覆盖流程变量：k=v，可重复"),
+    ] = None,
+    report_dir: Annotated[
+        Path, typer.Option("--report-dir", help="报告与失败截图目录")
+    ] = Path("reports"),
+    no_shot: Annotated[
+        bool, typer.Option("--no-shot", help="失败时不截图")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="输出 JSON 结果")] = False,
+) -> None:
+    """执行一个流程（library/flows/<name>.yaml），并写出 JSON 报告。
+
+    退出码：0 全通过 / 1 有步骤失败 / 2 流程文件或引用无效。
+
+    示例：`elementrpa run 登录并下单 -v user=demo`
+    """
+    from elementrpa import RPA
+    from elementrpa.core.errors import FlowInvalid
+    from elementrpa.core.flows import FLOW_DIR, FlowLibrary
+    from elementrpa.core.runner import FlowRunner
+
+    lib = _library(ctx)
+    flows = FlowLibrary(lib.root / FLOW_DIR, library=lib)
+    variables = _parse_vars(var or [])
+    try:
+        flow = flows.get(name)
+    except FlowInvalid as exc:
+        typer.secho(f"流程无效：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+    state = ctx.obj if isinstance(ctx.obj, State) else State()
+    root = state.project if state.project is not None else Path.cwd()
+    with RPA(root) as session:
+        runner = FlowRunner(
+            session, report_dir=report_dir, capture_failures=not no_shot
+        )
+        result = runner.run(flow, variables=variables)
+
+    if as_json:
+        payload = result.as_dict()
+        payload["ok"] = result.ok
+        payload["report"] = str(result.report_path) if result.report_path else None
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        marks = {"ok": "[ok]  ", "failed": "[FAIL]", "skipped": "[skip]"}
+        typer.secho(
+            f"流程 {flow.name}：{len(flow.steps)} 步 · {result.status} · "
+            f"{result.elapsed_ms:.0f}ms",
+            fg=typer.colors.GREEN if result.ok else typer.colors.RED,
+        )
+        for step in result.steps:
+            line = (
+                f"  {marks.get(step.status, step.status)} {step.index}. "
+                f"{step.action:<12} {step.id:<14} {step.elapsed_ms:7.0f}ms"
+            )
+            if step.attempts > 1:
+                line += f" · 试 {step.attempts} 次"
+            if step.error:
+                line += f"\n         {step.error.splitlines()[0]}"
+            if step.screenshot:
+                line += f"\n         截图：{step.screenshot}"
+            typer.echo(line)
+        if result.report_path:
+            typer.echo(f"  报告：{result.report_path}")
+
+    raise typer.Exit(code=0 if result.ok else 1)
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

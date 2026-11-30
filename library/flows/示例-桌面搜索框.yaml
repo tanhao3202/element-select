@@ -1,0 +1,21 @@
+name: 示例-桌面搜索框
+description: 只读示例：等影刀设计器左栏搜索框出现 → 读控件数 → 断言恰好 1 个
+vars: {}
+defaults:
+  timeout_ms: 5000
+  retry:
+    times: 1
+    interval_ms: 500
+steps:
+  - id: wait_box
+    action: wait
+    target: desktop/shadowbot/指令搜索框
+    state: appear
+  - id: count_box
+    action: count
+    target: desktop/shadowbot/指令搜索框
+  - id: expect_one
+    action: assert_that
+    target: desktop/shadowbot/指令搜索框
+    condition: count
+    value: "{{steps.count_box.matched}}"

@@ -1,5 +1,63 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 流程执行器（RUN-01 / RUN-05）
+
+**范围**：新增 `library/flows/*.yaml` 流程（步骤模型 + 校验 + 渲染）、`core/runner.py`
+执行器（步骤日志 / 重试 / 失败截图 / abort）、`elementrpa run` 子命令与 JSON 报告；
+补齐桌面与图片的 `screenshot` / `wait` / `assert_that`；`lib audit` 覆盖流程。
+
+**验证**：339 项测试（265 passed / 35 skipped / 39 deselected），`ruff` 0，`scripts/ci.sh` 绿。
+真机：`elementrpa run 示例-桌面搜索框` → 3 步全 ok（2101 / 320 / 321ms），报告落到
+`.cache/reports/run-20261130-141009.json`；`lib audit` → 「16 个元素 · 1 个流程无问题」。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增 `core/flows.py`：`Flow` / `FlowStep` / `RetrySpec` / `FlowDefaults` / `FlowLibrary` | 新功能 | 否 |
+| B | 流程放在 `library/flows/<名字>.yaml`，不参与元素索引（只扫 `tgt_*.yaml`） | 契约 | 否 |
+| C | 步骤动作 10 种：`click / input / read / count / wait / assert_that / screenshot / scroll / goto / sleep` | 新功能 | 否 |
+| D | 两层渲染：`{{vars.x}}` / `{{steps.<key>.text|matched|count|engine}}` → 元素参数 `{{name}}`；整串单占位保留类型 | 契约 | 否 |
+| E | 加载期校验：占位符前向引用、id / 引用名重复、`target` 解析不到、YAML 打错键，全部报 `FlowInvalid` | 新功能 | 否 |
+| F | 新增 `core/runner.py`：`FlowRunner` / `FlowResult` / `StepResult`（耗时、尝试次数、engine、matched、text、截图） | 新功能 | 否 |
+| G | 执行语义：顺序执行、`1 + retry.times` 次、失败即 abort（后续标 `skipped`）、失败截图（先元素后全屏） | 新功能 | 否 |
+| H | `elementrpa run <流程> [-v k=v] [--report-dir] [--no-shot] [--json]`，退出码 0/1/2 | 新功能 | 否 |
+| I | 桌面 / 图片 `screenshot`（按 rect 裁屏）、`wait`（appear/disappear）、`assert_that`（exists/not_exists/visible/count/count_at_least） | 新功能 | 否 |
+| J | `lib audit` 增加流程体检；`elementrpa lib audit` 输出改为「N 个元素 · M 个流程」 | 新功能 | 否 |
+| K | 新增错误 `FlowInvalid` / `StepFailed` | 新增 API | 否 |
+
+### 2. 行为说明
+
+- **流程跟着库走**：整库导出会带上 `flows/`，一次导出就是"元素 + 流程"的完整方案。
+- **引用只能向后看**：`{{steps.x}}` 必须指向已经出现过的步骤，加载期就报错——
+  前向引用只会在运行时炸，且炸在第 5 步而第 1 步已经点过按钮。
+- **渲染在重试之外**：变量缺失属配置错误（`FlowInvalid`），重试没有意义；
+  渲染一次、重试 N 次，避免同一份数据被渲染成不同结果。
+- **失败默认中止**：本版不提供 `continue`（用户决策）——没有汇总报告时"继续跑"
+  只会把错误状态叠成一片假象，等 RUN-03 能说清"哪些步踩在错误状态上"再放开。
+- **截图失败不影响失败本身**：截图是证据，证据取不到时只丢截图，不掩盖原始异常。
+- **桌面/图片的动作收窄**：`wait` 只认 `appear` / `disappear`，`assert_that` 不认文本类
+  条件——像素与 UIA 没有可信的语义，拒收比假装比对更安全。
+- **报告字段一次定死**：`flow / started_at / elapsed_ms / status / steps[]`，
+  每步含 `index / id / action / target / status / attempts / elapsed_ms / engine /
+  strategy_index / matched / text / error / screenshot`（RUN-03 的 HTML 直接消费它）。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/core/flows.py` | **新增**：流程模型、校验、渲染、`FlowLibrary`（加载/保存/audit） |
+| `src/elementrpa/core/runner.py` | **新增**：`FlowRunner` + `StepResult` / `FlowResult` + JSON 报告 |
+| `src/elementrpa/core/errors.py` | 新增 `FlowInvalid` / `StepFailed` |
+| `src/elementrpa/actions/api.py` | `screenshot` / `wait` / `assert_that` 支持桌面与图片；`_shotter` 缓存；护栏文案更新 |
+| `src/elementrpa/cli.py` | 新增 `run` 子命令与 `_parse_vars`；`lib audit` 覆盖流程 |
+| `tests/test_flows.py` | **新增** 22 项（schema 11 + 渲染 5 + 加载 6） |
+| `tests/test_runner.py` | **新增** 13 项（顺序/报告/数据流/失败/截图/重试/分发） |
+| `tests/test_cli_run.py` | **新增** 9 项（退出码 0/1/2、变量、JSON、audit） |
+| `tests/test_facade_screen.py` | **新增** 15 项（裁屏、全屏回退、超时、状态/条件拒收） |
+| `library/flows/示例-桌面搜索框.yaml` | **新增**：只读示例（wait → count → assert_that） |
+| `docs/DESIGN.md` | 新增 §16（存放 / schema / 渲染 / 执行语义 / 报告 / 错误 / 限制）；§5 三库动作对照表 |
+
 ## v0.4.0 · 2026-11-30（发布摘要）
 
 桌面线与图片线合并发布，**三库（浏览器 / 桌面 / 图片）均可交付**；SAP 线仍暂缓（外部开关未确认）。

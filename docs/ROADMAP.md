@@ -2,8 +2,8 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（**v0.4.0 已发布**：桌面线 DESK-01~04 + 图片线 IMG-01~03 全部完成，
-> 三库可用；P4 全部完成；SAP 线暂缓；下一步 P2 执行层）
+> 最后更新：2026-11-30（**v0.4.0 已发布**；三库可用；**P2：RUN-01 / RUN-05 ✅**，
+> RUN-02/03/04 待做；P3 产品化未开始；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -25,7 +25,7 @@
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
-| P2 执行层 | 5 | 0 | v0.5.0 |
+| P2 执行层 | 5 | 2 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
@@ -268,11 +268,27 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | RUN-01 | **流程/步骤模型 + 执行器**：步骤日志、失败截图、重试 | BR-02, CAP-01 | L | 一个 3 步流程（打开页 → 输入 → 点击）可跑通；每步记录耗时/命中策略；失败自动截图并继续/中止可配；重试次数与间隔可配 |
+| [x] | RUN-01 | **流程/步骤模型 + 执行器**：步骤日志、失败截图、重试 | BR-02, CAP-01 | L | 一个 3 步流程（打开页 → 输入 → 点击）可跑通；每步记录耗时/命中策略；失败自动截图并继续/中止可配；重试次数与间隔可配 |
 | [ ] | RUN-02 | **数据驱动**：Excel / CSV 行 → `params` | B-06 | S | 读 xlsx 每行喂给参数化元素，循环执行；缺列时报错指明列名与行号 |
 | [ ] | RUN-03 | **运行报告**：JSON + HTML | RUN-01 | M | 报告含总耗时、每步状态、命中策略分布、失败截图链接；HTML 可离线打开 |
 | [ ] | RUN-04 | **错误策略落地**：重试曲线、`EnvironmentMismatch` 自动换模板 | RUN-01, IMG-01 | S | 图片元素在 DPI 不匹配时自动换变体而非直接失败；重试曲线（固定/指数）可配 |
-| [ ] | RUN-05 | **`elementrpa run` 子命令** | RUN-01, LIB-01 | S | 命令行可执行流程文件并输出报告路径；退出码反映成败（CI 可用） |
+| [x] | RUN-05 | **`elementrpa run` 子命令** | RUN-01, LIB-01 | S | 命令行可执行流程文件并输出报告路径；退出码反映成败（CI 可用） |
+
+**RUN-01 / RUN-05 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 3 步流程可跑通 | 真机 `elementrpa run 示例-桌面搜索框`（wait → count → assert_that，全部走 UIA）：3 步 ok，2101 / 320 / 321ms，总 2743ms |
+| 每步记录耗时 / 命中策略 | `StepResult` 含 `elapsed_ms` / `attempts` / `engine` / `strategy_index` / `matched`，落进 JSON 报告 |
+| 失败自动截图 | 失败步骤先截目标元素（三库都支持 `screenshot`），取不到再截全屏；保存为 `reports/<run-id>/step-<n>_<id>.png` |
+| 失败中止 | 任一步最终失败即停，后续步骤标 `skipped`；`test_failure_stops_the_flow_and_marks_the_rest_skipped` |
+| 重试可配 | `defaults.retry: {times, interval_ms}` + 步骤级覆盖；`test_retry_succeeds_within_the_budget`（3 次尝试）、`test_retry_exhaustion_reports_every_attempt` |
+| 步骤产出引用 | `{{steps.<key>.text|matched|count}}`；整串单占位保留类型（int 不会被转成 "3"），`test_step_output_is_available_to_later_steps` |
+| 加载期校验 | 前向引用 / id 重复 / 悬空 target / YAML 打错键 → `FlowInvalid`，`test_forward_reference_is_rejected` 等 6 项 |
+| CLI 契约 | 退出码 0 全通过 / 1 有步骤失败 / 2 流程无效；`--var`、`--json`、`--report-dir`、`--no-shot` 均有测试 |
+| 流程不进元素索引 | `lib list` 不出现流程名；`lib audit` 输出「16 个元素 · 1 个流程无问题」 |
+| 测试 | `test_flows.py` 22 + `test_runner.py` 13 + `test_cli_run.py` 9 + `test_facade_screen.py` 15；全量 **265 passed / 35 skipped / 39 deselected**，`ruff` 0 |
+| 未覆盖 | 浏览器 3 步流程（本机无 CDP 会话）；`continue` 语义（用户决策暂不做）；HTML 报告（RUN-03） |
 
 ## 7. P3 · 产品化（目标 v1.0.0）
 

@@ -195,3 +195,26 @@ class TemplateMissing(ElementRPAError):
         )
         self.path = path
         self.target_name = target_name
+
+
+class FlowInvalid(ElementRPAError):
+    """A flow file is unusable: broken YAML, bad schema, or a dangling reference.
+
+    Flows are validated as a whole before anything runs — a flow that would fail
+    on step 4 must not start step 1.
+    """
+
+
+class StepFailed(ElementRPAError):
+    """A flow step failed after its retries were exhausted.
+
+    The original error is kept as ``__cause__``; the message carries the step
+    index / id so a report can point at it without re-parsing logs.
+    """
+
+    def __init__(self, step_index: int, step_id: str, cause: BaseException) -> None:
+        super().__init__(
+            f"步骤 {step_index}（{step_id}）失败：{type(cause).__name__}: {cause}"
+        )
+        self.step_index = step_index
+        self.step_id = step_id
