@@ -41,7 +41,21 @@ async function openTab(url) {
   return { ok: true, count: 1, text: String(tab.id), tabs: [{ id: tab.id, url }] };
 }
 
+async function info() {
+  const manifest = chrome.runtime.getManifest();
+  return {
+    ok: true,
+    count: 1,
+    text: manifest.version,
+    version: manifest.version,
+    name: manifest.name,
+    base: BASE,
+    poll_ms: POLL_MS,
+  };
+}
+
 async function runCommand(command) {
+  if (command.cmd === "info") return info();
   if (command.cmd === "list_tabs") return listTabs();
   if (command.cmd === "open_tab") return openTab(String(command.args.url || ""));
   const tab = await targetTab();

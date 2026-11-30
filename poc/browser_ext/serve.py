@@ -159,6 +159,8 @@ def selftest(token: str, interactive: bool = False) -> int:
         found = server.enqueue(
             "find", {"strategy": {"engine": "css", "value": "#login-btn"}}, timeout=5
         )
+        version = server.enqueue("info", timeout=5)
+        print("扩展版本:", version.get("version") or "（旧版无 info 命令）")
         print("ping:", pong.get("text"))
         print("find:", json.dumps(found, ensure_ascii=False))
         ok = pong.get("ok") and found.get("id") == "login-btn"
