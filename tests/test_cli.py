@@ -158,3 +158,120 @@ def test_missing_library_exits_with_hint(runner: CliRunner, tmp_path: Path) -> N
     result = _invoke(runner, tmp_path, "lib", "list")
     assert result.exit_code == 2
     assert "library" in result.output.lower()
+
+
+# --------------------------------------------------------------------- img
+
+
+def _add_image_target(project: Path) -> None:
+    """Write one image element with a real PNG template into the copy."""
+    import cv2
+    import numpy as np
+
+    group = project / "library" / "image" / "poc"
+    (group / "tpl").mkdir(parents=True, exist_ok=True)
+    (group / "_group.yaml").write_text("title: PoC 图片\n", encoding="utf-8")
+    ok, buffer = cv2.imencode(".png", np.full((6, 10, 3), 200, dtype=np.uint8))
+    assert ok
+    (group / "tpl" / "box.png").write_bytes(buffer.tobytes())
+    (group / "tgt_000200.yaml").write_text(
+        "id: tgt_000200\n"
+        "name: 图片按钮\n"
+        "kind: image\n"
+        "capture:\n"
+        "  dpi_scale: 1.0\n"
+        "  resolution: [1920, 1080]\n"
+        "  theme: light\n"
+        "strategies:\n"
+        "  - engine: template\n"
+        "    value:\n"
+        "      templates:\n"
+        "        - file: tpl/box.png\n"
+        "          scale: 1.0\n",
+        encoding="utf-8",
+    )
+
+
+def _fake_image_driver(found: bool):
+    """Build a stand-in ``ImageDriver`` class for CLI tests."""
+    from elementrpa.drivers import image as image_mod
+    from elementrpa.drivers.desktop import Rect
+
+    class FakeDriver:
+        scale = 1.0
+
+        def __init__(self, base_dir: Path) -> None:
+            self.base_dir = base_dir
+
+        def locate_first(self, target):
+            if not found:
+                return None
+            return image_mod.ImageHandle(
+                driver=self,
+                rect=Rect(172, 165, 266, 189),
+                score=0.97,
+                template=target.strategies[0].template_payload.templates[0],
+                strategy=target.strategies[0],
+                strategy_index=0,
+                matched=1,
+            )
+
+        def count(self, target) -> int:
+            return 1 if found else 0
+
+        def save_png(self, path, region=None) -> Path:
+            return Path(path)
+
+        def close(self) -> None:
+            return None
+
+    return FakeDriver
+
+
+def test_img_match_reports_the_hit(
+    runner: CliRunner, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add_image_target(project)
+    from elementrpa.drivers import image as image_mod
+
+    monkeypatch.setattr(image_mod, "ImageDriver", _fake_image_driver(found=True))
+    result = _invoke(runner, project, "img", "match", "image/poc/图片按钮", "--json")
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["ok"] is True
+    assert payload["rect"] == [172, 165, 266, 189]
+    assert payload["matched"] == 1
+    assert payload["template"] == "tpl/box.png"
+
+
+def test_img_match_exits_1_when_nothing_matches(
+    runner: CliRunner, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add_image_target(project)
+    from elementrpa.drivers import image as image_mod
+
+    monkeypatch.setattr(image_mod, "ImageDriver", _fake_image_driver(found=False))
+    result = _invoke(runner, project, "img", "match", "image/poc/图片按钮")
+
+    assert result.exit_code == 1
+    assert "未命中" in result.output
+
+
+def test_img_match_rejects_a_non_image_target(
+    runner: CliRunner, project: Path
+) -> None:
+    result = _invoke(runner, project, "img", "match", "browser/poc/login/登录按钮")
+
+    assert result.exit_code == 2
+    assert "img match 只处理 image 元素" in result.output
+
+
+def test_audit_reports_a_missing_template(runner: CliRunner, project: Path) -> None:
+    _add_image_target(project)
+    (project / "library/image/poc/tpl/box.png").unlink()
+
+    result = _invoke(runner, project, "lib", "audit")
+
+    assert result.exit_code == 1
+    assert "template missing" in result.output

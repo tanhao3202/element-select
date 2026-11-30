@@ -1,7 +1,8 @@
-"""Drivers: browser (CDP/Playwright), desktop (UIA); image comes later."""
+"""Drivers: browser (CDP/Playwright), desktop (UIA), image (template matching)."""
 
 from elementrpa.drivers.browser import BrowserCollection, BrowserDriver, BrowserHandle
 from elementrpa.drivers.desktop import ControlNode, DesktopDriver, WindowInfo
+from elementrpa.drivers.image import ImageDriver, ImageHandle
 
 __all__ = [
     "BrowserCollection",
@@ -9,5 +10,7 @@ __all__ = [
     "BrowserHandle",
     "ControlNode",
     "DesktopDriver",
+    "ImageDriver",
+    "ImageHandle",
     "WindowInfo",
 ]

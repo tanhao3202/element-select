@@ -1206,7 +1206,8 @@ class ElementLibrary:
         """Scan the whole library and return a list of problems (empty if healthy).
 
         Checks (DESIGN.md §9.3): empty strategy chain, missing screenshot asset,
-        dangling image-strategy reference, engine/kind mismatch.
+        missing template file, dangling image-strategy reference, engine/kind
+        mismatch.
         """
         problems: list[str] = []
         for target in self.all_targets():
@@ -1230,10 +1231,20 @@ class ElementLibrary:
                             f"{target.id} ({target.name}): strategy #{idx} refs "
                             f"unknown image target {strategy.ref!r}"
                         )
-                elif target.kind.value == "browser" and strategy.engine.value == "image":
-                    problems.append(
-                        f"{target.id} ({target.name}): image engine needs kind=image"
-                    )
+                elif strategy.engine is Engine.TEMPLATE:
+                    if target.kind.value != "image":
+                        problems.append(
+                            f"{target.id} ({target.name}): strategy #{idx} uses the "
+                            "template engine, which needs kind=image"
+                        )
+                        continue
+                    for variant in strategy.template_payload.templates:
+                        template = base / variant.file
+                        if not template.is_file():
+                            problems.append(
+                                f"{target.id} ({target.name}): strategy #{idx} "
+                                f"template missing -> {template}"
+                            )
         return problems
 
 

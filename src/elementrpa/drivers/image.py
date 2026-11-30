@@ -1,0 +1,614 @@
+"""Image driver — template matching against the live screen (DESIGN.md §13).
+
+The image backend is the last resort of the locator chain: when no semantic
+locator (DOM / UIA) can describe the target, look for its pixels. It is fully
+decoupled from the browser and desktop drivers, and works on any platform the
+``mss`` screenshot backend supports.
+
+Layering matters here: only :meth:`ImageDriver._match` touches OpenCV, while
+variant selection, region arithmetic and NMS are pure functions — so most of
+this module is testable without the native dependency.
+
+Example:
+    >>> from elementrpa.drivers.image import ImageDriver
+    >>> drv = ImageDriver(base_dir="library/image/poc/登录按钮")
+    >>> handle = drv.locate_first(target)
+    >>> print(handle.rect.as_tuple(), round(handle.score, 3))
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Self
+
+from elementrpa.core.errors import (
+    ActionFailed,
+    ImageUnavailable,
+    LocateTimeout,
+    TemplateMissing,
+)
+from elementrpa.core.models import (
+    Engine,
+    Expect,
+    Strategy,
+    Target,
+    TemplatePayload,
+    TemplateVariant,
+)
+from elementrpa.drivers.desktop import Rect
+
+#: How long :meth:`ImageDriver.locate` keeps re-matching before giving up.
+DEFAULT_TIMEOUT_MS = 5000
+
+#: Similarity used when neither the variant nor the strategy sets a threshold.
+DEFAULT_THRESHOLD = 0.85
+
+#: IoU above which two boxes are considered the same hit (DESIGN.md §4).
+NMS_IOU = 0.3
+
+#: Poll interval between match attempts inside :meth:`ImageDriver.locate`.
+POLL_INTERVAL_S = 0.15
+
+
+def _require_backend() -> None:
+    """Ensure the screenshot / matching backend is importable.
+
+    Raises:
+        ImageUnavailable: ``mss``, ``numpy`` or ``opencv-python-headless``
+            is missing. The message carries the install command.
+    """
+    try:
+        import mss  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - depends on install
+        raise ImageUnavailable(
+            "mss is not installed; run: uv add mss opencv-python-headless"
+        ) from exc
+    try:
+        import cv2  # noqa: F401
+        import numpy  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - depends on install
+        raise ImageUnavailable(
+            "opencv-python-headless / numpy is not installed; run: "
+            "uv add mss opencv-python-headless"
+        ) from exc
+
+
+def has_interactive_desktop() -> bool:
+    """Whether the current session has an unlocked, interactive desktop.
+
+    ``mss`` (GDI) returns an all-black frame when the workstation is locked or
+    an RDP session is disconnected — a silently useless screenshot that would
+    later match any black template with score 1.0. Checking up-front turns that
+    into an actionable error instead of a mysterious "matched" result.
+
+    Returns:
+        ``True`` on non-Windows platforms (no cheap check available).
+    """
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    try:
+        return bool(ctypes.windll.user32.GetForegroundWindow())
+    except (AttributeError, OSError):  # pragma: no cover - defensive
+        return True
+
+
+def system_scale() -> float:
+    """Current Windows display scale as a ratio (``1.0`` = 100%).
+
+    Uses the *system* scaling rather than the effective per-monitor one: image
+    templates are stored per scale (100% / 125% / 150%), which is a system-wide
+    setting in practice.
+
+    Returns:
+        ``1.0`` on non-Windows, or when neither API can report the value.
+    """
+    if sys.platform != "win32":
+        return 1.0
+    import ctypes
+
+    try:
+        scale = int(ctypes.windll.shcore.GetScaleFactorForDevice(0))
+        if scale > 0:
+            return round(scale / 100.0, 2)
+    except (AttributeError, OSError):  # pragma: no cover - pre Win8.1
+        pass
+    try:
+        dpi = int(ctypes.windll.user32.GetDpiForSystem())
+    except (AttributeError, OSError):  # pragma: no cover - pre Win10 1607
+        return 1.0
+    return round(dpi / 96.0, 2) if dpi > 0 else 1.0
+
+
+def iou(first: Rect, second: Rect) -> float:
+    """Intersection-over-union of two rectangles.
+
+    Args:
+        first: First rectangle.
+        second: Second rectangle.
+
+    Returns:
+        ``0.0`` when they do not overlap, otherwise the IoU ratio.
+    """
+    left = max(first.left, second.left)
+    top = max(first.top, second.top)
+    right = min(first.right, second.right)
+    bottom = min(first.bottom, second.bottom)
+    if right <= left or bottom <= top:
+        return 0.0
+    inter = (right - left) * (bottom - top)
+    union = first.width * first.height + second.width * second.height - inter
+    return inter / union if union > 0 else 0.0
+
+
+def pick_variants(
+    templates: list[TemplateVariant], scale: float | None = None
+) -> list[TemplateVariant]:
+    """Order template variants for the current display scale (DESIGN.md §4).
+
+    Exact-scale variants come first, then scale-agnostic ones (``scale: null``),
+    then the rest by ascending distance — a slightly wrong variant still beats
+    declaring failure, so nothing is dropped unless it simply is not needed.
+
+    Args:
+        templates: Declared variants, in author order.
+        scale: Current scale ratio; ``None`` keeps the author order.
+
+    Returns:
+        The variants to try, in order.
+    """
+    if scale is None or not templates:
+        return list(templates)
+    exact: list[TemplateVariant] = []
+    generic: list[TemplateVariant] = []
+    near: list[tuple[float, int, TemplateVariant]] = []
+    for position, variant in enumerate(templates):
+        if variant.scale is None:
+            generic.append(variant)
+        elif abs(variant.scale - scale) < 1e-6:
+            exact.append(variant)
+        else:
+            near.append((abs(variant.scale - scale), position, variant))
+    near.sort(key=lambda item: (item[0], item[1]))
+    return exact + generic + [variant for _, _, variant in near]
+
+
+def region_rect(region: list[float] | None, screen: Rect) -> Rect:
+    """Convert a relative search region into physical pixels.
+
+    Args:
+        region: ``[x1, y1, x2, y2]`` screen ratios, or ``None`` for full screen.
+        screen: Screen rectangle reported by the capture backend.
+
+    Returns:
+        The region in physical pixels, clamped to ``screen``.
+    """
+    if region is None:
+        return screen
+    x1, y1, x2, y2 = region
+    left = screen.left + round(screen.width * x1)
+    top = screen.top + round(screen.height * y1)
+    right = screen.left + round(screen.width * x2)
+    bottom = screen.top + round(screen.height * y2)
+    left = max(screen.left, min(screen.right - 1, left))
+    top = max(screen.top, min(screen.bottom - 1, top))
+    right = max(left + 1, min(screen.right, right))
+    bottom = max(top + 1, min(screen.bottom, bottom))
+    return Rect(left, top, right, bottom)
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    """One template match on screen."""
+
+    rect: Rect
+    score: float
+    variant: TemplateVariant
+
+
+@dataclass(frozen=True, slots=True)
+class ImageHandle:
+    """A resolved image target (mirrors ``DesktopHandle`` semantics)."""
+
+    driver: ImageDriver
+    rect: Rect
+    score: float
+    template: TemplateVariant
+    strategy: Strategy
+    strategy_index: int
+    matched: int
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialise for ``--json`` output."""
+        return {
+            "rect": list(self.rect.as_tuple()),
+            "size": [self.rect.width, self.rect.height],
+            "score": round(self.score, 4),
+            "template": self.template.file,
+            "scale": self.template.scale,
+            "strategy_index": self.strategy_index,
+            "matched": self.matched,
+        }
+
+
+def nms(hits: list[Hit], threshold: float = NMS_IOU) -> list[Hit]:
+    """Drop overlapping duplicates, keeping the highest score.
+
+    Args:
+        hits: Candidate hits in any order.
+        threshold: IoU above which a box counts as a duplicate.
+
+    Returns:
+        Non-overlapping hits, best score first.
+    """
+    kept: list[Hit] = []
+    for hit in sorted(hits, key=lambda item: item.score, reverse=True):
+        if all(iou(hit.rect, other.rect) <= threshold for other in kept):
+            kept.append(hit)
+    return kept
+
+
+class ImageDriver:
+    """Screen-capture + template-matching driver for ``kind: image`` targets.
+
+    Args:
+        base_dir: Directory that ``templates[].file`` paths are relative to —
+            in a library this is the folder holding the element YAML.
+        scale: Override the detected display scale (tests, or a template set
+            captured on another machine).
+    """
+
+    def __init__(
+        self, base_dir: Path | str = ".", *, scale: float | None = None
+    ) -> None:
+        _require_backend()
+        self.base_dir = Path(base_dir)
+        self._scale = scale
+        self._sct: Any | None = None
+        self._last_best = 0.0
+
+    # ------------------------------------------------------------- screens
+
+    @property
+    def scale(self) -> float:
+        """Display scale ratio used to choose template variants."""
+        if self._scale is None:
+            self._scale = system_scale()
+        return self._scale
+
+    def _capture(self) -> Any:
+        """Lazily created ``mss`` instance (reused across grabs)."""
+        if self._sct is None:
+            import mss
+
+            self._sct = mss.mss()
+        return self._sct
+
+    def screen(self) -> Rect:
+        """Full virtual-screen rectangle (all monitors, physical pixels)."""
+        monitor = self._capture().monitors[0]
+        return Rect(
+            int(monitor["left"]),
+            int(monitor["top"]),
+            int(monitor["left"]) + int(monitor["width"]),
+            int(monitor["top"]) + int(monitor["height"]),
+        )
+
+    def grab(self, region: Rect | None = None) -> Any:
+        """Grab the screen (or a sub-rectangle) as a BGRA ``numpy`` array.
+
+        Args:
+            region: Rectangle to grab; ``None`` grabs the whole virtual screen.
+
+        Returns:
+            ``(height, width, 4)`` uint8 array in physical pixels.
+
+        Raises:
+            ActionFailed: When the session has no interactive desktop (locked /
+                disconnected), or the capture backend returns an empty frame.
+        """
+        import numpy as np
+
+        if not has_interactive_desktop():
+            raise ActionFailed(
+                "抓屏不可用：当前会话没有可交互桌面（屏幕已锁定或远程会话已断开）\n"
+                "  → 解锁屏幕 / 重新连接远程桌面后重试"
+            )
+        area = region or self.screen()
+        shot = self._capture().grab(
+            {
+                "left": area.left,
+                "top": area.top,
+                "width": area.width,
+                "height": area.height,
+            }
+        )
+        if shot.width <= 0 or shot.height <= 0:
+            raise ActionFailed(
+                "抓屏返回空画面（0×0）\n"
+                "  → 检查远程桌面会话是否已断开、桌面是否被锁屏"
+            )
+        return np.frombuffer(shot.bgra, dtype=np.uint8).reshape(
+            shot.height, shot.width, 4
+        )
+
+    def save_png(self, path: Path | str, region: Rect | None = None) -> Path:
+        """Write a screenshot to disk (used by the CLI and by IMG-03 later).
+
+        Args:
+            path: Destination PNG path.
+            region: Optional sub-rectangle; ``None`` saves the whole screen.
+
+        Returns:
+            The written path.
+        """
+        import cv2
+
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        frame = self.grab(region)
+        image = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        ok, buffer = cv2.imencode(".png", image)
+        if not ok:  # pragma: no cover - encoder failure is environmental
+            raise ActionFailed(f"PNG 编码失败：{destination}")
+        destination.write_bytes(buffer.tobytes())
+        return destination
+
+    # ------------------------------------------------------------ locating
+
+    def locate_first(self, target: Target) -> ImageHandle | None:
+        """Best hit, or ``None`` when nothing reaches the threshold.
+
+        Used for previews (GUI verify, CLI ``--json``) where "not found" is a
+        result rather than an exception.
+        """
+        hits, index, strategy = self._search(target)
+        if not hits:
+            return None
+        return self._handle(hits, index, strategy, len(hits))
+
+    def locate(
+        self, target: Target, *, timeout_ms: int | None = None
+    ) -> ImageHandle:
+        """Locate ``target``, polling until the timeout expires.
+
+        Args:
+            target: Image target whose first ``template`` strategy matches.
+            timeout_ms: Retry budget; defaults to :data:`DEFAULT_TIMEOUT_MS`.
+
+        Returns:
+            The resolved handle (``matched`` reports how many hits were seen).
+
+        Raises:
+            LocateTimeout: No hit before the deadline, or ``expect: one`` with
+                several hits (reported as ambiguity instead of guessing).
+            ActionFailed: The target has no usable ``template`` strategy.
+            TemplateMissing: A declared template file does not exist.
+        """
+        deadline = time.monotonic() + (timeout_ms or DEFAULT_TIMEOUT_MS) / 1000
+        attempts = 0
+        while True:
+            attempts += 1
+            hits, index, strategy = self._search(target)
+            if hits and strategy is not None:
+                handle = self._handle(hits, index, strategy, len(hits))
+                if target.expect is Expect.ONE and handle.matched > 1:
+                    raise LocateTimeout(
+                        target.name,
+                        [
+                            (
+                                f"策略 #{index}（{strategy.engine.value}）"
+                                f"歧义 {handle.matched} 个匹配（expect: one）"
+                            ),
+                            "收窄 region / 提高 threshold，或把 expect 改为 many",
+                        ],
+                        timeout_ms / 1000 if timeout_ms else DEFAULT_TIMEOUT_MS / 1000,
+                    )
+                return handle
+            if time.monotonic() >= deadline:
+                seconds = (timeout_ms or DEFAULT_TIMEOUT_MS) / 1000
+                raise LocateTimeout(
+                    target.name,
+                    [
+                        (
+                            f"最高分 {self._last_best:.3f}，未达阈值"
+                            f"（缩放 {self.scale}，尝试 {attempts} 次）"
+                        ),
+                        "确认模板与当前界面一致：主题、DPI 缩放、是否被遮挡",
+                    ],
+                    seconds,
+                )
+            time.sleep(POLL_INTERVAL_S)
+
+    def locate_all(self, target: Target) -> list[ImageHandle]:
+        """Every hit of the first matching strategy (single attempt)."""
+        hits, index, strategy = self._search(target)
+        if strategy is None:
+            return []
+        return [self._handle([hit], index, strategy, len(hits)) for hit in hits]
+
+    def count(self, target: Target) -> int:
+        """Number of current matches (0 when nothing is found)."""
+        return len(self._search(target)[0])
+
+    def close(self) -> None:
+        """Release the capture backend (the screen itself is untouched)."""
+        if self._sct is not None:
+            self._sct.close()
+            self._sct = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    # ----------------------------------------------------------- internals
+
+    def _handle(
+        self,
+        hits: list[Hit],
+        index: int,
+        strategy: Strategy,
+        matched: int,
+    ) -> ImageHandle:
+        """Wrap the best hit of ``hits`` into a handle."""
+        best = max(hits, key=lambda item: item.score)
+        return ImageHandle(
+            driver=self,
+            rect=best.rect,
+            score=best.score,
+            template=best.variant,
+            strategy=strategy,
+            strategy_index=index,
+            matched=matched,
+        )
+
+    def _search(
+        self, target: Target
+    ) -> tuple[list[Hit], int, Strategy | None]:
+        """Walk the strategy chain once and return the first strategy's hits.
+
+        Raises:
+            ActionFailed: The target declares no ``template`` strategy, so the
+                image driver has nothing it can resolve (silently reporting
+                "0 matches" would look like a threshold problem instead).
+        """
+        self._last_best = 0.0
+        screen = self.screen()
+        saw_template = False
+        for index, strategy in enumerate(target.strategies):
+            if strategy.engine is not Engine.TEMPLATE:
+                continue
+            saw_template = True
+            payload = strategy.template_payload
+            area = region_rect(payload.region, screen)
+            frame = self.grab(area)
+            for variant in pick_variants(payload.templates, self.scale):
+                hits = self._match(
+                    frame, area, variant, payload, strategy, target
+                )
+                if hits:
+                    return hits, index, strategy
+        if not saw_template:
+            engines = ", ".join(item.engine.value for item in target.strategies)
+            raise ActionFailed(
+                f"图片目标 {target.name!r} 没有 template 策略（现有：{engines}）\n"
+                "  → 图片库元素的第一条策略应为 engine: template + templates 列表"
+            )
+        return [], -1, None
+
+    def _match(
+        self,
+        frame: Any,
+        area: Rect,
+        variant: TemplateVariant,
+        payload: TemplatePayload,
+        strategy: Strategy,
+        target: Target,
+    ) -> list[Hit]:
+        """Match one template variant against a grabbed frame.
+
+        Args:
+            frame: BGRA frame of ``area`` grabbed by :meth:`grab`.
+            area: Screen rectangle the frame was taken from.
+            variant: Template to look for.
+            payload: Strategy payload (grayscale / multi / region).
+            strategy: Owning strategy (provides the fallback threshold).
+            target: Target being located (used in error messages).
+
+        Returns:
+            Hits above the threshold, best first.
+        """
+        import cv2
+        import numpy as np
+
+        path = self._template_path(variant.file)
+        template = self._read_image(path, payload.grayscale, target)
+        if template.shape[0] > frame.shape[0] or template.shape[1] > frame.shape[1]:
+            return []  # template bigger than the search area: cannot match
+        screen_image = (
+            cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY) if payload.grayscale else frame
+        )
+        if not payload.grayscale:
+            screen_image = cv2.cvtColor(screen_image, cv2.COLOR_BGRA2BGR)
+        scores = cv2.matchTemplate(
+            screen_image, template, cv2.TM_CCOEFF_NORMED
+        )
+        scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        threshold = self._threshold(variant, strategy)
+        height, width = template.shape[:2]
+        self._last_best = float(scores.max()) if scores.size else 0.0
+        if self._last_best < threshold:
+            return []
+
+        hits: list[Hit] = []
+        if payload.multi:
+            ys, xs = np.where(scores >= threshold)
+            for y, x in zip(ys.tolist(), xs.tolist(), strict=True):
+                hits.append(
+                    Hit(
+                        rect=Rect(
+                            area.left + int(x),
+                            area.top + int(y),
+                            area.left + int(x) + int(width),
+                            area.top + int(y) + int(height),
+                        ),
+                        score=float(scores[y, x]),
+                        variant=variant,
+                    )
+                )
+            return nms(hits)
+        y, x = np.unravel_index(int(scores.argmax()), scores.shape)
+        return [
+            Hit(
+                rect=Rect(
+                    area.left + int(x),
+                    area.top + int(y),
+                    area.left + int(x) + int(width),
+                    area.top + int(y) + int(height),
+                ),
+                score=float(scores[y, x]),
+                variant=variant,
+            )
+        ]
+
+    def _threshold(self, variant: TemplateVariant, strategy: Strategy) -> float:
+        """Effective threshold: variant, then strategy, then default."""
+        for candidate in (variant.threshold, strategy.threshold, DEFAULT_THRESHOLD):
+            if candidate is not None:
+                return float(candidate)
+        return DEFAULT_THRESHOLD  # pragma: no cover - DEFAULT_THRESHOLD is set
+
+    def _template_path(self, file: str) -> Path:
+        """Resolve ``templates[].file`` against :attr:`base_dir`."""
+        path = Path(file)
+        return path if path.is_absolute() else self.base_dir / path
+
+    def _read_image(
+        self, path: Path, grayscale: bool, target: Target
+    ) -> Any:
+        """Load a template image, tolerating non-ASCII paths.
+
+        ``cv2.imread`` silently fails on non-ASCII paths on Windows, so the
+        bytes are read with ``numpy`` and decoded in memory.
+
+        Raises:
+            TemplateMissing: The file does not exist.
+            ActionFailed: The file exists but is not a readable image.
+        """
+        import cv2
+        import numpy as np
+
+        if not path.is_file():
+            raise TemplateMissing(str(path), target.name)
+        data = np.fromfile(str(path), dtype=np.uint8)
+        flag = cv2.IMREAD_GRAYSCALE if grayscale else cv2.IMREAD_COLOR
+        image = cv2.imdecode(data, flag)
+        if image is None:
+            raise ActionFailed(f"模板不是可读的图片：{path}")
+        return image

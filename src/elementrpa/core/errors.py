@@ -173,3 +173,25 @@ class WindowMinimized(ElementRPAError):
             "  → 先还原窗口，或用 DesktopDriver.attach(..., restore=True) 让驱动代为还原"
         )
         self.title = title
+
+
+class ImageUnavailable(ElementRPAError):
+    """The image backend (screen capture / OpenCV) cannot be used.
+
+    Raised when ``mss`` or ``opencv-python-headless`` is missing, or when the
+    screen cannot be captured (no interactive session). The message carries
+    the fix.
+    """
+
+
+class TemplateMissing(ElementRPAError):
+    """A ``template`` strategy points at a template file that does not exist."""
+
+    def __init__(self, path: str, target_name: str) -> None:
+        super().__init__(
+            f"template for {target_name!r} not found: {path}\n"
+            "  → 重新抓取模板，或修正 templates[].file"
+            "（相对元素 YAML 所在目录，如 tpl/xxx.png）"
+        )
+        self.path = path
+        self.target_name = target_name

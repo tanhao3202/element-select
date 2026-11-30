@@ -56,7 +56,7 @@ jobs:
       # gui 用例需要桌面会话、desktop 用例需要真实业务窗口，CI 一律排除；
       # integration 用例在 CDP 9222 不可用时由测试自身 skip，不会 fail
       - name: Run tests
-        run: uv run --frozen pytest -q -m "not gui and not desktop" --junitxml=reports/junit.xml
+        run: uv run --frozen pytest -q -m "not gui and not desktop and not screen" --junitxml=reports/junit.xml
 
       - name: Upload test report
         if: always()

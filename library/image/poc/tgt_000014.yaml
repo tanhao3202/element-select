@@ -1,0 +1,23 @@
+id: tgt_000014
+name: 指令搜索框
+kind: image
+expect: one
+tags: []
+aliases: []
+capture:
+  captured_at: '2026-11-30T11:42:16.251086'
+  note: IMG-01 验收样本 · 取自影刀设计器搜索框 (172, 165, 266, 189)
+  dpi_scale: 1.0
+  resolution:
+    - 1920
+    - 1080
+  theme: light
+params: []
+strategies:
+  - engine: template
+    value:
+      templates:
+        - file: tpl/搜索指令_100.png
+          scale: 1.0
+      grayscale: true
+      multi: false

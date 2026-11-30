@@ -13,6 +13,8 @@ dependencies = [
     "pydantic>=2",
     "typer>=0.12",
     "pywinauto>=0.6.9 ; sys_platform == 'win32'",
+    "opencv-python-headless>=5.1.0.95",
+    "mss>=10.2.0",
 ]
 
 [dependency-groups]
@@ -34,4 +36,5 @@ markers = [
     "integration: requires a running Chrome with CDP on 127.0.0.1:9222",
     "gui: requires a desktop session for Tkinter",
     "desktop: requires Windows and a real application window (UIA)",
+    "screen: requires an interactive display (screen capture)",
 ]

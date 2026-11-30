@@ -37,8 +37,14 @@ desk_app = typer.Typer(
     no_args_is_help=True,
     help="桌面（UIA）：窗口枚举与控件树 dump",
 )
+img_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="图片（模板匹配）：在当前屏幕上定位图片元素",
+)
 app.add_typer(lib_app, name="lib")
 app.add_typer(desk_app, name="desk")
+app.add_typer(img_app, name="img")
 
 
 @dataclass
@@ -364,6 +370,108 @@ def desk_dump(
             typer.echo(f"共 {len(nodes)} 个控件，耗时 {elapsed * 1000:.0f}ms")
     except ElementRPAError as exc:
         _fail(exc)
+
+
+# ---------------------------------------------------------------------- img
+
+
+@img_app.command("match")
+def img_match(
+    ctx: typer.Context,
+    ref: Annotated[str, typer.Argument(help="图片元素引用（路径 / id / 元素名）")],
+    threshold: Annotated[
+        float | None,
+        typer.Option("--threshold", "-t", help="覆盖阈值（0~1，默认用 YAML 里的值）"),
+    ] = None,
+    timeout_ms: Annotated[
+        int, typer.Option("--timeout", help="重试预算（毫秒），默认 5000")
+    ] = 5000,
+    shot: Annotated[
+        Path | None, typer.Option("--shot", help="把命中区域裁成 PNG 存到该路径")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """在当前屏幕上匹配图片元素（只读：不点击、不改界面）。
+
+    示例：`elementrpa img match image/poc/搜索指令 --json`
+
+    未命中时退出码为 1，便于脚本 / CI 判断。
+    """
+    from elementrpa.core.models import Kind
+    from elementrpa.drivers.image import ImageDriver
+
+    lib = _library(ctx)
+    try:
+        target = lib.get(ref)
+        if target.kind is not Kind.IMAGE:
+            typer.secho(
+                f"错误：{ref!r} 是 {target.kind.value} 元素，img match 只处理 image 元素",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        if threshold is not None:
+            target = _with_threshold(target, threshold)
+        driver = ImageDriver(lib.path_of(target).parent)
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+
+    try:
+        handle = driver.locate_first(target)
+        matched = driver.count(target)
+        if shot is not None:
+            region = handle.rect if handle is not None else None
+            written = driver.save_png(shot, region)
+        else:
+            written = None
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+    finally:
+        driver.close()
+
+    if handle is None:
+        if as_json:
+            typer.echo(json.dumps({"ok": False, "matched": 0}, ensure_ascii=False))
+        else:
+            typer.secho("未命中：屏幕上没有达到阈值的匹配", fg=typer.colors.YELLOW)
+        raise typer.Exit(code=1)
+
+    if as_json:
+        payload = {
+            "ok": True,
+            "target": lib.ref_of(target),
+            "scale": driver.scale,
+            **handle.as_dict(),
+            "shot": str(written) if written else None,
+        }
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    typer.secho(
+        f"命中：{lib.ref_of(target)}  rect={handle.rect.as_tuple()}  "
+        f"score={handle.score:.3f}  matched={matched}",
+        fg=typer.colors.GREEN,
+    )
+    typer.echo(
+        f"  模板：{handle.template.file}（scale={handle.template.scale}）"
+        f" · 策略 #{handle.strategy_index} · 当前缩放 {driver.scale}"
+    )
+    if written is not None:
+        typer.echo(f"  截图：{written}")
+
+
+def _with_threshold(target: Any, threshold: float) -> Any:
+    """Return a copy of ``target`` with every template threshold overridden."""
+    data = target.model_dump(mode="json", exclude_none=True)
+    for strategy in data.get("strategies", []):
+        if strategy.get("engine") != "template":
+            continue
+        strategy["threshold"] = threshold
+        for variant in (strategy.get("value") or {}).get("templates", []):
+            variant["threshold"] = threshold
+    return type(target).model_validate(data)
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

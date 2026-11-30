@@ -20,6 +20,7 @@ from elementrpa.drivers.browser import (
     BrowserHandle,
 )
 from elementrpa.drivers.desktop import DesktopDriver, DesktopHandle
+from elementrpa.drivers.image import ImageDriver
 from elementrpa.library.library import ElementLibrary, GroupView
 from elementrpa.paths import resolve_library_root
 
@@ -30,6 +31,11 @@ DESKTOP_TIMEOUT_MS = 5000
 def _is_desktop(resolved: Any) -> bool:
     """True when the resolved reference is a desktop library target."""
     return isinstance(resolved, Target) and resolved.kind is Kind.DESKTOP
+
+
+def _is_image(resolved: Any) -> bool:
+    """True when the resolved reference is an image library target."""
+    return isinstance(resolved, Target) and resolved.kind is Kind.IMAGE
 
 
 def _desktop_timeout(timeout_ms: int | None) -> int:
@@ -151,6 +157,8 @@ class RPA:
         self._driver = BrowserDriver(cdp_url)
         self._desktop_driver: DesktopDriver | None = None
         self._desktop_key: str | None = None
+        self._image_driver: ImageDriver | None = None
+        self._image_key: str | None = None
         self.cdp_url = cdp_url
 
     # ------------------------------------------------------------- plumbing
@@ -204,6 +212,33 @@ class RPA:
             self._desktop_driver = DesktopDriver.for_target(target)
             self._desktop_key = key
         return self._desktop_driver
+
+    def _image(self, target: Target) -> ImageDriver:
+        """Return an image driver rooted at the target's library folder.
+
+        ``templates[].file`` is relative to the element YAML (DESIGN.md §4), so
+        the driver is rebuilt whenever the folder changes — templates of two
+        groups must not be resolved against each other.
+
+        Args:
+            target: Image target that must be registered in this library.
+
+        Returns:
+            A driver whose ``base_dir`` is the target's group folder.
+
+        Raises:
+            TargetNotFound: The target is not part of this library (an image
+                target cannot be resolved without knowing where its templates
+                live).
+        """
+        base = self.lib.path_of(target).parent
+        key = str(base)
+        if self._image_driver is None or self._image_key != key:
+            if self._image_driver is not None:
+                self._image_driver.close()
+            self._image_driver = ImageDriver(base)
+            self._image_key = key
+        return self._image_driver
 
     @property
     def elements(self) -> GroupView:
@@ -387,8 +422,9 @@ class RPA:
         """Return how many controls / elements the target currently matches.
 
         Desktop targets report the first strategy that hits (see
-        :meth:`DesktopDriver.count`); browser targets locate normally and
-        report the match count of the winning strategy.
+        :meth:`DesktopDriver.count`); image targets match their template on
+        screen (see :meth:`ImageDriver.count`); browser targets locate normally
+        and report the match count of the winning strategy.
         """
         resolved = self._resolve(target)
         if isinstance(resolved, DesktopHandle):
@@ -396,6 +432,9 @@ class RPA:
         if _is_desktop(resolved):
             rendered = render_target(resolved, params)
             return self._desktop(rendered).count(rendered)
+        if _is_image(resolved):
+            rendered = render_target(resolved, params)
+            return self._image(rendered).count(rendered)
         ref = self._browser_ref(resolved, "count")
         handle = self.browser.locate(ref, timeout_ms=timeout_ms, params=params)
         return handle.count()
@@ -510,8 +549,9 @@ class RPA:
             raise UnsupportedAction(
                 action,
                 "图像",
-                "图片驱动尚未实现（ROADMAP IMG-01）",
-                "先完成 IMG-01，或改用浏览器 / 桌面元素",
+                "图片目标目前只实现 count / locate（IMG-01）",
+                "点击等动作随 IMG-02（图片动作 + 跨库兜底）补齐；"
+                "现在可先用 rpa.count(图片元素) 校验定位",
             )
         return resolved
 
@@ -529,7 +569,7 @@ class RPA:
     # ------------------------------------------------------------ lifecycle
 
     def close(self) -> None:
-        """Detach from the browser and drop desktop window caches.
+        """Detach from the browser, drop desktop window caches, release capture.
 
         Chrome and the target applications keep running.
         """
@@ -538,6 +578,10 @@ class RPA:
             self._desktop_driver.close()
             self._desktop_driver = None
             self._desktop_key = None
+        if self._image_driver is not None:
+            self._image_driver.close()
+            self._image_driver = None
+            self._image_key = None
 
     def __enter__(self) -> Self:
         return self

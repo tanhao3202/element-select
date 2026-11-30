@@ -38,7 +38,10 @@ class Engine(str, Enum):
     CSS = "css"
     XPATH = "xpath"
     TEST_ID = "test_id"
+    #: Cross-library fallback: ``ref`` points at an ``image`` target (IMG-02).
     IMAGE = "image"
+    #: In-library image matching: ``value`` holds a :class:`TemplatePayload`.
+    TEMPLATE = "template"
     # Desktop (UIA) engines — DESIGN §3
     AUTOMATION_ID = "uia_automation_id"
     UIA_NAME = "uia_name"
@@ -85,7 +88,13 @@ class ParamSpec(BaseModel):
 
 
 class Capture(BaseModel):
-    """Capture provenance recorded by the picker on element creation."""
+    """Capture provenance recorded by the picker on element creation.
+
+    ``dpi_scale`` / ``resolution`` / ``theme`` are the image library's
+    environment fingerprint (DESIGN.md §4): a template that misses on another
+    machine is almost always a DPI or theme mismatch, so the evidence is stored
+    next to the template instead of being guessed later.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -93,6 +102,71 @@ class Capture(BaseModel):
     app_version: str | None = None
     captured_at: datetime | None = None
     note: str | None = None
+    dpi_scale: float | None = None
+    resolution: list[int] | None = None
+    theme: str | None = None
+
+
+class TemplateVariant(BaseModel):
+    """One template image of an image target, with its capture scale."""
+
+    model_config = ConfigDict(extra="allow")
+
+    file: str
+    threshold: float | None = None
+    scale: float | None = None
+
+    @model_validator(mode="after")
+    def _check_threshold(self) -> TemplateVariant:
+        """Reject thresholds outside the 0~1 similarity range.
+
+        Raises:
+            ValueError: When ``threshold`` is outside ``[0, 1]``.
+        """
+        if self.threshold is not None and not 0.0 <= self.threshold <= 1.0:
+            raise ValueError(
+                f"template threshold must be within [0, 1], got {self.threshold}"
+            )
+        return self
+
+
+class TemplatePayload(BaseModel):
+    """Value of a ``template`` strategy (DESIGN.md §4).
+
+    Attributes:
+        templates: Template variants; the first suitable one wins.
+        grayscale: Compare in grayscale (faster, tolerant to theme colours).
+        region: ``[x1, y1, x2, y2]`` screen ratios to restrict the search.
+        multi: Allow multiple hits (``expect: many`` scenarios).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    templates: list[TemplateVariant] = Field(min_length=1)
+    grayscale: bool = True
+    region: list[float] | None = None
+    multi: bool = False
+
+    @model_validator(mode="after")
+    def _check_region(self) -> TemplatePayload:
+        """Reject malformed search regions.
+
+        Raises:
+            ValueError: When ``region`` is not four increasing ratios in [0, 1].
+        """
+        region = self.region
+        if region is None:
+            return self
+        if len(region) != 4:
+            raise ValueError(
+                f"region needs [x1, y1, x2, y2], got {len(region)} value(s)"
+            )
+        x1, y1, x2, y2 = region
+        if not all(0.0 <= value <= 1.0 for value in region):
+            raise ValueError(f"region ratios must be within [0, 1], got {region}")
+        if x2 <= x1 or y2 <= y1:
+            raise ValueError(f"region must be x1 < x2 and y1 < y2, got {region}")
+        return self
 
 
 class BrowserContext(BaseModel):
@@ -143,14 +217,37 @@ class Strategy(BaseModel):
         """Ensure each engine carries the payload it needs.
 
         Raises:
-            ValueError: When ``image`` lacks ``ref`` or other engines lack ``value``.
+            ValueError: When ``image`` lacks ``ref``, ``template`` lacks a valid
+                payload, or other engines lack ``value``.
         """
         if self.engine is Engine.IMAGE:
             if not self.ref:
                 raise ValueError("image strategy requires 'ref' (target id of the image library)")
+        elif self.engine is Engine.TEMPLATE:
+            if self.value is None:
+                raise ValueError(
+                    "template strategy requires 'value' "
+                    "(templates / grayscale / region / multi)"
+                )
+            TemplatePayload.model_validate(self.value)
         elif self.value is None:
             raise ValueError(f"strategy engine '{self.engine.value}' requires 'value'")
         return self
+
+    @property
+    def template_payload(self) -> TemplatePayload:
+        """Typed view of a ``template`` strategy value.
+
+        Returns:
+            The validated payload.
+
+        Raises:
+            ValueError: When the strategy is not a ``template`` strategy or its
+                value does not match the payload schema.
+        """
+        if self.engine is not Engine.TEMPLATE:
+            raise ValueError(f"strategy engine {self.engine.value!r} is not 'template'")
+        return TemplatePayload.model_validate(self.value)
 
 
 class Target(BaseModel):
