@@ -185,6 +185,8 @@ ElementCollection:
   `count` / `count_at_least`（轮询至超时，失败抛 `AssertionFailed`）。
 - **`texts(scroll_collect=True)` 的已知限制**：按文本去重，完全相同的两行会合并为一条；
   这也是它只作为"批量读取快路径"、不替代逐项 `nth(i)` 的原因。
+  终止条件为**连续两轮「容器不再滚动且没有新增文本」**（v0.2.x 加固）：只判断"滚不动"
+  会把上一屏尚未渲染完的行漏掉。
 
 - **循环安全模式（写入设计，driver 实现须遵守）**：
   - 边遍历边删除场景：禁止用 `range(count)` 正序索引（删除会致索引漂移）；
@@ -680,5 +682,36 @@ AutomationId / Name / ClassName / 控件路径为候选策略。图片抓取：�
   ElementLibrary + drivers 的一个前端。
 - CLI（§9.5 的 `elementrpa lib ...`）与 GUI 共用同一 service 层：GUI 按钮调用的
   就是 `lib.rename()` / `lib.export()` 等同一批方法。
+
+### 10.7 检索、体检与状态记忆（ROADMAP UX-02~05）
+
+**A. 搜索过滤（UX-04）**
+
+- 匹配字段：引用路径、`name`、`id`、`tags`、`aliases`、每条策略的 `value`/`ref`，
+  以及**所有祖先分组的中文 `title`**（所以搜「登录」能搜到归属「登录表单」的整组元素）。
+- 大小写不敏感的子串匹配；结果计数显示为 `命中/总数 个元素`，空结果正常返回空树
+  （不报错、不弹窗）。
+- 过滤不重建详情：树刷新时用内部标志屏蔽 `<<TreeviewSelect>>`，避免把用户未保存的
+  编辑稿覆盖掉。
+- `↑`/`↓` 在当前可见元素间移动选中（跳过被过滤掉的分组）；`Esc` 或「清除」恢复全量。
+
+**B. 库操作菜单与体检面板（UX-02）**
+
+- 工具栏「库操作 ▾」= 导出所选分组 / 导出整库 / 导入 zip / 体检——全部调用
+  §9.5 的同一批 `export()` / `import_()` / `audit()`，GUI 不复制业务逻辑。
+- 导入固定走 `conflict="merge"`（安全重映射，不覆盖现有元素），结果在状态栏汇总
+  `导入 N · 跳过 M · 重映射 K`。
+- 体检结果落在「库体检」页签：`#` + 问题文本；问题行按首列 id 反查引用，
+  **双击跳到对应元素**（该元素被搜索过滤隐藏时自动清空搜索再跳转）。
+
+**C. 界面状态记忆（UX-05）**
+
+- 位置：`<project>/.cache/picker-ui.json`（**不是** `library/`，这是可丢弃的 UI 状态；
+  `.cache/` 已在 `.gitignore` 中）。测试用构造参数 `state_path=` 注入临时文件。
+- 字段：`version` / `geometry` / `sash` / `columns{idx,engine,value}`。
+- 容错：文件缺失、非 JSON、非对象、字段类型不符、数值越界（宽 20~4000，sash 60~8000）
+  都只让**该字段**回退默认值，绝不阻止启动；`geometry` 必须匹配 `WxH[+X+Y]` 才会回填。
+- 写入：临时文件 + `os.replace()` 原子替换；任何 `OSError` 只返回 `False`，不抛到 GUI。
+- 生命周期：启动时读取 → `after_idle` 应用（此时窗口已 realized）→ 关闭时采集并写盘。
 
 
