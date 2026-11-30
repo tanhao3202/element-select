@@ -289,3 +289,31 @@ def test_high_contrast_template_passes_the_gate(tmp_path: Path) -> None:
     ok, buffer = cv2.imencode(".png", image)
     assert ok
     assert template_contrast(buffer.tobytes()) > FLAT_TEMPLATE_STD
+
+
+def test_polling_does_not_repeat_the_offsite_probe(tmp_path: Path) -> None:
+    """The full-screen probe costs a match: it runs once, when reporting."""
+    from elementrpa.core.errors import LocateTimeout
+
+    frame = _frame()
+    perfect = _patch()
+    _paste(frame, perfect, 200, 120)
+    _write(tmp_path / "tpl" / "a.png", perfect)
+
+    grabs: list[int] = []
+
+    class Counting(FakeScreen):
+        def grab(self, region: Rect | None = None) -> np.ndarray:
+            grabs.append(1)
+            return super().grab(region)
+
+    with Counting(frame, tmp_path) as driver:
+        with pytest.raises(LocateTimeout):
+            driver.locate(
+                _target(_payload(), capture_rect=[30, 30, 60, 50]), timeout_ms=400
+            )
+        note = driver.last_note
+
+    assert note is not None
+    assert "全屏最高分" in note
+    assert len(grabs) <= 6, f"the probe must not repeat per poll, got {len(grabs)} grabs"

@@ -401,6 +401,7 @@ class ImageDriver:
         self._last_best = 0.0
         self._last_offsite: tuple[float, Rect | None] | None = None
         self._last_best_local = 0.0
+        self._miss_context: tuple[Any, ...] | None = None
         #: Human-readable explanation of the last search (``None`` when clean).
         self.last_note: str | None = None
 
@@ -512,6 +513,7 @@ class ImageDriver:
         """
         hits, index, strategy = self._search(target)
         if not hits:
+            self._ensure_note()
             return None
         return self._handle(hits, index, strategy, len(hits))
 
@@ -555,6 +557,8 @@ class ImageDriver:
                 return handle
             if time.monotonic() >= deadline:
                 seconds = (timeout_ms or DEFAULT_TIMEOUT_MS) / 1000
+                if self.last_note is None:
+                    self._ensure_note()
                 details = [
                     (
                         f"最高分 {self._last_best:.3f}，未达阈值"
@@ -661,6 +665,7 @@ class ImageDriver:
         self._last_best = 0.0
         self._last_offsite = None
         self.last_note = None
+        self._miss_context = None
         screen = self.screen()
         saw_template = False
         for index, strategy in enumerate(target.strategies):
@@ -676,7 +681,8 @@ class ImageDriver:
                     hits = [replace(hit, hinted=True) for hit in hits]
                 return hits, index, strategy
             if area != full:
-                self._probe_offsite(full, area, payload, strategy, target)
+                # 只记下来：探针要跑一次全屏匹配，轮询期间不该反复做
+                self._miss_context = (full, area, payload, strategy, target)
         if not saw_template:
             engines = ", ".join(item.engine.value for item in target.strategies)
             raise ActionFailed(
@@ -716,6 +722,21 @@ class ImageDriver:
         if hint is None:
             return full
         return hint if hint.width < full.width or hint.height < full.height else full
+
+    def _ensure_note(self) -> str | None:
+        """Run the off-site probe once and return the resulting explanation.
+
+        Only called when a result is about to be reported: the probe costs a
+        full-screen match, so it must never sit inside :meth:`locate`'s polling
+        loop (33 extra matches on a 5s timeout).
+
+        Returns:
+            :attr:`last_note` (``None`` when there is nothing to explain).
+        """
+        context, self._miss_context = self._miss_context, None
+        if context is not None and self.last_note is None:
+            self._probe_offsite(*context)
+        return self.last_note
 
     def _probe_offsite(
         self,

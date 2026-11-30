@@ -219,6 +219,9 @@ def _fake_image_driver(found: bool, note: str | None = None):
             )
 
         def count(self, target) -> int:
+            # The real driver re-searches here, which clears ``last_note`` —
+            # the CLI must read the note before this call.
+            self.last_note = None
             return 1 if found else 0
 
         def save_png(self, path, region=None) -> Path:

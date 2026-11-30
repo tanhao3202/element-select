@@ -419,6 +419,8 @@ def img_match(
 
     try:
         handle = driver.locate_first(target)
+        # 诊断信息由这次搜索产出，count() 会再搜一次并清掉它
+        note = driver.last_note
         matched = driver.count(target)
         if shot is not None:
             region = handle.rect if handle is not None else None
@@ -432,7 +434,6 @@ def img_match(
         driver.close()
 
     if handle is None:
-        note = driver.last_note
         if as_json:
             typer.echo(
                 json.dumps(

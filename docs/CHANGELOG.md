@@ -60,7 +60,7 @@
 | `src/elementrpa/picker/highlight.py` | `MISS_COLOR`（未命中橙色） |
 | `src/elementrpa/picker/app.py` | 隐藏态截图、`ImageGrabDialog(contrast=...)`、`_validate_image` 未命中橙色框、`_draft_target` 保真 |
 | `src/elementrpa/cli.py` | `img match` 输出命中区域与未命中诊断 |
-| `tests/test_image_hint.py` | **新增** 22 项（schema 5 + hint 几何 3 + 搜索先验 4 + 诊断 2 + 锚点 4 + 对比度 2 + 其它） |
+| `tests/test_image_hint.py` | **新增** 23 项（schema 5 + hint 几何 3 + 搜索先验 4 + 诊断 2 + 锚点 4 + 对比度 2 + 其它） |
 | `tests/test_picker_draft.py` | **新增** 4 项（`gui`：编辑稿保真 2 + 橙色框 2） |
 | `tests/test_cli.py` | 新增 1 项（未命中诊断与抓取矩形） |
 | `library/image/grab/tgt_000015.yaml` | 补 `capture.rect`（原数据只有文字 note，无法参与 hint 搜索） |
