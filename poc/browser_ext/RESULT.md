@@ -49,6 +49,22 @@
    `text=点击次数:` 命中 0 个。**语义位置错一格，行为就是静默的 0 命中**。
    现已对齐：`strategy.match` 优先，`value.match` 可覆盖。
 
+4. **MV3 的 service worker 空闲 30s 会被回收，回收后就再也不轮询**
+   实测现场：用户装好扩展、桥起了 20s 收不到一个 poll；但把桥重开、用户点了一下
+   `chrome://extensions` 页面后立刻收到 poll，`list_tabs` / `open_tab` / `find` 全部正常。
+   原因不是"没装上"，而是**旧版 background.js 只在 SW 启动时调一次 `loop()`**，
+   SW 被回收后没有任何事件再来叫它。
+   → v0.2.0 加 `chrome.alarms.create("keepalive", {periodInMinutes: 0.5})` +
+   `tabs.onUpdated` 唤醒；**升级后需在 `chrome://extensions` 点一次「重新加载」**。
+
+4. **MV3 的 service worker 空闲 30s 会被回收，回收后就再也不轮询**
+   实测现场：用户装好扩展、桥起了 20s 收不到一个 poll；但把桥重开、用户点了一下
+   `chrome://extensions` 页面后立刻收到 poll，`list_tabs` / `open_tab` / `find` 全部正常。
+   原因不是"没装上"，而是**旧版 background.js 只在 SW 启动时调一次 `loop()`**，
+   SW 被回收后没有任何事件再来叫它。
+   → v0.2.0 加 `chrome.alarms.create("keepalive", {periodInMinutes: 0.5})` +
+   `tabs.onUpdated` 唤醒；**升级后需在 `chrome://extensions` 点一次「重新加载」**。
+
 ## 3. 语义对齐记录（写给 PROD-01 实现者）
 
 | 库语义 | 扩展实现 | 备注 |

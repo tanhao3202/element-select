@@ -86,6 +86,12 @@ async function loop() {
   }
 }
 
+// MV3 的 service worker 空闲 30s 就会被回收，回收后没有任何事件→再也不轮询。
+// alarms 负责把它叫醒（最小周期 30s），tabs.onUpdated 让"切到目标页"立刻生效。
+chrome.alarms.create("keepalive", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(() => loop());
+chrome.tabs.onUpdated.addListener(() => loop());
+
 chrome.runtime.onInstalled.addListener(() => {
   loop();
 });

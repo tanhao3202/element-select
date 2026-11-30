@@ -52,10 +52,17 @@ quit
 | 现象 | 原因 | 处理 |
 |------|------|------|
 | 扩展卡片上「Service worker」红字 | `config.js` 缺失或被改坏 | 确认 `poc/browser_ext/config.js` 存在，内容里 `base` 指向 `http://127.0.0.1:8765` |
-| 桥窗口没有任何请求 | 扩展没启用 / 端口不一致 | 看卡片是否「已启用」；`serve.py --port` 与 `config.js` 的 `base` 必须一致 |
+| 桥窗口没有任何请求 | 扩展没启用 / 端口不一致 / **SW 睡着了** | 看卡片是否「已启用」；`serve.py --port` 与 `config.js` 的 `base` 必须一致；点一次卡片上的「重新加载」（v0.2.0 起有 alarms 每 30s 自我唤醒） |
 | 命令报 `0 命中` | 目标页不是 `http://127.0.0.1:8765/page/...` | content script 只注入 localhost 页面（PoC 的 `matches` 是 `<all_urls>`，但仍需页面已加载完） |
 | `SELFTEST FAIL: 25s 无 /poll` | 用的是品牌版 Chrome（禁止命令行装扩展） | 这是自动验证的限制，不影响手动加载；手动验证见 §3 |
 
-## 5. 卸载
+## 5. 升级扩展
+
+本目录内容变了（例如版本 0.1.0 → 0.2.0）后，在 `chrome://extensions` 点该卡片的
+**重新加载** 按钮即可；不用删了重装。判断版本看卡片上的版本号。
+
+> 如果卡片显示的还是 0.1.0，说明 Chrome 读的是旧代码——点「重新加载」。
+
+## 6. 卸载
 
 `chrome://extensions` → 卡片右下 **移除**；如需清净，再删 `.cache\profiles\ext-*`。
