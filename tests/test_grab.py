@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from elementrpa.core.models import Strategy, Target
+from elementrpa.core.render import slice_to_placeholder
 from elementrpa.drivers.browser import BrowserDriver
 from elementrpa.library.library import ElementLibrary
 
@@ -167,41 +168,99 @@ def test_pick_element_via_simulated_click() -> None:
 # --------------------------------------------------------------- grab dialog
 
 
-def test_grab_dialog_autochecks_unique_candidates() -> None:
+@pytest.fixture(scope="module")
+def tk_root():
+    """One Tk root shared by dialog tests (re-creating Tk in a process fails)."""
     tk = pytest.importorskip("tkinter")
-    from elementrpa.picker.app import GrabDialog
-
     try:
         root = tk.Tk()
     except tk.TclError:
         pytest.skip("no display available for Tkinter")
+    root.withdraw()
+    yield root
+    root.destroy()
 
-    try:
-        root.withdraw()
-        candidates = [
-            {"engine": "role", "value": {"role": "button"}, "matched": 1, "note": ""},
-            {"engine": "css", "value": "#x", "matched": 3, "note": ""},
-        ]
-        dialog = GrabDialog(
-            root,
-            info={"tag": "button", "text": "登录"},
-            candidates=candidates,
-            groups=["browser/grab"],
-            default_group="browser/grab",
-            default_name="登录按钮",
-            page_url="file:///test.html",
-            browser_version="158",
-        )
-        assert dialog._checked == [True, False], "unique candidates auto-checked"
 
-        dialog.group_var.set("browser/poc")
-        dialog._ok()
+def test_grab_dialog_autochecks_unique_candidates(tk_root) -> None:
+    from elementrpa.picker.app import GrabDialog
 
-        assert dialog.result is not None
-        name, group, expect, strategies = dialog.result
-        assert name == "登录按钮"
-        assert group == "browser/poc"
-        assert expect == "one"
-        assert strategies == [{"engine": "role", "value": {"role": "button"}}]
-    finally:
-        root.destroy()
+    candidates = [
+        {"engine": "role", "value": {"role": "button"}, "matched": 1, "note": ""},
+        {"engine": "css", "value": "#x", "matched": 3, "note": ""},
+    ]
+    dialog = GrabDialog(
+        tk_root,
+        info={"tag": "button", "text": "登录"},
+        candidates=candidates,
+        groups=["browser/grab"],
+        default_group="browser/grab",
+        default_name="登录按钮",
+        page_url="file:///test.html",
+        browser_version="158",
+    )
+    assert dialog._checked == [True, False], "unique candidates auto-checked"
+
+    dialog.group_var.set("browser/poc")
+    dialog._ok()
+
+    assert dialog.result is not None
+    name, group, expect, strategies, params = dialog.result
+    assert name == "登录按钮"
+    assert group == "browser/poc"
+    assert expect == "one"
+    assert strategies == [{"engine": "role", "value": {"role": "button"}}]
+    assert params == [], "no parameters until 设为参数… is used"
+
+
+# ------------------------------------------------------- UX-01 slice → param
+
+
+def test_slice_to_placeholder_rewrites_selected_fragment() -> None:
+    """Selecting ``8823`` inside a captured css selector yields a placeholder."""
+    assert slice_to_placeholder("#row-8823", "8823", "order_no") == "#row-{{order_no}}"
+
+
+def test_slice_to_placeholder_first_occurrence_by_default() -> None:
+    """Only the first match is replaced unless ``replace_all`` is set."""
+    assert slice_to_placeholder("a-b-a", "a", "x") == "{{x}}-b-a"
+    assert (
+        slice_to_placeholder("a-b-a", "a", "x", replace_all=True) == "{{x}}-b-{{x}}"
+    )
+
+
+def test_slice_to_placeholder_rejects_bad_input() -> None:
+    """Empty fragment, illegal name and absent fragment are all rejected."""
+    with pytest.raises(ValueError, match="片段不能为空"):
+        slice_to_placeholder("#row-1", "", "p")
+    with pytest.raises(ValueError, match="参数名非法"):
+        slice_to_placeholder("#row-1", "row", "1bad")
+    with pytest.raises(ValueError, match="不在策略值中"):
+        slice_to_placeholder("#row-1", "nope", "p")
+
+
+def test_grab_dialog_carries_parameters_into_result(tk_root) -> None:
+    """Parameters registered via 设为参数… reach the dialog result."""
+    from elementrpa.picker.app import GrabDialog
+
+    candidates = [{"engine": "css", "value": "#row-8823", "matched": 1, "note": ""}]
+    dialog = GrabDialog(
+        tk_root,
+        info={"tag": "tr"},
+        candidates=candidates,
+        groups=["browser/grab"],
+        default_group="browser/grab",
+        default_name="订单行",
+        page_url="file:///t.html",
+        browser_version="158",
+    )
+    # 模拟 ParamSliceDialog 的结果回写候选与参数表
+    dialog._candidates[0]["value"] = "#row-{{order_no}}"
+    dialog._candidates[0]["matched"] = "?"
+    dialog._params.append({"name": "order_no", "example": "8823"})
+    dialog._refresh_param_label()
+    dialog._ok()
+
+    assert dialog.result is not None
+    _, _, _, strategies, params = dialog.result
+    assert strategies == [{"engine": "css", "value": "#row-{{order_no}}"}]
+    assert params == [{"name": "order_no", "example": "8823"}]

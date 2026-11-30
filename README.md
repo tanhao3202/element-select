@@ -20,7 +20,7 @@
   `wait` / `assert_that` / `scroll`、多标签 `switch_tab()`、嵌套 iframe `frame_path`
 - **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI 选择器**：库树浏览（显示分组中文标题）、属性与策略链编辑、页面高亮验证（2 秒自动消失）、
-  浏览器抓取（候选策略自动勾选 + 元素截图入库）、搜索过滤、库体检面板、窗口/列宽记忆
+  浏览器抓取（候选策略自动勾选 + 选中片段设为参数 + 元素截图入库）、搜索过滤、库体检面板、窗口/列宽记忆
 - **桌面 UIA 探索**（v0.3.0 进行中）：`elementrpa desk windows / dump` 枚举窗口并导出控件树
   （`control_type / name / automation_id / rect`）；实测影刀设计器 200 控件 / 1109ms，只读
 

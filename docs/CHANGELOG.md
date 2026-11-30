@@ -1,11 +1,11 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 桌面驱动 UIA 接入（DESK-01）
+## 未发布 · 2026-11-30 — 桌面驱动 UIA 接入（DESK-01）+ 抓取参数化（UX-01）
 
-**范围**：路线图 P1 的 `DESK-01`——窗口枚举、控件树 dump、句柄缓存。**只读探索**，
-不含点击/输入（属于 DESK-02）。版本号不变，跟随 v0.3.0 发布。
-**验证**：`tests/test_desktop.py` 9 项全绿（单元 5 + 集成 4），全量 75 passed / 35 skipped；
-`ruff` 0 告警；影刀设计器 200 控件 dump 耗时 **1109ms**（门禁 < 2s）。
+**范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存，**只读**，动作属 DESK-02）
++ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。版本号不变，跟随 v0.3.0 发布。
+**验证**：`test_desktop.py` 9 项 + 抓取参数化 4 项；全量 **79 passed / 35 skipped**；
+`ruff` 0 告警；影刀设计器 200 控件 dump **1109ms**（门禁 < 2s）。
 
 ### 1. 概览
 
@@ -16,6 +16,8 @@
 | C | 新增依赖 `pywinauto>=0.6.9`，仅 Windows（`sys_platform` 标记） | 依赖 | 否 |
 | D | 新增错误 `DesktopUnavailable` / `WindowNotFound` | 新增 API | 否 |
 | E | 新增 pytest marker `desktop`，CI 排除（需要真实业务窗口） | 工程化 | 否 |
+| F | 抓取对话框「设为参数…」：策略值里拖选片段 → `{{name}}` + 自动登记 `ParamSpec` | 新功能 | 否 |
+| G | `slice_to_placeholder()` 落在 `core/render.py`（纯函数，GUI / CLI / API 均可复用） | 新增 API | 否 |
 
 ### 2. 行为说明
 
@@ -25,6 +27,9 @@
   同一窗口同一状态重复 dump 路径稳定（有测试固定该契约）。
 - **句柄缓存**：按 window handle 复用 COM 连接，探活（读 `process_id`）失败自动重连。
 - **CI 隔离**：Linux 与 Windows runner 均排除 `desktop` marker——用例依赖真实业务窗口。
+- **抓取参数化（UX-01）**：抓取对话框选中一行 → 「设为参数…」→ 在只读文本里拖选片段 →
+  填参数名 → 策略值改写为 `{{name}}`，匹配数置为 `?`（原值上的命中数已失效，需试值验证），
+  参数（含示例值）随入库写入 `params`。片段为空、参数名非法、名重复、片段不存在均被拒。
 
 ### 3. 变更文件
 
@@ -35,6 +40,9 @@
 | `src/elementrpa/cli.py` | 新增 `desk` 子命令组（`windows` / `dump`） |
 | `src/elementrpa/drivers/__init__.py` | 导出桌面类型 |
 | `tests/test_desktop.py` | **新增** 9 项（单元 5 + 集成 4） |
+| `src/elementrpa/core/render.py` | 新增 `slice_to_placeholder()` 与 `PARAM_NAME` 正则 |
+| `src/elementrpa/picker/app.py` | 新增 `ParamSliceDialog`；`GrabDialog` 加「设为参数…」按钮与参数回传 |
+| `tests/test_grab.py` | 新增 4 项（3 纯逻辑 + 1 对话框参数回传）；对话框测试改用共享 `tk_root` fixture |
 | `pyproject.toml` / `uv.lock` | 新增 `pywinauto` 依赖与 `desktop` marker |
 | `docs/DESIGN.md` | 新增 §11（path 契约、性能、已知限制） |
 | `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `desktop` marker |

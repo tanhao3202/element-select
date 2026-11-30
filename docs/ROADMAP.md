@@ -2,7 +2,7 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（v0.2.1 已发布；P4 完成 UX-02~05；PROD-05 配置就绪）
+> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01 ✅；PROD-05 配置就绪）
 
 ## 0. 使用约定
 
@@ -26,7 +26,7 @@
 | P1 三库补齐 | 10 | 1 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
-| P4 体验项 | 5 | 4 | 随版本插队（UX-02~05 已完成） |
+| P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
 
@@ -194,16 +194,17 @@ B-05 ── PROD-01 ── PROD-02
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | UX-01 | 抓取对话框「把选中片段设为参数」 | B-08, B-06 | M | 抓 `id="row-8823"` 时可选中 `8823` → 生成 `{{order_no}}` 策略并自动登记 ParamSpec |
+| [x] | UX-01 | 抓取对话框「把选中片段设为参数」 | B-08, B-06 | M | 抓 `id="row-8823"` 时可选中 `8823` → 生成 `{{order_no}}` 策略并自动登记 ParamSpec |
 | [x] | UX-02 | 工具栏导入/导出按钮 + `audit` 结果面板 | LIB-02, LIB-03, LIB-04 | S | 不写命令行即可导出分组；audit 结果可点击跳到问题元素 |
 | [x] | UX-03 | 库树显示分组中文 `title` | LIB-05 | S | 树节点显示 `PoC 验证 (poc)`；改 `_group.yaml` 刷新即生效 |
 | [x] | UX-04 | 元素搜索 / 过滤框 | B-04 | S | 按名称/tag/策略值模糊搜索，结果可键盘上下选择 |
 | [x] | UX-05 | 列宽与窗口尺寸记忆 | B-07 | S | 重启后保留；配置文件损坏时回退默认值不崩溃 |
 
-**P4 已完成项验收证据（2026-11-30，113 项测试全绿）**
+**P4 已完成项验收证据（2026-11-30，126 项测试）**
 
 | 任务 | 证据 |
 |------|------|
+| UX-01 | 抓取对话框「设为参数…」：策略值里拖选片段 → 改写成 `{{name}}` + 自动登记 `ParamSpec`（示例值同存）；`test_slice_to_placeholder_*`（3 项纯逻辑）+ `test_grab_dialog_carries_parameters_into_result` |
 | UX-02 | 「库操作 ▾」菜单（导出分组/整库、导入 zip、体检）+「库体检」页签；`tests/test_picker_gui_integration.py::test_audit_lists_problem_and_jumps`（双击跳到元素）与 `test_audit_passes_on_healthy_library` |
 | UX-03 | `_refresh_tree` 读 `group_title()`；`test_tree_shows_group_title` 断言 `PoC 验证 (poc)` / `登录表单 (login)` |
 | UX-04 | 搜索框 + `↑/↓`；`test_search_filters_tree`（计数 `n/total`、空结果）、`test_search_matches_group_title`（命中中文组名）、`test_keyboard_navigation_moves_between_elements` |

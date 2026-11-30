@@ -35,7 +35,7 @@ from elementrpa.core.models import (
     Strategy,
     Target,
 )
-from elementrpa.core.render import placeholders_in
+from elementrpa.core.render import placeholders_in, slice_to_placeholder
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
 from elementrpa.picker.highlight import ScreenHighlighter
@@ -1239,8 +1239,8 @@ class ElementPickerApp:
             self._set_status("抓取已取消", "idle")
             return
 
-        name, group, expect_value, strategies = dialog.result
-        self._save_grabbed(name, group, expect_value, strategies)
+        name, group, expect_value, strategies, params = dialog.result
+        self._save_grabbed(name, group, expect_value, strategies, params)
 
     def _browser_groups(self) -> list[str]:
         """Existing ``browser/...`` group paths from the library."""
@@ -1261,7 +1261,12 @@ class ElementPickerApp:
         return "browser/grab"
 
     def _save_grabbed(
-        self, name: str, group: str, expect_value: str, strategies: list[dict[str, Any]]
+        self,
+        name: str,
+        group: str,
+        expect_value: str,
+        strategies: list[dict[str, Any]],
+        params: list[dict[str, Any]] | None = None,
     ) -> None:
         """Persist a grabbed element into the library."""
         if self.library is None:
@@ -1288,6 +1293,7 @@ class ElementPickerApp:
                 note="GUI 抓取（浏览器 pick）",
             ),
             context=BrowserContext(url_pattern=_url_pattern(url)) if url else None,
+            params=[ParamSpec(**item) for item in (params or [])],
             strategies=[Strategy(**item) for item in strategies],
         )
 
@@ -1311,8 +1317,9 @@ class ElementPickerApp:
         self._refresh_tree()
         self._select_ref(ref)
         shot_note = "，已存截图" if shot else "，截图失败（元素仍可用）"
+        param_note = f" · {len(params)} 个参数" if params else ""
         self._set_status(
-            f"已入库：{created.name}（{len(created.strategies)} 条策略 · "
+            f"已入库：{created.name}（{len(created.strategies)} 条策略{param_note} · "
             f"id={created.id}{shot_note}）",
             "ok",
         )
@@ -1555,11 +1562,141 @@ def _url_pattern(url: str) -> str:
     return url
 
 
+class ParamSliceDialog(tk.Toplevel):
+    """Select a fragment of a strategy value and register it as a parameter.
+
+    The value is displayed read-only: drag to select a fragment, name the
+    parameter, and the value is rewritten with ``{{name}}`` plus a ``ParamSpec``
+    payload to merge into the target (ROADMAP UX-01).
+
+    Attributes:
+        result: ``(new_value, {"name": ..., "example": ...})`` or ``None``.
+    """
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        engine: str,
+        value: str,
+        existing: set[str],
+    ) -> None:
+        super().__init__(parent)
+        self.title("选中片段设为参数")
+        self.transient(parent)
+        self.geometry("680x320")
+        self.result: tuple[str, dict[str, Any]] | None = None
+        self._value = value
+        self._existing = set(existing)
+
+        ttk.Label(
+            self,
+            text=f"策略（{engine}）— 用鼠标拖选要参数化的片段：",
+            font=FONT_UI,
+            padding=(12, 10, 12, 4),
+        ).pack(anchor="w")
+
+        box = ttk.Frame(self, padding=(12, 0))
+        box.pack(fill="both", expand=True)
+        self.text = tk.Text(box, height=5, wrap="word", font=FONT_MONO)
+        self.text.insert("1.0", value)
+        self.text.bind("<Key>", self._block_edit)
+        self.text.bind("<ButtonRelease-1>", self._on_select)
+        self.text.bind("<KeyRelease>", self._on_select)
+        self.text.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(box, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+
+        form = ttk.Frame(self, padding=(12, 6))
+        form.pack(fill="x")
+        ttk.Label(form, text="参数名", font=FONT_UI).pack(side="left")
+        self.name_var = tk.StringVar(value="param")
+        ttk.Entry(form, textvariable=self.name_var, width=18).pack(
+            side="left", padx=(6, 16)
+        )
+        ttk.Label(form, text="示例值", font=FONT_UI).pack(side="left")
+        self.sample_var = tk.StringVar(value="")
+        ttk.Entry(form, textvariable=self.sample_var, width=28, state="readonly").pack(
+            side="left", padx=6
+        )
+
+        actions = ttk.Frame(self, padding=(12, 10))
+        actions.pack(fill="x")
+        ttk.Button(actions, text="设为参数", command=self._apply).pack(side="right")
+        ttk.Button(actions, text="取消", command=self.destroy).pack(
+            side="right", padx=6
+        )
+        ttk.Label(
+            actions,
+            text="示例值会自动登记为参数默认样例，便于之后试值验证",
+            font=FONT_SMALL,
+            foreground=GROUP_COLOR,
+        ).pack(side="left")
+
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.grab_set()
+        self.text.focus_set()
+
+    def _block_edit(self, event: tk.Event) -> str | None:
+        """Allow caret movement and copy, block anything that mutates text."""
+        if event.state & 0x4 and event.keysym.lower() in {"c", "x"}:
+            return None
+        if event.keysym in {
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "Home",
+            "End",
+            "Prior",
+            "Next",
+            "Shift_L",
+            "Shift_R",
+        }:
+            return None
+        return "break"
+
+    def _selection(self) -> str:
+        """Currently selected text, or an empty string."""
+        try:
+            return self.text.get("sel.first", "sel.last")
+        except tk.TclError:
+            return ""
+
+    def _on_select(self, _event: object = None) -> None:
+        self.sample_var.set(self._selection())
+
+    def _apply(self) -> None:
+        fragment = self._selection()
+        name = self.name_var.get().strip()
+        if not fragment:
+            messagebox.showwarning(
+                "未选中片段", "请先用鼠标在策略值中选中要参数化的片段", parent=self
+            )
+            return
+        if name in self._existing:
+            messagebox.showerror("参数名重复", f"参数 {name!r} 已存在", parent=self)
+            return
+        try:
+            new_value = slice_to_placeholder(self._value, fragment, name)
+        except ValueError as exc:
+            messagebox.showerror("无法参数化", str(exc), parent=self)
+            return
+        if new_value == self._value:
+            messagebox.showerror("无法参数化", "片段替换未生效", parent=self)
+            return
+        self.result = (new_value, {"name": name, "example": fragment})
+        self.destroy()
+
+
 class GrabDialog(tk.Toplevel):
     """Review grabbed candidates, then name and file the new element.
 
     Attributes:
-        result: ``(name, group, expect, strategies)`` or ``None`` when cancelled.
+        result: ``(name, group, expect, strategies, params)`` or ``None`` when
+            cancelled. ``params`` is a list of ``{"name", "example"}`` dicts
+            registered through the "设为参数…" action (ROADMAP UX-01).
     """
 
     def __init__(
@@ -1577,9 +1714,12 @@ class GrabDialog(tk.Toplevel):
         super().__init__(parent)
         self.title("抓取元素 — 确认候选策略")
         self.transient(parent)
-        self.geometry("820x600")
-        self.result: tuple[str, str, str, list[dict[str, Any]]] | None = None
+        self.geometry("880x620")
+        self.result: (
+            tuple[str, str, str, list[dict[str, Any]], list[dict[str, Any]]] | None
+        ) = None
         self._candidates = candidates
+        self._params: list[dict[str, Any]] = []
         # Auto-check every candidate that uniquely matches the page
         self._checked = [candidate["matched"] == 1 for candidate in candidates]
 
@@ -1659,6 +1799,13 @@ class GrabDialog(tk.Toplevel):
         ttk.Button(
             top_buttons, text="全不选", command=lambda: self._set_all("none")
         ).pack(side="left")
+        ttk.Button(top_buttons, text="设为参数…", command=self._make_param).pack(
+            side="left", padx=(18, 0)
+        )
+        self._param_label = ttk.Label(
+            top_buttons, text="", font=FONT_SMALL, foreground=GROUP_COLOR
+        )
+        self._param_label.pack(side="right")
 
         form = ttk.Frame(self, padding=(12, 4))
         form.pack(fill="x")
@@ -1723,6 +1870,48 @@ class GrabDialog(tk.Toplevel):
                 self._checked[index] = True
             self.tree.set(str(index), "sel", "✓" if self._checked[index] else "☐")
 
+    def _make_param(self) -> None:
+        """Rewrite a fragment of the selected candidate's value as ``{{param}}``."""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showinfo(
+                "设为参数", "先在列表里点选一行策略，再点这里", parent=self
+            )
+            return
+
+        index = int(selection[0])
+        candidate = self._candidates[index]
+        dialog = ParamSliceDialog(
+            self,
+            engine=str(candidate["engine"]),
+            value=_fmt_value(candidate["value"]),
+            existing={str(spec["name"]) for spec in self._params},
+        )
+        self.wait_window(dialog)
+        if dialog.result is None:
+            return
+
+        new_value, spec = dialog.result
+        candidate["value"] = new_value
+        # 原匹配数是在无参数的字面值上算的；参数化后必须重新验证才可信
+        candidate["matched"] = "?"
+        candidate["note"] = "已参数化，待试值验证"
+        self._params.append(spec)
+        self.tree.set(str(index), "value", _fmt_value(new_value))
+        self.tree.set(str(index), "matched", "?")
+        self.tree.set(str(index), "note", candidate["note"])
+        self._refresh_param_label()
+
+    def _refresh_param_label(self) -> None:
+        """Show registered parameters in the toolbar row."""
+        if not self._params:
+            self._param_label.configure(text="")
+            return
+        shown = " · ".join(
+            f"{spec['name']}={spec.get('example', '')}" for spec in self._params
+        )
+        self._param_label.configure(text=f"参数：{shown}")
+
     def _ok(self) -> None:
         name = self.name_var.get().strip()
         group = self.group_var.get().strip().strip("/")
@@ -1740,5 +1929,11 @@ class GrabDialog(tk.Toplevel):
         if not selected:
             messagebox.showerror("无法入库", "至少勾选一条策略", parent=self)
             return
-        self.result = (name, group, self.expect_var.get(), selected)
+        self.result = (
+            name,
+            group,
+            self.expect_var.get(),
+            selected,
+            list(self._params),
+        )
         self.destroy()

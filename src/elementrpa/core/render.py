@@ -21,6 +21,9 @@ from elementrpa.core.models import Engine, Strategy, Target
 # ``{{name}}`` or ``{{name|fallback text}}`` (fallback may be empty).
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|([^}]*))?\}\}")
 
+# Parameter names must be valid identifiers so they fit inside ``{{...}}``.
+PARAM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
 # Same placeholder but wrapped in a matching pair of quotes: ``'{{name}}'``.
 QUOTED_PLACEHOLDER = re.compile(
     r"""(['"])\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|([^}]*))?\}\}\1"""
@@ -211,3 +214,35 @@ def undeclared_params(target: Target) -> list[str]:
     """
     declared = {spec.name for spec in target.params}
     return sorted(target_placeholders(target) - declared)
+
+
+def slice_to_placeholder(
+    value: str, fragment: str, name: str, *, replace_all: bool = False
+) -> str:
+    """Rewrite a literal fragment of a strategy value as a ``{{name}}`` placeholder.
+
+    Used by the picker's grab dialog (ROADMAP UX-01): the user selects part of a
+    captured selector (e.g. ``8823`` inside ``id="row-8823"``) and turns it into
+    a parameter on the spot, instead of hand-writing the placeholder afterwards.
+
+    Args:
+        value: The original strategy value.
+        fragment: Text the user selected (non-empty, must occur in ``value``).
+        name: Parameter name, must match the ``{{...}}`` naming rule.
+        replace_all: Replace every occurrence instead of only the first.
+
+    Returns:
+        The rewritten strategy value.
+
+    Raises:
+        ValueError: Empty fragment, illegal parameter name, or fragment absent.
+    """
+    if not fragment:
+        raise ValueError("片段不能为空")
+    if not PARAM_NAME.fullmatch(name):
+        raise ValueError(
+            f"参数名非法：{name!r}（须字母或下划线开头，仅含字母数字下划线）"
+        )
+    if fragment not in value:
+        raise ValueError("选中片段不在策略值中")
+    return value.replace(fragment, "{{" + name + "}}", -1 if replace_all else 1)

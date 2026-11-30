@@ -41,6 +41,7 @@
 | 2026-11-30 | 桌面 dump 的 path 用 `Type[index]`（同 control_type 兄弟内计数），不复用 §3 的 `pane>button#3` 写法 | 实现简单、稳定可复现；DESK-02 做策略时在两种写法间映射，不强迫用户改写已有库 |
 | 2026-11-30 | `pywinauto` 用 `sys_platform == 'win32'` 环境标记并惰性导入 | Linux CI 与 macOS 开发者可正常 `import elementrpa`；缺依赖时错误信息自带修复命令 |
 | 2026-11-30 | 抓取（DESK-03）不用裸 `ElementFromPoint`，改为「rect 包含该点 + 面积最小」二次判定 | 实测影刀按钮中心反查返回覆盖层 `TaskBarView`，直接采信会抓到透明层而非目标按钮 |
+| 2026-11-30 | 抓取参数化（UX-01）的替换逻辑放 `core/render.py` 的 `slice_to_placeholder()`，不埋在 GUI | 纯字符串操作、无 UI 依赖，可直接单测；将来 CLI / API 抓取可复用同一实现 |
 
 ## 里程碑
 
@@ -93,6 +94,8 @@
   - [x] **参数试值区（2026-11-29）**：详情面板按 `params` 声明生成输入框（占位符未声明时
         也显示并标「保存时自动登记」），填值后【验证（编辑稿）】按真实替换试匹配，
         状态栏报「匹配 N 个 · 命中策略 · 参数 N 个 · 耗时」；保存时自动补 ParamSpec
+  - [x] **抓取参数化（2026-11-30，UX-01）**：抓取对话框「设为参数…」——在策略值里拖选片段
+        → 改写成 `{{name}}` 并自动登记 `ParamSpec`（示例值同存）；匹配数置 `?` 提示需试值验证
   - [x] **体验补齐（2026-11-30，ROADMAP UX-02~05）**：搜索过滤（命中引用/名称/tag/
         策略值/祖先分组中文标题，`↑↓` 遍历、`Esc` 清空）+ 库操作菜单（导出分组/整库、
         导入 zip、体检）+「库体检」页签（双击跳元素）+ 库树显示分组中文 `title` +
@@ -139,10 +142,12 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 122 项**（75 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
+- **测试总计 126 项**（79 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
   **只读，不含点击/输入**（属 DESK-02）。
+- **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
+  改写成 `{{name}}` 并自动登记 `ParamSpec`；替换逻辑在 `core/render.slice_to_placeholder()`。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据
@@ -178,5 +183,4 @@
 4. **PROD-05 收尾**：托管 CI 待接平台（GitHub 镜像或 Gitee Go）；本地闸门 `scripts/ci.sh` 已可用
 5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
 
-P4 只剩 **UX-01**（抓取对话框里把选中片段设为参数），可随时插队；
-其余体验项（UX-02~05）已于 2026-11-30 随 v0.2.1 发布。
+P4 已全部完成：**UX-01** 于 2026-11-30 落地（抓取时设参数），UX-02~05 随 v0.2.1 发布。
