@@ -73,19 +73,45 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
   "kind": "desktop",
   "app": {
     "process_name": "EXCEL.EXE",
+    "window_title": "影刀应用设计器",
     "window_re": ".*订单管理.*",
     "window_class": "XLMAIN",
     "launch": "excel.exe /订单模板.xltx"
   },
   "strategies": [
     { "engine": "uia_automation_id", "value": "btnSubmit" },
-    { "engine": "uia_name",          "value": "提交订单" },
-    { "engine": "uia_path",          "value": "pane>tab>button#3" },
-    { "engine": "image",             "ref": "tgt_000043" }
+    { "engine": "uia_automation_id",
+      "value": { "automation_id": "myAppsView", "class_name": "MyApps2View" } },
+    { "engine": "uia_name",         "value": "提交订单" },
+    { "engine": "uia_class_name",   "value": "Button" },
+    { "engine": "uia_control_type", "value": "Edit" },
+    { "engine": "uia_path",         "value": "Window[0]/Button[3]" },
+    { "engine": "image",            "ref": "tgt_000043" }
   ],
   "sap": null
 }
 ```
+
+### 定位引擎（5 个）
+
+| 引擎 | 值形态 | 语义 | 何时用 |
+|------|--------|------|--------|
+| `uia_automation_id` | str 或 dict | AutomationId 精确匹配；dict 为 AND 组合 | **首选**：开发者显式设置，唯一性最好 |
+| `uia_name` | str | UIA Name 精确匹配 | 次选：语言/主题变化会失效 |
+| `uia_class_name` | str | 控件类名（`Button` / `TextBox`） | 消歧：同一 id 被多个控件复用时 |
+| `uia_control_type` | str | UIA 控件类型（`Edit` / `Text` / `Button`） | 按类型取控件（如「第一个输入框」） |
+| `uia_path` | str | 层级路径，两种写法见下 | 兜底：前四者都不唯一时 |
+
+`uia_automation_id` 的 dict 形态支持这些键（全部 AND）：
+
+```yaml
+- engine: uia_automation_id
+  value: { automation_id: myAppsView, class_name: MyApps2View }
+```
+
+**路径两种写法都接受**：`Window[0]/Button[3]`（DESK-01 dump 产出）与
+`pane>tab>button#3`（早期写法）。解析统一为「control_type + 同级序号」，
+`[n]` 与 `#n` 等价，分隔符 `/` 与 `>` 等价。
 
 ### SAP 子类型（桌面库内的特殊 driver）
 
@@ -108,8 +134,12 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
 设计要点：
 
 - **AutomationId 优先、Name 兜底**：Name 随语言/主题变化，AutomationId 工程更稳。
-- **窗口定位独立于控件定位**：process + window_re 先锁定窗口（缓存句柄，避免整树遍历），
-  再在窗口子树内找控件。
+- **窗口定位独立于控件定位**：`app.window_title`（子串）→ `window_re`（正则）→
+  `process_name` 逐级匹配，先锁定窗口（缓存句柄），再在窗口子树内找控件。
+  多条命中时取第一个，并在 `ActionResult` 里注明匹配数。
+- **多条件组合用 dict**：实测影刀把同一个 `automation_id` 用在不同控件上
+  （`MyApps2View` / `DevelopedAppView` 都叫 `myAppsView`），单条件会歧义；
+  dict 形态把 `class_name` / `control_type` / `name` 作为附加约束。
 - **SAP 走 Scripting API 而非 UIA**：`element_id` 直接对应 `session.findById()`；
   归桌面库管理但路由到独立 driver（pywin32）。
 - **launch 字段可选**：目标软件未运行时按此拉起（RPA 流程的第一步常是"打开应用"）。
@@ -782,5 +812,51 @@ elementrpa desk dump (-w TITLE | --pid N | --handle 0x...) \
 - 测试 9 项全绿：单元 5 项（跨平台：Rect 几何、WindowInfo 序列化、label 优先级、
   树渲染、非 Windows 报错）+ 集成 4 项（Windows / `desktop` marker：窗口枚举、
   dump 与 path 稳定、limit 截断、未知窗口报错）。
+
+### 11.7 定位与动作（DESK-02，进行中）
+
+**API**
+
+| 方法 | 返回 | 说明 |
+|------|------|------|
+| `DesktopDriver.for_target(target)` | `DesktopDriver` | 按 `target.app` 锁窗口：`window_title`（子串）→ `window_re`（正则） |
+| `DesktopDriver.locate(target, timeout_ms=5000)` | `DesktopHandle` | 策略链逐条尝试，**只接受唯一命中** |
+| `DesktopDriver.count(target)` | `int` | 首个有命中的策略的匹配数，不因歧义抛错 |
+| `DesktopDriver.read(target)` | `str` | 取首个命中（只读无副作用），ValuePattern → Name 回退 |
+| `DesktopDriver.click(target)` | `ActionResult` | 定位需唯一；InvokePattern → 坐标点击回退 |
+| `DesktopDriver.input(target, text)` | `ActionResult` | 定位需唯一；`set_edit_text` → 聚焦 + 按键回退 |
+
+`DesktopHandle` 暴露 `info: ControlNode`、`rect: Rect`、`path`、`strategy`、
+`wrapper`（pywinauto 原对象）以及 `read()` / `click()` / `input()`。
+
+**定位规则**
+
+1. 策略按声明顺序尝试，每条策略都在**当前 dump 的控件集合**上过滤。
+2. 引擎 → 过滤键：`uia_automation_id`→`automation_id`、`uia_name`→`name`、
+   `uia_class_name`→`class_name`、`uia_control_type`→`control_type`；
+   `uia_automation_id` 的 dict 形态逐键 AND；`uia_path` 直接查 path 索引。
+3. 命中 1 个 → 成功；0 个 → 试下一条；**>1 个 → 视为歧义，不猜**，记录后试下一条。
+4. 全部失败且到 deadline → `LocateTimeout`，消息逐条列出 `0 命中` / `歧义 N 个（不猜）`。
+5. 重试期间清空缓存重新 dump（界面可能已变），间隔 200ms。
+
+**为什么歧义不猜**：桌面控件常有多个同名/同 id 实例（实测影刀 `IconStudioButton`
+一个 id 挂了 5 个控件），取第一个等于"点哪个看运气"。宁可报错让用户加条件。
+
+**动作语义**
+
+- `click`：先 `is_enabled()`，禁用直接 `ActionFailed`；`InvokePattern` 不可用
+  （ListItem / Text）时回退 `click_input()` 坐标点击。
+- `input`：`set_edit_text()` 优先（不激活窗口）；只读或无 ValuePattern 时
+  `set_focus()` + `type_keys()`。
+- `read`：`get_value()` 优先，空则 `window_text()`（UIA Name），都空返回 `""`。
+- 全部返回 `ActionResult`（`action` / `target` / `engine` / `strategy_index` /
+  `matched` / `elapsed_ms`），失败抛 `ActionFailed` 且消息含控件 label。
+
+**窗口最小化**：`locate` / `count` / `read` 不受影响（UIA 可读后台窗口）；
+`click` / `input` 在最小化时由 pywinauto 抛错，当前包成 `ActionFailed`。
+**不自动恢复窗口**——那会抢用户焦点；调用方需要时自行 `set_focus`。
+
+**未完成**：`actions/api.py` 门面仍只路由浏览器，「库里桌面元素 `rpa.click(...)`」
+尚未接通（ROADMAP DESK-02 剩余项）。
 
 

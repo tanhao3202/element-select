@@ -26,3 +26,8 @@ class ActionResult:
     matched: int
     elapsed_ms: float
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """Always true: failures raise instead of returning a result."""
+        return True

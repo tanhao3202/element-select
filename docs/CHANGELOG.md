@@ -1,11 +1,12 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 桌面驱动 UIA 接入（DESK-01）+ 抓取参数化（UX-01）
+## 未发布 · 2026-11-30 — 桌面驱动（DESK-01 / DESK-02 进行中）+ 抓取参数化（UX-01）
 
-**范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存，**只读**，动作属 DESK-02）
+**范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存，**只读**）
++ `DESK-02` 的 driver 层（定位 / 计数 / 读取 / 点击；actions 门面尚未接通）
 + P4 的 `UX-01`（抓取对话框把选中片段设为参数）。版本号不变，跟随 v0.3.0 发布。
-**验证**：`test_desktop.py` 9 项 + 抓取参数化 4 项；全量 **79 passed / 35 skipped**；
-`ruff` 0 告警；影刀设计器 200 控件 dump **1109ms**（门禁 < 2s）。
+**验证**：`test_desktop.py` 9 项 + `test_desktop_locate.py` 11 项 + 抓取参数化 4 项；
+全量 **90 passed / 35 skipped**；`ruff` 0 告警；影刀设计器 200 控件 dump **1109ms**。
 
 ### 1. 概览
 
@@ -18,6 +19,9 @@
 | E | 新增 pytest marker `desktop`，CI 排除（需要真实业务窗口） | 工程化 | 否 |
 | F | 抓取对话框「设为参数…」：策略值里拖选片段 → `{{name}}` + 自动登记 `ParamSpec` | 新功能 | 否 |
 | G | `slice_to_placeholder()` 落在 `core/render.py`（纯函数，GUI / CLI / API 均可复用） | 新增 API | 否 |
+| H | `Engine` 新增 5 个 UIA 引擎：`uia_automation_id` / `uia_name` / `uia_class_name` / `uia_control_type` / `uia_path` | 新增 API | 否 |
+| I | `DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input`，新增 `DesktopHandle` | 新功能 | 否 |
+| J | **歧义不猜**：多命中即跳过并报「歧义 N 个」；`read` 作为只读例外取第一个 | 行为约定 | 否 |
 
 ### 2. 行为说明
 
@@ -43,6 +47,11 @@
 | `src/elementrpa/core/render.py` | 新增 `slice_to_placeholder()` 与 `PARAM_NAME` 正则 |
 | `src/elementrpa/picker/app.py` | 新增 `ParamSliceDialog`；`GrabDialog` 加「设为参数…」按钮与参数回传 |
 | `tests/test_grab.py` | 新增 4 项（3 纯逻辑 + 1 对话框参数回传）；对话框测试改用共享 `tk_root` fixture |
+| `src/elementrpa/core/models.py` | `Engine` 加 5 个 `uia_*` 引擎 |
+| `src/elementrpa/core/result.py` | `ActionResult.ok` 只读属性（失败一律抛异常） |
+| `src/elementrpa/drivers/desktop.py` | 新增 `DesktopHandle`；`DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input` 及过滤辅助 |
+| `tests/test_desktop_locate.py` | **新增** 11 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成） |
+| `docs/DESIGN.md` | §3 引擎表与多条件说明；§11.7 定位与动作契约 |
 | `pyproject.toml` / `uv.lock` | 新增 `pywinauto` 依赖与 `desktop` marker |
 | `docs/DESIGN.md` | 新增 §11（path 契约、性能、已知限制） |
 | `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `desktop` marker |

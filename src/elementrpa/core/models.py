@@ -25,7 +25,11 @@ class Expect(str, Enum):
 
 
 class Engine(str, Enum):
-    """Locator engines, ordered by author preference (semantic first)."""
+    """Locator engines, ordered by author preference (semantic first).
+
+    Browser engines come first; the ``uia_*`` block is desktop-only
+    (DESIGN §3) and is ignored by the browser driver.
+    """
 
     ROLE = "role"
     TEXT = "text"
@@ -35,6 +39,12 @@ class Engine(str, Enum):
     XPATH = "xpath"
     TEST_ID = "test_id"
     IMAGE = "image"
+    # Desktop (UIA) engines — DESIGN §3
+    AUTOMATION_ID = "uia_automation_id"
+    UIA_NAME = "uia_name"
+    CLASS_NAME = "uia_class_name"
+    CONTROL_TYPE = "uia_control_type"
+    UIA_PATH = "uia_path"
 
 
 class MatchMode(str, Enum):

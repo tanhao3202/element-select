@@ -124,9 +124,20 @@ B-05 ── PROD-01 ── PROD-02
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
 | [x] | DESK-01 | **UIA 接入**：窗口枚举、控件树 dump、句柄缓存 | B-03 | M | 对记事本/计算器可 dump 出 `control_type / name / automation_id / rect`；对一款真实业务软件（WPF 或 Win32）可枚举到目标控件；单次 dump 耗时可接受（目标 < 2s） |
-| [ ] | DESK-02 | **desktop driver**：策略链 `automation_id → name → class_name` + click/input/read | DESK-01 | L | 库中桌面元素可 `rpa.click(...)`；匹配数可回报；`read` 能取 Edit/Text 控件的值；窗口最小化时行为明确（报错或自动恢复，不静默失败） |
+| [ ] | DESK-02 | **desktop driver**：策略链 `automation_id → name → class_name` + click/input/read（**进行中**：driver 层完成，actions 层待接） | DESK-01 | L | 库中桌面元素可 `rpa.click(...)`；匹配数可回报；`read` 能取 Edit/Text 控件的值；窗口最小化时行为明确（报错或自动恢复，不静默失败） |
 | [ ] | DESK-03 | **桌面抓取**：倒计时后 `ElementFromPoint` 取控件 | DESK-02, CAP-01 | M | 点「抓取: 桌面」→ 3 秒后在目标软件上点选 → 生成候选策略 + 匹配数 → 入库；`capture` 记录进程名与窗口标题 |
 | [ ] | DESK-04 | **桌面验证高亮**：Win32 叠层画框 2 秒 | DESK-02 | S | 125% / 150% 缩放下框位置正确（多屏至少测双屏一次）；不抢焦点、鼠标穿透 |
+
+**DESK-02 进度（2026-11-30，进行中）**
+
+| 判据 | 状态 |
+|------|------|
+| 策略链：`uia_automation_id` → `uia_name` → `uia_class_name`（+ `uia_control_type` / `uia_path`） | ✅ 5 个引擎已落地（DESIGN §3） |
+| 匹配数可回报 | ✅ `count(target)`；歧义不猜，`locate` 明确报「歧义 N 个」 |
+| `read` 取 Edit/Text 值 | ✅ ValuePattern → Name 回退，歧义取第一个 |
+| `click` / `input` | ✅ driver 层：InvokePattern → 坐标点击；SetValue → 按键 |
+| 库中桌面元素可 `rpa.click(...)` | ❌ **未接**：`actions/api.py` 门面仍只路由浏览器 |
+| 窗口最小化行为明确 | ⬜ 未验证 |
 
 **DESK-01 验收证据（2026-11-30）**
 

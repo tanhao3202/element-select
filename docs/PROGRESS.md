@@ -42,6 +42,8 @@
 | 2026-11-30 | `pywinauto` 用 `sys_platform == 'win32'` 环境标记并惰性导入 | Linux CI 与 macOS 开发者可正常 `import elementrpa`；缺依赖时错误信息自带修复命令 |
 | 2026-11-30 | 抓取（DESK-03）不用裸 `ElementFromPoint`，改为「rect 包含该点 + 面积最小」二次判定 | 实测影刀按钮中心反查返回覆盖层 `TaskBarView`，直接采信会抓到透明层而非目标按钮 |
 | 2026-11-30 | 抓取参数化（UX-01）的替换逻辑放 `core/render.py` 的 `slice_to_placeholder()`，不埋在 GUI | 纯字符串操作、无 UI 依赖，可直接单测；将来 CLI / API 抓取可复用同一实现 |
+| 2026-11-30 | 桌面引擎命名沿用 DESIGN §3 的 `uia_*` 前缀，共 5 个（补 `class_name` / `control_type`） | `text` 在桌面语境下歧义（UIA Name vs 文本内容）；实测同一 `automation_id` 挂了 5 个控件，靠 class / type 消歧是必需的 |
+| 2026-11-30 | `locate` 遇到歧义**不猜**（跳过并报「歧义 N 个」），`read` 作为只读例外取第一个 | 桌面同名控件远多于网页，取第一个等于"点哪个看运气"；读取无副作用，放宽可接受 |
 
 ## 里程碑
 
@@ -55,6 +57,8 @@
         影刀设计器 200 控件 / 1109ms；`tests/test_desktop.py` 9 项；
         副产物：确认影刀为 WPF（无 WebView），`ElementFromPoint` 会被覆盖层欺骗
   - [ ] 控件操作（click / input / read，DESK-02）
+    - [x] driver 层：5 个 UIA 引擎 + `locate/count/read/click/input`（11 项测试，歧义不猜）
+    - [ ] actions 门面：库里桌面元素走 `rpa.click(...)`
 - [ ] **M3 SAP PoC**：确认 scripting 开关 + win32com 拿到 session
 - [ ] **M4 内核实现**：统一 Locator 抽象 + 三 driver + Action 语义层
   - [x] **浏览器部分（2026-11-29 完成）**：`core`（models / errors / result）+
@@ -142,12 +146,15 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 126 项**（79 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
+- **测试总计 137 项**（90 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
   **只读，不含点击/输入**（属 DESK-02）。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
   改写成 `{{name}}` 并自动登记 `ParamSpec`；替换逻辑在 `core/render.slice_to_placeholder()`。
+- **DESK-02 driver 层完成（2026-11-30，进行中）**：`Engine` 新增 5 个 `uia_*` 引擎 +
+  `DesktopDriver.for_target / locate / count / read / click / input` + `DesktopHandle`；
+  `test_desktop_locate.py` 11 项。**`actions/api.py` 门面尚未接通**（`rpa.click` 待做）。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据

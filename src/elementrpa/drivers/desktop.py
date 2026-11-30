@@ -19,13 +19,21 @@ Example:
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, ClassVar, Self
 
-from elementrpa.core.errors import DesktopUnavailable, WindowNotFound
+from elementrpa.core.errors import (
+    ActionFailed,
+    DesktopUnavailable,
+    LocateTimeout,
+    WindowNotFound,
+)
+from elementrpa.core.models import Engine, Strategy, Target
+from elementrpa.core.result import ActionResult
 
 _IS_WINDOWS = sys.platform == "win32"
 
@@ -138,6 +146,171 @@ class ControlNode:
             "path": self.path,
             "children_count": self.children_count,
         }
+
+
+_CRITERIA_KEYS = ("automation_id", "class_name", "control_type", "name")
+
+# ``button#3`` -> ``button[3]``: the early DESIGN §3 path syntax.
+_PATH_ALIAS = re.compile(r"#(\d+)")
+
+
+def _normalize_path(path: str) -> str:
+    """Accept both ``Window[0]/Button[3]`` and ``pane>button#3`` path forms."""
+    return _PATH_ALIAS.sub(r"[\1]", str(path).strip().replace(">", "/"))
+
+
+def _criteria(strategy: Strategy) -> dict[str, str]:
+    """Map a UIA strategy to pywinauto filter criteria (AND semantics).
+
+    Args:
+        strategy: A strategy using one of the ``uia_*`` engines.
+
+    Returns:
+        Criteria dict keyed by ``automation_id`` / ``class_name`` /
+        ``control_type`` / ``name``; empty when the engine is not UIA.
+    """
+    value = strategy.value
+    if strategy.engine is Engine.AUTOMATION_ID:
+        if isinstance(value, dict):
+            return {
+                str(key): str(item)
+                for key, item in value.items()
+                if str(key) in _CRITERIA_KEYS
+            }
+        return {"automation_id": str(value)}
+
+    field = {
+        Engine.UIA_NAME: "name",
+        Engine.CLASS_NAME: "class_name",
+        Engine.CONTROL_TYPE: "control_type",
+    }.get(strategy.engine)
+    if field is None or value is None:
+        return {}
+    return {field: str(value)}
+
+
+def _matches(wrapper: Any, criteria: dict[str, str]) -> bool:
+    """Whether a control satisfies every criterion (logical AND)."""
+    element = wrapper.element_info
+    actual = {
+        "automation_id": element.automation_id or "",
+        "class_name": element.class_name or "",
+        "control_type": element.control_type or "",
+        "name": element.name or "",
+    }
+    return all(actual.get(key) == expected for key, expected in criteria.items())
+
+
+@dataclass(frozen=True, slots=True)
+class DesktopHandle:
+    """A located control, ready for actions (DESK-02).
+
+    Attributes:
+        driver: Owning driver (keeps its window cache alive).
+        wrapper: pywinauto wrapper of the control.
+        node: Dumped tree node describing the control.
+        path: Path as produced by :meth:`DesktopDriver.dump`.
+        strategy: The strategy that produced this handle.
+        strategy_index: Zero-based index of that strategy in the chain.
+    """
+
+    driver: DesktopDriver
+    wrapper: Any
+    node: ControlNode
+    path: str
+    strategy: Strategy
+    strategy_index: int = 0
+
+    @property
+    def info(self) -> ControlNode:
+        """Dumped metadata of the control."""
+        return self.node
+
+    @property
+    def rect(self) -> Rect:
+        """Screen rectangle (zero-sized when unknown)."""
+        return self.node.rect or Rect(0, 0, 0, 0)
+
+    def read(self) -> str:
+        """Return the control value, falling back to its Name.
+
+        Returns:
+            The current text (ValuePattern), else the Name; empty string when
+            neither is available. A missing value is not an error.
+        """
+        try:
+            value = self.wrapper.get_value()
+        except Exception:  # noqa: BLE001 - control has no ValuePattern
+            value = None
+        if value:
+            return str(value)
+        try:
+            return str(self.wrapper.window_text())
+        except Exception:  # noqa: BLE001 - element vanished mid-call
+            return ""
+
+    def click(self) -> ActionResult:
+        """Invoke the control, falling back to a coordinate click.
+
+        Returns:
+            ActionResult describing the click.
+
+        Raises:
+            ActionFailed: Control is disabled, or neither Invoke nor a
+                coordinate click succeeded.
+        """
+        start = time.perf_counter()
+        if not self.wrapper.is_enabled():
+            raise ActionFailed(f"控件不可用（disabled）：{self.node.label}")
+        try:
+            self.wrapper.invoke()
+        except Exception:  # noqa: BLE001 - no InvokePattern (ListItem, Text, ...)
+            try:
+                self.wrapper.click_input()
+            except Exception as exc:  # offscreen / vanished
+                raise ActionFailed(
+                    f"点击失败：{self.node.label}（{type(exc).__name__}）"
+                ) from exc
+        return ActionResult(
+            action="click",
+            target=self.node.label,
+            engine=self.strategy.engine.value,
+            strategy_index=self.strategy_index,
+            matched=1,
+            elapsed_ms=(time.perf_counter() - start) * 1000,
+        )
+
+    def input(self, text: str) -> ActionResult:
+        """Write ``text`` into the control (SetValue, else focus + keystrokes).
+
+        Args:
+            text: Text to write.
+
+        Returns:
+            ActionResult describing the input.
+
+        Raises:
+            ActionFailed: The control rejects both ValuePattern and keystrokes.
+        """
+        start = time.perf_counter()
+        try:
+            self.wrapper.set_edit_text(text)
+        except Exception:  # noqa: BLE001 - read-only / no ValuePattern
+            try:
+                self.wrapper.set_focus()
+                self.wrapper.type_keys(text, with_spaces=True)
+            except Exception as exc:  # disabled / vanished
+                raise ActionFailed(
+                    f"输入失败：{self.node.label}（{type(exc).__name__}）"
+                ) from exc
+        return ActionResult(
+            action="input",
+            target=self.node.label,
+            engine=self.strategy.engine.value,
+            strategy_index=self.strategy_index,
+            matched=1,
+            elapsed_ms=(time.perf_counter() - start) * 1000,
+        )
 
 
 class DesktopDriver:
@@ -373,6 +546,202 @@ class DesktopDriver:
         if path not in self._path_cache:
             raise KeyError(f"path not in current dump: {path!r}; re-run dump()")
         return self._path_cache[path]
+
+    # -------------------------------------------------------------- locating
+
+    @classmethod
+    def for_target(cls, target: Target) -> DesktopDriver:
+        """Attach to the window declared by ``target.app``.
+
+        Args:
+            target: Desktop target; ``app.window_title`` (substring) or
+                ``app.window_re`` (regex) selects the window.
+
+        Returns:
+            A driver bound to the first matching window.
+
+        Raises:
+            DesktopUnavailable: Backend not usable.
+            WindowNotFound: No window matched, or ``app`` carries no selector.
+        """
+        app = target.app or {}
+        title = app.get("window_title")
+        if title:
+            return cls.attach(title=str(title))
+
+        pattern = app.get("window_re")
+        if pattern:
+            regex = re.compile(str(pattern))
+            for win in cls.windows():
+                if regex.search(win.title):
+                    return cls.attach(handle=win.handle)
+            raise WindowNotFound(f"window_re={pattern!r}")
+
+        raise WindowNotFound("target.app 缺少 window_title / window_re")
+
+    def count(self, target: Target) -> int:
+        """Number of controls matched by the first strategy that hits.
+
+        Args:
+            target: Target whose strategy chain drives the search.
+
+        Returns:
+            Match count (0 when nothing in the chain matches).
+        """
+        self._ensure_dump()
+        for strategy in target.strategies:
+            hits = self._filter(strategy)
+            if hits:
+                return len(hits)
+        return 0
+
+    def locate(self, target: Target, *, timeout_ms: int = 5000) -> DesktopHandle:
+        """Resolve a target to exactly one control.
+
+        Strategies are tried in order. A strategy matching several controls is
+        treated as ambiguous and skipped — taking the first would click
+        whatever happens to come first.
+
+        Args:
+            target: Target whose strategy chain drives the search.
+            timeout_ms: How long to keep retrying before giving up.
+
+        Returns:
+            A handle bound to the unique match.
+
+        Raises:
+            DesktopUnavailable: Backend not usable.
+            LocateTimeout: No strategy produced a unique match in time.
+        """
+        deadline = time.monotonic() + max(timeout_ms, 0) / 1000
+        while True:
+            self._ensure_dump()
+            failures: list[str] = []
+
+            for index, strategy in enumerate(target.strategies):
+                try:
+                    hits = self._filter(strategy)
+                except Exception as exc:  # noqa: BLE001 - report then try next
+                    failures.append(f"{strategy.engine.value}: 异常 {exc}")
+                    continue
+
+                if len(hits) == 1:
+                    path, wrapper = hits[0]
+                    node = next((n for n in self.nodes if n.path == path), None)
+                    if node is None:  # pragma: no cover - cache/tree mismatch
+                        failures.append(f"{strategy.engine.value}: 节点缓存不一致")
+                        continue
+                    return DesktopHandle(
+                        driver=self,
+                        wrapper=wrapper,
+                        node=node,
+                        path=path,
+                        strategy=strategy,
+                        strategy_index=index,
+                    )
+
+                failures.append(
+                    f"{strategy.engine.value}: "
+                    + ("0 命中" if not hits else f"歧义 {len(hits)} 个（不猜）")
+                )
+
+            if time.monotonic() >= deadline:
+                raise LocateTimeout(target.name, failures, timeout_ms / 1000)
+            self.nodes = []  # 界面可能已变化：下一轮重新 dump
+            time.sleep(0.2)
+
+    def read(self, target: Target, *, timeout_ms: int = 5000) -> str:
+        """Read the first control matched by the chain.
+
+        Reading is non-destructive, so ambiguity is tolerated here: the first
+        match wins (``click`` / ``input`` still require a unique match).
+
+        Args:
+            target: Target to read.
+            timeout_ms: Locate timeout, in milliseconds.
+
+        Returns:
+            The control value (see :meth:`DesktopHandle.read`).
+
+        Raises:
+            LocateTimeout: Nothing in the chain matched.
+        """
+        handle = self._first_match(target)
+        if handle is None:
+            raise LocateTimeout(target.name, ["read: 0 命中"], timeout_ms / 1000)
+        return handle.read()
+
+    def _first_match(self, target: Target) -> DesktopHandle | None:
+        """First control matched by the chain, ignoring ambiguity."""
+        self._ensure_dump()
+        for index, strategy in enumerate(target.strategies):
+            try:
+                hits = self._filter(strategy)
+            except Exception:  # noqa: BLE001, S112 - try the next strategy
+                continue
+            if not hits:
+                continue
+            path, wrapper = hits[0]
+            node = next((n for n in self.nodes if n.path == path), None)
+            if node is None:
+                continue
+            return DesktopHandle(
+                driver=self,
+                wrapper=wrapper,
+                node=node,
+                path=path,
+                strategy=strategy,
+                strategy_index=index,
+            )
+        return None
+
+    def click(self, target: Target, *, timeout_ms: int = 5000) -> ActionResult:
+        """Locate ``target`` and click it.
+
+        Args:
+            target: Target to click.
+            timeout_ms: Locate timeout, in milliseconds.
+
+        Returns:
+            ActionResult describing the click.
+        """
+        return self.locate(target, timeout_ms=timeout_ms).click()
+
+    def input(
+        self, target: Target, text: str, *, timeout_ms: int = 5000
+    ) -> ActionResult:
+        """Locate ``target`` and write ``text`` into it.
+
+        Args:
+            target: Target receiving the text.
+            text: Text to write.
+            timeout_ms: Locate timeout, in milliseconds.
+
+        Returns:
+            ActionResult describing the input.
+        """
+        return self.locate(target, timeout_ms=timeout_ms).input(text)
+
+    def _ensure_dump(self) -> None:
+        """Dump the tree once; later calls reuse the cached nodes."""
+        if not self.nodes:
+            self.dump()
+
+    def _filter(self, strategy: Strategy) -> list[tuple[str, Any]]:
+        """Return ``(path, wrapper)`` for every control matching a strategy."""
+        if strategy.engine is Engine.UIA_PATH:
+            path = _normalize_path(str(strategy.value))
+            wrapper = self._path_cache.get(path)
+            return [(path, wrapper)] if wrapper is not None else []
+
+        criteria = _criteria(strategy)
+        if not criteria:
+            return []
+        return [
+            (path, wrapper)
+            for path, wrapper in self._path_cache.items()
+            if _matches(wrapper, criteria)
+        ]
 
     def close(self) -> None:
         """Drop cached wrappers for this window."""
