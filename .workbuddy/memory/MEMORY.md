@@ -28,7 +28,9 @@
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
 - 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01 / 02 / 03 ✅**，下一步 DESK-04（桌面验证高亮）
-  或 IMG-01（图片定位，与桌面零耦合）。真实 `library/` 仍无桌面元素——抓取已可用，等人点一下。
+  或 IMG-01（图片定位，与桌面零耦合）。首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
+  （`tgt_000012`，影刀左侧指令搜索框），count/read/input/click 真机闭环。
+  **注意**：本会话注入点击无效（`mouse_event` / `SendInput` 都观测不到），倒计时点选需真人验证。
   影刀实测：**WPF 非 Electron**，设计器 252 控件 / 1128ms；`IconStudioButton` 一个 id 挂 **5 个**控件；
   `ElementFromPoint` 会被覆盖层欺骗（返回 `TaskBarView`）；最小化 `restore=True` 后 65 控件 / 345ms。
 - 桌面抓取实现要点：窗口用 Win32 `WindowFromPoint`+`GetAncestor(GA_ROOT)`，控件用
