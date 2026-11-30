@@ -100,6 +100,9 @@
 | 2026-11-30 | 点击走 `element.click()`，不做坐标点击 | 绕开 DPI 与遮挡问题；坐标点击是图片库的活 |
 | 2026-11-30 | `text` 引擎取**最深命中** | 否则 `<body>` 也命中，和 Playwright `text=` 不一致；先在 PoC 里对齐，省得 PROD-01 返工 |
 | 2026-11-30 | **品牌版 Chrome 已禁止 `--load-extension`**，PoC 改用 Playwright Chromium | 这条直接决定 PROD-03 交付形态：只能手动加载/商店/企业策略，不能再假设命令行装扩展 |
+| 2026-11-30 | 扩展**手动加载**交付，不上商店、不写企业策略 | 商店要账号+审核+每次发版重审，RPA 工具改动频繁；企业策略个人用户装不上。代价是一次性手工步骤，写进安装引导即可 |
+| 2026-11-30 | `input` 用**原型 value setter + input/change 事件**，不逐键 | 逐键会被输入法吞字（中文必翻车）；受控组件（React/Vue）只认原生 setter 触发的变化 |
+| 2026-11-30 | `wait_for` 用 50ms 轮询而非 MutationObserver | PoC 阶段先保证"语义与库一致"（appear/disappear + 超时如实报错），性能优化等 PROD-02 再谈 |
 
 ## 里程碑
 

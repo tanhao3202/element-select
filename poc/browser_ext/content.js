@@ -213,6 +213,19 @@
     };
   }
 
+  function countMatches(strategy) {
+    return byEngine(strategy.engine, strategy.value, strategy.match).filter(
+      (el) => el && el.getClientRects().length > 0
+    );
+  }
+
+  function unique(strategy) {
+    const hits = countMatches(strategy);
+    if (hits.length === 0) return { hits, element: null, error: "0 命中" };
+    if (hits.length > 1) return { hits, element: null, error: "歧义 " + hits.length + " 个（不猜）" };
+    return { hits, element: hits[0], error: null };
+  }
+
   function click(strategy, options) {
     const found = find(strategy);
     if (found.count === 0) return { ok: false, count: 0, error: "0 命中" };
@@ -232,6 +245,61 @@
     return { ok: true, count: 1, text: norm(value), ...describe(el) };
   }
 
+  function input(strategy, text, clear) {
+    const { element, error } = unique(strategy);
+    if (error) return { ok: false, count: 0, error };
+    const el = element;
+    const editable =
+      ["INPUT", "TEXTAREA"].includes(el.tagName) || el.isContentEditable;
+    if (!editable) return { ok: false, count: 1, error: "元素不可输入：" + el.tagName };
+
+    el.focus();
+    const value = clear === false ? String(el.value || "") + text : String(text);
+    if (el.isContentEditable) {
+      el.textContent = value;
+    } else {
+      // 直接走原型上的 setter：React 的受控输入靠它感知变化
+      const proto =
+        el.tagName === "TEXTAREA"
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(el, value);
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true, count: 1, text: value, ...describe(el) };
+  }
+
+  function scroll(args) {
+    if (args.strategy) {
+      const { element, error } = unique(args.strategy);
+      if (error) return { ok: false, count: 0, error };
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+      return { ok: true, count: 1, text: String(Math.round(window.scrollY)) };
+    }
+    window.scrollBy(0, Number(args.amount || 500));
+    return { ok: true, count: 1, text: String(Math.round(window.scrollY)) };
+  }
+
+  async function waitFor(args) {
+    const state = args.state || "appear";
+    const timeout = Number(args.timeout_ms || 5000);
+    const deadline = Date.now() + timeout;
+    let seen = 0;
+    while (Date.now() < deadline) {
+      seen = countMatches(args.strategy).length;
+      if (state === "appear" && seen > 0) return { ok: true, count: seen };
+      if (state === "disappear" && seen === 0) return { ok: true, count: 0 };
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return {
+      ok: false,
+      count: seen,
+      error: "等待 " + state + " 超时（" + timeout + "ms，当前 " + seen + " 个）",
+    };
+  }
+
   function handle(message) {
     const args = message.args || {};
     switch (message.cmd) {
@@ -243,6 +311,12 @@
         return click(args.strategy, args);
       case "read_text":
         return readText(args.strategy);
+      case "input":
+        return input(args.strategy, args.text == null ? "" : args.text, args.clear !== false);
+      case "scroll":
+        return scroll(args);
+      case "wait_for":
+        return waitFor(args);
       case "eval":
         return { ok: true, text: String(window.eval(args.script)), count: 1 };
       default:
@@ -251,11 +325,13 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    try {
-      sendResponse(handle(message));
-    } catch (error) {
-      sendResponse({ ok: false, error: String(error && error.message ? error.message : error) });
-    }
+    // handle() 可能返回 Promise（wait_for 要轮询），统一按异步回包
+    Promise.resolve()
+      .then(() => handle(message))
+      .then((result) => sendResponse(result))
+      .catch((error) =>
+        sendResponse({ ok: false, error: String(error && error.message ? error.message : error) })
+      );
     return true;
   });
 })();

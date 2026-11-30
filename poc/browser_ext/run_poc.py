@@ -112,7 +112,8 @@ def launch(url: str) -> subprocess.Popen:
         "--headless=new",
         f"--enable-logging=stderr",
         "--log-level=1",
-        "--window-size=1280,900",
+        # 窗口故意开小：页面才会溢出，scroll 才测得出效果
+        "--window-size=480,420",
         url,
     ]
     return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -222,6 +223,52 @@ def main() -> int:
                 "read_text 读到文字（text 引擎按最深命中）",
                 "点击次数: 2" in str(label.get("text", "")),
                 json.dumps(label, ensure_ascii=False)[:130],
+            )
+
+            # 3b) input：整段设值（中文也要进得去），再读回
+            typed = server.enqueue(
+                "input",
+                {"strategy": {"engine": "label", "value": "用户名"}, "text": "中文用户-42"},
+            )
+            back = server.enqueue(
+                "read_text", {"strategy": {"engine": "css", "value": "#username"}}
+            )
+            check(
+                "input 中文整段写入",
+                typed.get("ok") is True and back.get("text") == "中文用户-42",
+                f"value={back.get('text')}",
+            )
+
+            # 3c) scroll：窗口真的滚了
+            moved = server.enqueue("scroll", {"amount": 320})
+            check(
+                "scroll 改变 scrollY",
+                int(str(moved.get("text", "0"))) > 0,
+                f"scrollY={moved.get('text')}",
+            )
+
+            # 3d) wait_for：出现立刻返回；超时如实报错
+            appeared = server.enqueue(
+                "wait_for",
+                {
+                    "strategy": {"engine": "css", "value": "#login-btn"},
+                    "state": "appear",
+                    "timeout_ms": 1000,
+                },
+            )
+            timed_out = server.enqueue(
+                "wait_for",
+                {
+                    "strategy": {"engine": "css", "value": "#nope"},
+                    "state": "appear",
+                    "timeout_ms": 400,
+                },
+            )
+            check("wait_for · appear", appeared.get("ok") is True, str(appeared.get("count")))
+            check(
+                "wait_for · 超时报错",
+                timed_out.get("ok") is False and "超时" in str(timed_out.get("error", "")),
+                str(timed_out.get("error"))[:60],
             )
 
             # 4) 0 命中 / 歧义 都要如实报告，不能猜

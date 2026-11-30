@@ -2,13 +2,14 @@
 
 ## 未发布 · 2026-11-30 — 浏览器扩展桥 PoC（PROD-01 前置验证）
 
-**范围**：MV3 扩展骨架 + `find / click / read_text` 三原语 + 本地 HTTP 桥 + 一键运行的
-PoC 脚本；**只验证"库里的策略链能不能翻成 DOM 查询"，不是 PROD-01 完成**。
+**范围**：MV3 扩展骨架 + **八个原语**（`find / click / read_text / input / scroll / wait_for /
+list_tabs / eval`）+ 本地 HTTP 桥 + 一键运行的 PoC 脚本；
+**验证"策略链能不能翻成 DOM 查询 + 原语够不够用"，不是 PROD-01 完成**（还差 Python 驱动）。
 
-**验证**：`python poc/browser_ext/run_poc.py` → **13/13 PASS**（Chromium headless）：
-role / text / css 三条策略在 `#login-btn` 上得到完全相同的矩形 `(344,217,68,36)`；
-`click` 让页面计数 `0 → 1 → 2`；`read_text` 读回「点击次数: 2」；`css=button` 命中 6 个时
-`click` 报「歧义 6 个（不猜）」；xpath / label 也翻得动。
+**验证**：`python poc/browser_ext/run_poc.py` → **17/17 PASS**（Chromium headless 480×420）：
+role / text / css 三条策略在 `#login-btn` 上得到完全相同的矩形；`click` 让计数 `0 → 1 → 2`；
+`input` 整段写入中文 `中文用户-42`；`scroll` 让 `scrollY=359`；`wait_for` 出现即返回、
+400ms 超时如实报错；`css=button` 命中 6 个时 `click` 报「歧义 6 个（不猜）」。
 
 ### 1. 概览
 
@@ -20,6 +21,8 @@ role / text / css 三条策略在 `#login-btn` 上得到完全相同的矩形 `(
 | D | `poc/browser_ext/RESULT.md`：结果表 + 三个坑 + 语义对齐记录 | 文档 |
 | E | DESIGN §18：新增 §18.5「PoC 结论」（含品牌版 Chrome 限制） | 契约 |
 | F | `tests/test_ext_bridge.py`：8 项传输层契约测试（无需 Chrome） | 测试 |
+| G | 补 `input` / `scroll` / `wait_for` 三原语（`input` 整段设值 + 派发 input/change，中文安全） | PoC |
+| H | **分发方式定为「手动加载」**（`chrome://extensions` → 加载已解压扩展），写入 DESIGN §18.6 | 决策 |
 
 ### 2. 三条会改变后续实现的结论
 

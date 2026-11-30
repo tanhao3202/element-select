@@ -227,13 +227,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, status=404)
 
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        # 先把请求体读干净再回包：否则客户端还在写、服务端已关连接，
+        # Windows 上会变成 ConnectionAborted（偶发、只在测试里暴露）
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
         parsed = urlparse(self.path)
         if parsed.path != "/result" or not self._authorised(parsed.query):
             self._json({"error": "not found"}, status=404)
             return
-        length = int(self.headers.get("Content-Length") or 0)
         try:
-            payload = json.loads(self.rfile.read(length) or b"{}")
+            payload = json.loads(raw or b"{}")
         except json.JSONDecodeError:
             self._json({"error": "bad json"}, status=400)
             return
