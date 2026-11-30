@@ -28,6 +28,10 @@
   取控件 → 候选策略带匹配数 → 入库（`app` 记窗口标题与进程名）。**桌面验证**：选中元素点
   「验证（编辑稿）」，屏幕上画 2 秒红框并报匹配数与命中策略（叠层鼠标穿透、不抢焦点）。
   实测影刀设计器 252 控件 / 1128ms
+- **图片定位**（v0.4.0）：`mss` 抓屏 + OpenCV 模板匹配 + NMS 去重；`template` 引擎按
+  DPI 缩放挑模板变体，支持 `grayscale` / `region` 相对区域 / `multi` 多命中；
+  `elementrpa img match image/poc/指令搜索框` 返回 `rect` / `score` / 命中模板（未命中退出码 1）。
+  门面 `rpa.count(图片元素)` 可用；点击等动作随 IMG-02 补齐
 
 ## 快速开始
 
@@ -58,6 +62,10 @@ uv run elementrpa lib import orders.zip --group browser/shared/orders
 # 7. 桌面 UIA（仅 Windows）
 uv run elementrpa desk windows
 uv run elementrpa desk dump -w 影刀 --max-depth 2
+
+# 8. 图片定位（模板匹配当前屏幕）
+uv run elementrpa img match image/poc/指令搜索框 --json
+uv run elementrpa img match image/poc/指令搜索框 --shot hit.png --threshold 0.9
 ```
 
 ## 最小示例

@@ -32,6 +32,11 @@ drivers are on the roadmap.
   saved with `app.window_title` / `process_name` and a `capture` note. **Desktop verify**:
   "验证（编辑稿）" flashes a 2-second box on screen and reports the match count (the overlay is
   click-through and returns focus)
+- **Image matching** (v0.4.0) — `mss` screen capture + OpenCV template matching + NMS.
+  The `template` engine picks template variants by display scale and supports
+  `grayscale` / relative `region` / `multi`; `elementrpa img match <ref>` returns
+  `rect` / `score` / the winning template (exit code 1 when nothing matches).
+  `rpa.count(image_target)` works; click-type actions land with IMG-02
 
 ## Quick start
 
@@ -48,6 +53,7 @@ uv run elementrpa lib audit                    # library health check
 uv run elementrpa lib export browser/poc/orders -o orders.zip
 uv run elementrpa desk windows                 # list visible windows (Windows only)
 uv run elementrpa desk dump -w 影刀 -d 2       # dump control tree (read-only)
+uv run elementrpa img match image/poc/指令搜索框 --json   # template match on screen
 ```
 
 ## Example

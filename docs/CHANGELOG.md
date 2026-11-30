@@ -1,5 +1,69 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 图片定位（IMG-01）
+
+**范围**：`IMG-01` 图片定位 —— 新增 `image` driver（`mss` 抓屏 + OpenCV 模板匹配 + NMS）
+与 `template` 引擎；门面 `RPA.count` 支持图片目标；CLI 新增 `elementrpa img match`；
+库体检新增模板文件校验。版本号不变，跟随 v0.3.0 发布。
+
+**验证**：`test_image_match.py` 25 + `test_facade_image.py` 6 + `test_cli.py` 新增 4；
+全量 **151 passed / 35 skipped / 30 deselected**；`ruff` 0 告警。
+真机（影刀设计器搜索框，100% 缩放）：命中 `rect=(172,165,266,189)` 与 UIA 完全一致、
+`score=1.000`、`matched=1`；**最小化影刀后同一命令返回「未命中」退出码 1**（证明读的是实时屏幕）。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增 `drivers/image.py`：`ImageDriver`（`screen` / `grab` / `save_png` / `locate` / `locate_first` / `locate_all` / `count`）+ `ImageHandle` | 新功能 | 否 |
+| B | `Engine` 新增 `template` 引擎：**图片库内部**匹配（`value: {templates, grayscale, region, multi}`） | 契约扩展 | 否 |
+| C | `Engine.image` 语义收窄：只作**跨库引用**（`ref: tgt_xxx`，IMG-02），不再兼本库匹配 | 契约澄清 | 否 |
+| D | 新增 `TemplateVariant` / `TemplatePayload` 模型（阈值、缩放、灰度、区域、多命中的校验） | 新增 API | 否 |
+| E | `Capture` 新增 `dpi_scale` / `resolution` / `theme`（替代 DESIGN 草案的 `capture_env`） | 契约扩展 | 否 |
+| F | 新增错误 `ImageUnavailable` / `TemplateMissing` | 新增 API | 否 |
+| G | 门面：`RPA.count` 支持图片目标；`click` / `input` / `read` 在图片元素上抛 `UnsupportedAction`（提示 IMG-02） | 新功能 | 否 |
+| H | 新增 CLI `elementrpa img match <ref> [--threshold] [--timeout] [--shot] [--json]`（未命中退出码 1） | 新功能 | 否 |
+| I | `lib audit` 新增「模板文件缺失」与「template 引擎用在非 image 元素」两条检查 | 新功能 | 否 |
+| J | 新增依赖 `opencv-python-headless` / `mss`（含 `numpy`） | 依赖 | 否 |
+| K | 新增 pytest marker `screen`（需要可交互桌面），CI 排除 | 工程化 | 否 |
+| L | **抓屏防呆**：会话锁屏 / 远程断开时 `GetForegroundWindow()==0`，`grab()` 直接报错而不是返回全黑图 | 修复 | 否 |
+
+### 2. 行为说明
+
+- **两个引擎语义不混**：`template` 用于图片库内部匹配（必须带 `templates`），`image` 只作
+  跨库兜底引用（必须带 `ref`）。早期草案两者同名，会让 `Strategy` 校验自相矛盾。
+- **变体选择而非缩放模板**：按当前系统缩放挑变体（精确 → 通用 → |Δscale| 升序），
+  没有精确变体时全部依次尝试，不因缩放不符直接判失败（`pick_variants` 纯函数）。
+- **region 相对裁剪**：`[x1,y1,x2,y2]` 是屏幕比例，换算成物理像素后只在该区域搜索；
+  提速 3~5 倍，并显著降低同图标在别处出现导致的误匹配。
+- **坐标一律物理像素**：`mss` 与 UIA `rect` 同坐标系；高亮叠层再做逻辑像素换算。
+- **多命中用 NMS 去重**（IoU > 0.3 视为同一目标，留 score 最高者）；`multi: false` 取全局最高分。
+- **模板路径相对元素 YAML 所在目录**：门面按目标所在分组目录创建/复用驱动，跨分组不会串。
+- **非 ASCII 路径**：`cv2.imread` 在 Windows 上读不了中文路径，改用 `np.fromfile + cv2.imdecode`，
+  因此 `tpl/搜索指令_100.png` 这种文件名也可用（本机样本即中文名）。
+- **全黑帧视为环境故障**：屏幕锁定 / 远程会话断开时 GDI 返回纯黑，黑模板会与黑屏「完美匹配」
+  （score 1.0），因此抓屏前先判定桌面是否可交互。
+- **图片元素暂不支持动作**：`click` / `input` / `read` 抛 `UnsupportedAction`（IMG-02 补齐）。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/drivers/image.py` | **新增**：`ImageDriver` / `ImageHandle` / `Hit` + 纯函数 `pick_variants` / `region_rect` / `nms` / `iou` / `system_scale` / `has_interactive_desktop` |
+| `src/elementrpa/core/models.py` | `Engine.TEMPLATE`；`TemplateVariant` / `TemplatePayload`；`Capture` 加 `dpi_scale` / `resolution` / `theme` |
+| `src/elementrpa/core/errors.py` | 新增 `ImageUnavailable` / `TemplateMissing` |
+| `src/elementrpa/drivers/__init__.py` | 导出 `ImageDriver` / `ImageHandle` |
+| `src/elementrpa/actions/api.py` | `count` 路由图片目标；`_image()` 按分组目录缓存驱动；`close()` 释放抓屏后端；图片动作护栏改为提示 IMG-02 |
+| `src/elementrpa/cli.py` | 新增 `img` 子命令组（`match`）+ `_with_threshold()` |
+| `src/elementrpa/library/library.py` | `audit()` 校验模板文件存在与 `template` 引擎的 kind 约束 |
+| `tests/test_image_match.py` | **新增** 25 项（变体选择 4 + 几何/NMS 5 + schema 6 + 合成帧匹配 8 + 环境守卫 2） |
+| `tests/test_facade_image.py` | **新增** 6 项（路由 / 目录绑定 / 驱动复用 / 动作护栏 / 释放） |
+| `tests/test_cli.py` | 新增 4 项（`img match` 命中 / 未命中退出码 / 非图片元素拒收 / audit 报模板缺失） |
+| `library/image/poc/` | **新增**：`tgt_000014.yaml`（指令搜索框）+ `tpl/搜索指令_100.png` + `_group.yaml` |
+| `docs/DESIGN.md` | 新增 §13 图片驱动实现；重写 §4 图片库 schema；§5 / §11.7 动作矩阵 |
+| `pyproject.toml` / `uv.lock` | 新增 `opencv-python-headless` / `mss` 依赖与 `screen` marker |
+| `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `screen` marker |
+
 ## 未发布 · 2026-11-30 — 桌面链路打通（DESK-01/02/03/04）+ 抓取参数化（UX-01）
 
 **范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存）+ `DESK-02`（定位 / 计数 /
@@ -39,10 +103,6 @@
 | V | **桌面元素可验证**：`_validate` 按 kind 分派，桌面走 `locate_first` + 2 秒红框 + 匹配数 | 新功能 | 否 |
 | W | `DesktopDriver.locate_first()`：预览用宽松定位（歧义不报错，动作仍要唯一） | 新增 API | 否 |
 | X | 高亮叠层加 `WS_EX_TRANSPARENT` / `WS_EX_NOACTIVATE` / `SWP_NOACTIVATE`，DPI 换算，定时器互斥 | 修复 | 否 |
-| T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
-| U | **修复**：抓取对话框把分组硬编码为 `browser/`，桌面元素一律无法入库；改为按元素 kind 校验 | 修复 | 否 |
-| V | **桌面元素可验证**：`_validate` 按 kind 分派，桌面走 `locate_first` + 2 秒红框 + 匹配数 | 新功能 | 否 |
-| W | `DesktopDriver.locate_first()`：预览用宽松定位（歧义不报错，动作仍要唯一） | 新增 API | 否 |
 | X | 高亮叠层加 `WS_EX_TRANSPARENT` / `WS_EX_NOACTIVATE` / `SWP_NOACTIVATE`，DPI 换算，定时器互斥 | 修复 | 否 |
 
 ### 2. 行为说明
@@ -75,9 +135,6 @@
 - **首个桌面样本**：`rpa.count` = 1、`read` 空串、`input("条件")` 后 `read` = `"条件"`、
   清空后 `""`、`click` 返回 `ok`。其 `capture.note` 如实标注「程序化抓取」——本会话注入
   点击不可观测（`mouse_event` / `SendInput` 均无效），倒计时点选仍需人工走一次。
-- **首个桌面样本**：`rpa.count` = 1、`read` 空串、`input("条件")` 后 `read` = `"条件"`、
-  清空后 `""`、`click` 返回 `ok`。其 `capture.note` 如实标注「程序化抓取」——本会话注入
-  点击不可观测（`mouse_event` / `SendInput` 均无效），倒计时点选仍需人工走一次。
 
 ### 3. 变更文件
 
@@ -99,7 +156,6 @@
 | `src/elementrpa/picker/desk_pick.py` | **新增**：`pick_point()` 置顶倒计时窗 + `GetAsyncKeyState` 取点 |
 | `src/elementrpa/picker/app.py` | 「抓取: 桌面」接入 `_grab_desktop` / `_finish_desktop_grab`；`_persist` 统一入库；`GrabDialog(summary, source)` |
 | `tests/test_desktop_grab.py` | **新增** 17 项（几何/候选/入库/取点判定 14 + `gui` 1 + 真机 `desktop` 1，含 1 项 gui 排除） |
-| `library/desktop/shadowbot/` | **新增**：`tgt_000012.yaml`（指令搜索框）+ `_group.yaml`（title 影刀设计器） |
 | `library/desktop/shadowbot/` | **新增**：`tgt_000012.yaml`（指令搜索框）+ `_group.yaml`（title 影刀设计器） |
 | `tests/test_desktop_locate.py` | **新增** 14 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成 + 最小化 3 fake） |
 | `tests/test_facade_desktop.py` | **新增** 14 项（路由 5 + 驱动缓存 2 + 护栏 4 + 库路径串 1 + 真实窗口 1） |

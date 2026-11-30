@@ -2,7 +2,7 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01/02/03/04 ✅；PROD-05 配置就绪）
+> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01/02/03/04 ✅；IMG-01 ✅；PROD-05 配置就绪）
 
 ## 0. 使用约定
 
@@ -23,7 +23,7 @@
 |------|------|------|------|
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
-| P1 三库补齐 | 10 | 4 | v0.3.0 / v0.4.0 |
+| P1 三库补齐 | 10 | 5 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
@@ -196,12 +196,30 @@ B-05 ── PROD-01 ── PROD-02
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | IMG-01 | **image locate**：mss 截图 + OpenCV 模板匹配 + NMS | B-03 | M | 返回 rect/score；多匹配按 NMS 去重；多 DPI × 主题变体自动选择；阈值可配 |
+| [x] | IMG-01 | **image locate**：mss 截图 + OpenCV 模板匹配 + NMS | B-03 | M | 返回 rect/score；多匹配按 NMS 去重；多 DPI × 主题变体自动选择；阈值可配 |
 | [ ] | IMG-02 | **图片动作 + 跨库兜底** | IMG-01 | M | 浏览器元素最后一条策略 `engine: image, ref: tgt_xxx` 可降级命中；点击坐标为 DPI 换算后的物理像素（125%/150% 实测正确） |
 | [ ] | IMG-03 | **图片抓取**：全屏框选 → 模板落盘 | IMG-01, CAP-01 | M | 框选后存 `tpl/*.png`，`capture` 记录 DPI/缩放/主题；同一 UI 在 100%/150% 下各抓一份可同时命中 |
 
 **IMG-02 的顺序很关键**：图片兜底是"元素定位失败后的最后一道"，必须挂在**策略链末尾**
 并有独立超时（否则一次失败要等两轮超时，流程体感极差）。
+
+**IMG-01 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 返回 rect / score | `ImageHandle(rect, score, template, strategy_index, matched)`；CLI `img match --json` 输出两者 |
+| 多匹配 NMS 去重 | `nms()` IoU > 0.3 视为同一目标（纯函数，4 项几何单测）；`multi: true` 时 `locate_all` 返回全部去重结果 |
+| 多 DPI × 主题变体自动选择 | `pick_variants()`：精确缩放 → 通用变体 → |Δscale| 升序，全部依次尝试；`TemplateVariant.scale` 记录抓取缩放，`capture.dpi_scale` / `theme` 记录环境 |
+| 阈值可配 | 变体 `threshold` > 策略 `threshold` > 默认 0.85；CLI `--threshold` 覆盖全部变体（`_with_threshold`） |
+| 真机命中（100% 缩放） | 影刀设计器搜索框：`rect=(172,165,266,189)` 与 UIA **完全一致**、`score=1.000`、`matched=1`、耗时 < 100ms |
+| 真机反向验证 | **最小化影刀后同一命令返回「未命中」退出码 1**（证明读的是实时屏幕，不是缓存或常量）；还原后再次命中 |
+| 门面 / 库层 | `rpa.count("image/poc/指令搜索框")` = 1；`lib audit` 通过；导出 zip 内含 `payload/image/poc/tpl/*.png` |
+| 抓屏防呆 | 锁屏 / RDP 断开时 `GetForegroundWindow()==0` → `grab()` 抛 `ActionFailed`（实测：会话锁定时抓到全黑帧，黑模板会与黑屏 score 1.0 假命中） |
+| 测试 | `tests/test_image_match.py` 25 + `tests/test_facade_image.py` 6 + `tests/test_cli.py` 新增 4；全量 **151 passed / 35 skipped / 30 deselected**，`ruff` 0 |
+| 样本 | `library/image/poc/tgt_000014.yaml`（指令搜索框）+ `tpl/搜索指令_100.png`（中文文件名，验证非 ASCII 路径可读） |
+
+**未覆盖**：125% / 150% 变体的真机匹配（当前显示器 100%）；主题（深色）变体未抓；
+OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 
 ## 6. P2 · 执行层（目标 v0.5.0）
 

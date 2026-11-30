@@ -149,35 +149,70 @@ params: []                     # 参数声明：动态值用 {{name}} 引用（�
 ```json
 {
   "kind": "image",
+  "capture": {
+    "dpi_scale": 1.0,
+    "resolution": [1920, 1080],
+    "theme": "light"
+  },
   "strategies": [
     {
       "engine": "template",
-      "templates": [
-        { "file": "tpl/login_btn_125dpi_light.png", "threshold": 0.85 },
-        { "file": "tpl/login_btn_125dpi_dark.png",  "threshold": 0.85 }
-      ],
-      "grayscale": true,
-      "region": [0.5, 0.2, 1.0, 0.8],
-      "multi": false
-    },
-    { "engine": "ocr_text", "value": "登 录", "provider": "paddleocr" }
-  ],
-  "capture_env": {
-    "dpi_scale": 1.25,
-    "resolution": [1920, 1080],
-    "theme": "light"
-  }
+      "value": {
+        "templates": [
+          { "file": "tpl/login_btn_100_light.png", "threshold": 0.85, "scale": 1.0 },
+          { "file": "tpl/login_btn_125_light.png", "threshold": 0.85, "scale": 1.25 }
+        ],
+        "grayscale": true,
+        "region": [0.5, 0.2, 1.0, 0.8],
+        "multi": false
+      }
+    }
+  ]
 }
 ```
+
+### 两个引擎，语义不混（IMG-01 定稿）
+
+| 引擎 | 归属 | 值形态 | 语义 |
+|------|------|--------|------|
+| `template` | **图片库内部** | `dict`（见上） | 屏幕截图与模板做匹配，返回 rect / score |
+| `image` | 浏览器 / 桌面策略链**末尾** | `ref: tgt_xxx` | 跨库兜底：前序引擎全失败后借图片库定位（IMG-02） |
+
+早期草案把两者都叫 `image`，实测建模时立刻冲突：`Strategy` 对 `image` 强制要求 `ref`，
+而库内匹配需要的是模板列表。拆开后「本库匹配」与「跨库引用」各自有唯一形态，
+校验规则也各自成立（`template` 必须带 `templates`，`image` 必须带 `ref`）。
+
+`template.value` 的字段：
+
+| 字段 | 必填 | 默认 | 含义 |
+|------|------|------|------|
+| `templates` | ✅ | — | 变体列表，至少 1 项 |
+| `templates[].file` | ✅ | — | **相对元素 YAML 所在目录**的路径（`tpl/x.png`） |
+| `templates[].threshold` | | `0.85` | 单变体阈值，覆盖策略级 `threshold` |
+| `templates[].scale` | | `null` | 该变体抓取时的系统缩放（100% = 1.0） |
+| `grayscale` | | `true` | 先转灰度再匹配（抗主题色差、快 3 倍） |
+| `region` | | `null` | `[x1, y1, x2, y2]` **相对**屏幕比例，只在该区域内搜索 |
+| `multi` | | `false` | 是否允许返回多个命中（对应库层 `expect: many`） |
+
+**变体选择规则**（`pick_variant`，纯函数）：按当前 `scale` 精确匹配的变体优先；
+没有精确匹配时按 |Δscale| 升序取**全部**变体依次尝试（宁可多跑一次，也不要直接判失败）。
+`scale` 为 `null` 的变体视为「通用」，永远入选且在精确匹配之后。
+
+**多命中去重**：`multi: true` 时同一目标可能匹配出相邻的重叠框，用 NMS
+（IoU > 0.3 视为重复，保留 score 最高者）去重；`multi: false` 只取全局最高分。
+
+**坐标一律物理像素**：`mss` 抓的是物理像素，与 UIA 的 `rect` 同一坐标系；
+高亮叠层再做逻辑像素换算（§10.4），调用方拿到的始终是物理坐标。
 
 设计要点：
 
 - **多模板变体**：同一目标按 DPI（100%/125%/150%）与主题（深/浅）存多张模板，
   运行时按当前环境选模板，先做候选集过滤再匹配。
 - **region 相对裁剪**：只在屏幕相对区域内搜索（左上角坐标 + 宽高比例），提速 + 抗误匹配。
-- **OCR 作为图片库内的文字兜底**：模板因动态渲染（时间戳/计数）不稳定时，
-  用 PaddleOCR 定位文字位置。
-- **capture_env 是溯源关键**：换机器不匹配的第一嫌疑就是 DPI 不一致。
+- **`capture` 记录 `dpi_scale` / `resolution` / `theme`**：换机器不匹配的第一嫌疑就是
+  DPI 不一致，没这组字段排障只能靠猜（复用 `Capture`，不另开 `capture_env`）。
+- **OCR 暂不做**（`ocr_text` 引擎）：模板因动态渲染不稳定时才需要，属后续增量，
+  不影响 schema——多引擎链本来就是「失败才往下走」。
 
 ## 5. Action 语义层接口契约（伪签名）
 
@@ -194,9 +229,10 @@ screenshot(target, *, timeout=10s) -> bytes                       # 元素截图
 switch_tab(*, title=None, url=None, index=None) -> None           # 多标签页
 ```
 
-**按 kind 分派**：以上动作接收 `browser` / `desktop` 目标，由 `target.kind` 路由到对应
-驱动（桌面侧目前只有 `click` / `input` / `read` / `count`，其余抛 `UnsupportedAction`；
-详见 §11.7）。不支持的动作与选项一律**报错，不静默降级**。
+**按 kind 分派**：以上动作接收 `browser` / `desktop` / `image` 目标，由 `target.kind`
+路由到对应驱动（桌面侧目前只有 `click` / `input` / `read` / `count`，其余抛
+`UnsupportedAction`；图片侧目前只有 `count`，其余抛 `UnsupportedAction`（IMG-02 补动作）；
+详见 §11.7 与 §13）。不支持的动作与选项一律**报错，不静默降级**。
 
 ### 5.1 集合型元素与循环操作（多目标场景）
 
@@ -902,9 +938,9 @@ attach(title="影刀", restore=True)  -> rect 52,52,1492,964；dump 65 控件 / 
 
 | 方法 | `browser` | `desktop` | `image` |
 |------|-----------|-----------|---------|
-| `click` / `input` / `read` | CDP 驱动 | UIA 驱动 | 抛 `UnsupportedAction`（IMG-01 未做） |
-| `count` | locate 后回报匹配数 | `DesktopDriver.count` | 同上 |
-| `wait` / `assert_that` / `query` / `screenshot` / `scroll` | CDP 驱动 | 抛 `UnsupportedAction` | 同上 |
+| `click` / `input` / `read` | CDP 驱动 | UIA 驱动 | 抛 `UnsupportedAction`（IMG-02 补动作） |
+| `count` | locate 后回报匹配数 | `DesktopDriver.count` | `ImageDriver.count`（IMG-01） |
+| `wait` / `assert_that` / `query` / `screenshot` / `scroll` | CDP 驱动 | 抛 `UnsupportedAction` | 抛 `UnsupportedAction` |
 
 细节：
 
@@ -992,8 +1028,9 @@ capture:
   note: GUI 抓取（桌面 pick）· 窗口「影刀应用设计器 (PC自动化)」pid 8124
 ```
 
-- 桌面截图（`shots/<id>.png`）不在 DESK-03 范围：需要 mss 截屏裁剪，随 IMG-01 一起做；
-  `audit` 对桌面元素不报「截图缺失」。
+- 桌面截图（`shots/<id>.png`）仍不在抓取范围内：截图能力已随 IMG-01 落地
+  （`ImageDriver.save_png` + UIA `rect`），但目前只在图片库里用；桌面元素不写截图，
+  `audit` 也不对桌面元素报「截图缺失」。
 - `url_pattern` 不适用桌面，不写入。
 
 ### 12.6 已知限制
@@ -1005,3 +1042,68 @@ capture:
   不受 DPI 影响，`rect` 会。
 - **抓取的是"点"**：点在两个控件的间隙时会取到最近的祖先（面积最小的包含者），
   这通常就是用户想点的区域容器。
+
+
+
+## 13. 图片驱动实现（IMG-01）
+
+目标：给定一张或多张模板截图，在**当前屏幕**上找出它在哪、有多像，输出物理像素矩形。
+图片驱动与浏览器/桌面驱动零耦合，可按 `scale` 变体适配 DPI。
+
+### 13.1 依赖与分层
+
+| 层 | 依赖 | 职责 |
+|----|------|------|
+| 抓屏 | `mss` | 全屏 BGRA（物理像素，自动覆盖多屏）；可只抓 region 子矩形 |
+| 匹配 | `opencv-python-headless` | `matchTemplate` + `minMaxLoc`，灰度、阈值、多命中 |
+| 纯逻辑 | 无（stdlib） | 变体选择、region 换算、阈值过滤、NMS 去重 |
+
+`opencv` 只出现在 `ImageDriver._match()` 一个函数里；变体选择、region 换算、NMS 都是
+纯函数，因此**没有 cv2 也能跑大部分单测**。选 headless 版本：只用 `matchTemplate`，
+不需要 `imshow`/`waitKey` 那套 GUI 依赖，打包体积更小。
+
+### 13.2 匹配管线
+
+```
+target.strategies（按序）
+  └─ template 策略
+       ├─ pick_variant(templates, scale=当前系统缩放)     # 精确 scale → |Δ| 升序 → 通用变体
+       ├─ region_rect(region, screen_size)                # 相对比例 → 物理像素框
+       ├─ capture(region) → gray                          # 只抓/只转需要的区域
+       ├─ cv2.matchTemplate(TM_CCOEFF_NORMED)             # grayscale: true 时灰度
+       ├─ candidates(scores ≥ threshold)                  # 阈值可配（变体 > 策略 > 0.85）
+       ├─ nms(iou=0.3)                                    # multi 时去重
+       └─ 首个命中 → ImageHandle(rect, score, template, strategy_index)
+```
+
+命中规则与其它驱动一致：**策略链按序尝试，首个命中生效**；`expect: one` 时多命中
+只取最高分（并在 `ActionResult` 里回报匹配数），`expect: many` + `multi: true` 时返回集合。
+
+### 13.3 关键取舍
+
+- **优先选对变体，而不是缩放模板**：`cv2.resize` 会让模板模糊、分数普遍掉 0.1 以上，
+  误判率高；宁可存 100% / 125% / 150% 三份，运行时按当前缩放挑。没有精确变体时
+  按 |Δscale| 升序全试，**不因缩放不符直接失败**（多跑一次匹配的代价远小于误报失败）。
+- **region 是提速与抗误匹配的主力**：全屏 1920×1080 模板匹配约 20~60ms；
+  缩到 1/4 区域后降到 5~15ms。误匹配也显著减少（同图标在别的区域出现不会干扰）。
+- **坐标一律物理像素**：`mss` 与 UIA `rect` 同一坐标系，避免"驱动间坐标不一致"
+  这种最难查的 bug。屏幕高亮叠层再做逻辑像素换算（§10.4）。
+- **不静默降级到 OCR**：模板不命中就是失败，抛 `LocateTimeout` 并带「最高分 + 阈值」，
+  让调用方知道是"差一点"还是"完全没有"。
+
+### 13.4 错误与提示
+
+| 情况 | 异常 | 消息要点 |
+|------|------|----------|
+| 模板文件不存在 | `TemplateMissing` | 文件路径 + 「重新抓取或修正 templates[].file（相对 YAML 目录）」 |
+| 平台无 `mss` / 导入失败 | `ImageUnavailable` | 安装命令 `uv add mss opencv-python-headless` |
+| 屏幕未配置（远程会话断连） | `ActionFailed` | 「抓屏返回 0×0，检查远程桌面/会话状态」 |
+| 全部变体都不达阈值 | `LocateTimeout` | 最高分、阈值、尝试过的变体数、搜索区域 |
+
+### 13.5 已知限制
+
+- **主题敏感**：深色/浅色主题下同一按钮的像素差异很大，需各存变体（`capture.theme` 记录）。
+- **动画/闪烁目标**：抓屏瞬间若处于过渡帧会不命中；先 `wait(state="stable")`（IMAGES 后续）。
+- **半透明覆盖层**：抓到的像素被叠加色，分数下降；属"照片式定位"的固有局限。
+- **不做模板旋转/透视**：RPA 场景几乎不出现，投入产出比极低。
+- **仅当前桌面**：锁屏、切换虚拟桌面、远程会话最小化时抓屏为空。
