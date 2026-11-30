@@ -39,7 +39,9 @@ drivers are on the roadmap.
   `rpa.count` / `rpa.click` work on image targets (clicks the rectangle centre,
   physical→logical coordinate conversion). **Cross-library fallback**: append
   `engine: image, ref: tgt_xxx` to a browser/desktop chain and it degrades to
-  pixels once every semantic engine timed out (`Strategy.timeout`, default 2000ms)
+  pixels once every semantic engine timed out (`Strategy.timeout`, default 2000ms).
+  **Grabbing**: "抓取: 图片" → drag a rectangle → stored as `tpl/<name>_<scale>.png`
+  with DPI scale / resolution / theme in `capture` (same-name grabs append variants)
 
 ## Quick start
 

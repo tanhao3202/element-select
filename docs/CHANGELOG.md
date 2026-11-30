@@ -1,5 +1,55 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 图片抓取（IMG-03，图片库闭环）
+
+**范围**：`IMG-03` —— 选择器新增「抓取: 图片」：全屏拖拽框选 → 截图 → 写
+`tpl/<名称>_<缩放>.png` → 入库（`kind: image` + `capture` 记录 DPI/缩放/主题）；同名再抓
+默认追加为变体；图片元素的「验证（编辑稿）」也从占位提示改为真实匹配 + 高亮。版本号不变，
+跟随 v0.3.0 发布。
+
+**验证**：`test_image_grab.py` 17 项（纯逻辑 12 + `gui` 5）；全量
+**180 passed / 35 skipped / 35 deselected**；`ruff` 0 告警。真机（影刀搜索框区域）走
+与 GUI 相同路径：截图 → `tpl/图片元素-94x24_100.png` → 入库 → `rpa.count`=1、`rpa.click` 命中。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增 `picker/screen_pick.py`：`ScreenSelector`（半透明叠层 + 橡皮筋框选）、`pick_rect`、`normalise_drag` | 新功能 | 否 |
+| B | `highlight.py` 新增 `to_physical_box`（逻辑→物理）与 `screen_scale` | 新增 API | 否 |
+| C | `grab.py` 新增 `suggest_image_name` / `template_filename` / `image_capture` / `image_target` / `append_variant`（全部纯函数） | 新增 API | 否 |
+| D | 新增 `ImageGrabDialog`：预览 + 名称 + 分组 + 阈值 + 「追加为第 N 个变体」 | 新功能 | 否 |
+| E | 工具栏「抓取: 图片」从占位提示接到真实实现（`_grab_image` / `_finish_image_grab`） | 新功能 | 否 |
+| F | `ImageDriver.png_bytes()`：裁切区域直接编码成 PNG 字节（预览与落盘共用） | 新增 API | 否 |
+| G | 图片元素「验证（编辑稿）」改为真实匹配：2 秒红框 + `score` / 命中模板 / 耗时 | 新功能 | 否 |
+| H | 模板文件命名规则：`tpl/<元素名>_<缩放>.png`，非法字符替换、中文保留 | 行为约定 | 否 |
+| I | `capture` 记录 `dpi_scale` / `resolution` / `theme`（图片元素抓取即写入） | 契约落地 | 否 |
+| J | 删除 `_grab_notice` 占位方法与 `KIND_LABELS` 在该文件的无用引入 | 内部清理 | 否 |
+
+### 2. 行为说明
+
+- **框选在逻辑像素里发生**，落盘与定位在物理像素里：转换只在框选结束（`to_physical_box`）
+  与高亮绘制（`to_logical_box`）两处，125%/150% 有纯函数测试。
+- **小于 4×4 的拖拽视为误点**：不关闭叠层，提示"区域太小，请重画"，避免手抖生成垃圾模板。
+- **默认名 `图片元素-<宽>x<高>`**；文件名用元素名 + 缩放百分比，分组内元素名唯一 ⇒ 不会撞名。
+- **同名元素存在时默认追加变体**（不是新建同名元素）：变体本就是"同一目标的不同外观/缩放"，
+  分开存会让 `expect: one` 变含糊。
+- **中文文件名可用**：模板读取走 `np.fromfile + cv2.imdecode`（IMG-01 已解决 `cv2.imread`
+  的多字节路径问题），所以不必把中文名拼音化。
+- **框选会抢焦点**（`grab_set`）与高亮叠层的"不抢焦点"不同：框选是交互，高亮是展示。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/picker/screen_pick.py` | **新增**：`ScreenSelector` / `pick_rect` / `normalise_drag` / `MIN_SIZE` |
+| `src/elementrpa/picker/highlight.py` | 新增 `to_physical_box` / `screen_scale` |
+| `src/elementrpa/picker/grab.py` | 新增图片抓取的 5 个纯函数与 `TEMPLATE_DIR` |
+| `src/elementrpa/picker/app.py` | 「抓取: 图片」接线、`ImageGrabDialog`、`_validate_image`；移除占位提示 |
+| `src/elementrpa/drivers/image.py` | 新增 `png_bytes()`；`save_png()` 复用之 |
+| `tests/test_image_grab.py` | **新增** 17 项（命名/形状/变体 11 + 几何 2 + gui 5） |
+| `docs/DESIGN.md` | 新增 §15（流程 / 两套坐标 / 命名 / 变体 / 限制） |
+
 ## 未发布 · 2026-11-30 — 图片动作与跨库兜底（IMG-02）
 
 **范围**：`IMG-02` —— 图片元素可 `click`（点 rect 中心）；浏览器/桌面元素链尾的

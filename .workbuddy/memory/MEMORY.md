@@ -14,23 +14,24 @@
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
 - 版本：git `master`，已发布 `v0.1.0`、`v0.2.0`、`v0.2.1`；origin 为 Gitee。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
-- 当前 **v0.2.1 + DESK-01~04 + IMG-01/02 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
+- 当前 **v0.2.1 + DESK-01~04 + IMG-01/02/03 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
   （CLI / 导入导出 + id 重映射 / 抓取截图 / URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 /
   多标签 iframe）；v0.2.1 = UX-02~05 + `__version__` 动态化 + CI；DESK-01 = 桌面 UIA 只读 dump；
   DESK-02 = 5 个 UIA 引擎 + locate/count/read/click/input + **`RPA` 按 kind 路由** + 最小化语义；
   DESK-03 = 桌面抓取（倒计时点选 → Win32 定窗 → rect 最小面积取控件 → 候选 → 入库）；
   DESK-04 = 桌面验证高亮（穿透/不抢焦点/DPI）；IMG-01 = 图片定位（`template` 引擎 + mss 抓屏 +
   OpenCV 匹配 + NMS + `img match` CLI）；IMG-02 = 图片 click + 链尾跨库兜底（`Strategy.timeout`
-  独立预算 + 物理→逻辑坐标换算）；UX-01 = 抓取设参数。
-  **233 项测试**（168 passed / 35 skipped / 30 deselected），ruff 0。**P4 已全部完成。**
+  独立预算 + 物理→逻辑坐标换算）；IMG-03 = 图片抓取（全屏框选 → `tpl/<名>_<缩放>.png` +
+  capture 环境 + 同名追加变体，图片库闭环）；UX-01 = 抓取设参数。
+  **250 项测试**（180 passed / 35 skipped / 35 deselected），ruff 0。**P4 已全部完成。**
 - 环境：`.venv` = CPython **3.13.13**（`.python-version` 写 3.13）；**系统 `UV_PYTHON` 已删**；
   `UV_INDEX_URL`=阿里云 → 所有 uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管
   CI，PROD-05 仅「配置就绪」。
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
-- 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01~04 ✅ + IMG-01/02 ✅**，下一步 IMG-03（框选抓图）
-  / RUN-01（流程执行器）。首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
+- 计划：**SAP 暂缓**（2026-11-30 决定）；**DESK-01~04 ✅ + IMG-01/02/03 ✅（图片库闭环）**，
+  下一步 RUN-01（流程执行器）或 PROD-04/05。首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
   （`tgt_000012`，影刀左侧指令搜索框），count/read/input/click 真机闭环。
   **注意**：注入点击**是有效的**（IMG-02 实测：点图片元素后 UIA 焦点落在输入框）；
   旧记录「`mouse_event` 观测不到」的结论作废——`GetAsyncKeyState` 不是可靠观测手段。

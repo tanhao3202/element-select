@@ -33,7 +33,9 @@
   `elementrpa img match image/poc/指令搜索框` 返回 `rect` / `score` / 命中模板（未命中退出码 1）。
   门面 `rpa.count` / `rpa.click` 均可用于图片元素（点 rect 中心，物理→逻辑坐标换算）。
   **跨库兜底**：浏览器 / 桌面元素链尾写 `engine: image, ref: tgt_xxx`，语义定位全部超时后
-  自动降级为像素定位（`Strategy.timeout` 独立预算，默认 2000ms）
+  自动降级为像素定位（`Strategy.timeout` 独立预算，默认 2000ms）。
+  **抓取**：点「抓取: 图片」→ 全屏拖拽框选 → 存 `tpl/<名称>_<缩放>.png` 并入库
+  （`capture` 记 DPI 缩放 / 分辨率 / 主题；同名再抓默认追加变体；抓完可直接「验证（编辑稿）」）
 
 ## 快速开始
 
