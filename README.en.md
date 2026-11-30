@@ -3,9 +3,9 @@
 > A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
 > applications and image regions are all modelled as **locatable targets** with one shared API.
 
-**Status: v0.2.1** — the browser path is deliverable end to end (element library + kernel +
-CLI + Tkinter picker + grabbing + parameterised locators + import/export). Desktop / image
-drivers are on the roadmap.
+**Status: v0.4.0** — all three libraries work: browser (CDP), desktop (UIA) and image
+(template matching), sharing one API and one element library, plus the Tkinter picker,
+grabbing, parameterised locators and import/export. The SAP track is deferred.
 
 ## Features
 
@@ -99,8 +99,8 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
 - [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
 - [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
-- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read ✅, DESK-02 actions ✅, DESK-03 grab ✅, DESK-04 highlight ✅), SAP GUI Scripting
-- [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
+- [x] v0.3.0 Desktop driver (pywinauto / UIA): read / actions / countdown grab / verified highlight (shipped with v0.4.0)
+- [x] v0.4.0 Image driver (mss + OpenCV): locate / click + cross-library fallback / rectangle grabbing (SAP driver deferred)
 - [ ] v0.5.0 Flow runner, data-driven runs, reporting
 - [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 

@@ -33,6 +33,16 @@ def _invoke(runner: CliRunner, project: Path, *args: str):
     return runner.invoke(app, ["--project", str(project), *args])
 
 
+def test_version_flag_reports_the_package_version(runner: CliRunner) -> None:
+    """`--version` must work without a subcommand (release smoke test)."""
+    from elementrpa import __version__
+
+    result = runner.invoke(app, ["--version"])
+
+    assert result.exit_code == 0
+    assert f"elementrpa {__version__}" in result.output
+
+
 def test_list_and_tree(runner: CliRunner, project: Path) -> None:
     listed = _invoke(runner, project, "lib", "list")
     assert listed.exit_code == 0

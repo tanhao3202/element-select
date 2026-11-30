@@ -1,0 +1,29 @@
+id: tgt_000017
+name: 图片元素-184x36
+kind: image
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  captured_at: '2026-11-30T13:48:10.355961'
+  note: GUI 抓取（图片框选）· 区域 (171, 536) 184×36 @ 100%
+  dpi_scale: 1.0
+  resolution:
+    - 1920
+    - 1080
+  theme: light
+  rect:
+    - 171
+    - 536
+    - 355
+    - 572
+params: []
+strategies:
+  - engine: template
+    value:
+      templates:
+        - file: tpl/图片元素-184x36_100.png
+          scale: 1.0
+      grayscale: true
+      multi: false

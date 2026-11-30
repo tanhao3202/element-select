@@ -1,6 +1,22 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 修复：图片验证把红框画到别处（IMG-03 修复）
+## v0.4.0 · 2026-11-30（发布摘要）
+
+桌面线与图片线合并发布，**三库（浏览器 / 桌面 / 图片）均可交付**；SAP 线仍暂缓（外部开关未确认）。
+279 项测试（205 passed / 35 skipped 无 CDP / 39 deselected），`ruff` 0，`scripts/ci.sh` 全绿。
+
+| 范围 | 内容 |
+|------|------|
+| 桌面（原目标 v0.3.0） | DESK-01~04：UIA 接入与控件树 dump、5 个 UIA 引擎 + locate/count/read/click/input、倒计时点选抓取、验证高亮（穿透 / 不抢焦点 / DPI） |
+| 图片（原目标 v0.4.0） | IMG-01~03：mss + OpenCV 定位、图片点击与链尾跨库兜底、全屏框选抓取；抓取位置作为搜索先验 |
+| 修复 | 图片验证把红框画到别处（搜索无先验 + 编辑稿丢 `capture` / `app`）；抓屏在锁屏时返回全黑帧 |
+| 未包含 | SAP-00~02（外部确认）、P2 执行层（RUN-01~05）、P3 产品化（PROD-01~05） |
+| 兼容性 | 无破坏性变更；新增可选字段 `capture.rect`、`strategies[].value.hint`、`Strategy.timeout` |
+| 工具 | 新增 `elementrpa --version` / `-V`（读包元数据，与 `__version__` 同源） |
+| 工具 | 新增 `elementrpa --version` / `-V`（读包元数据，与 `__version__` 同源） |
+| 版本注记 | `v0.2.1` 当时未打 tag，本次在发布提交上一并补打；`v0.3.0` 内容随本版一次性发布 |
+
+## v0.4.0 · 2026-11-30 — 修复：图片验证把红框画到别处（IMG-03 修复）
 
 **现象**：框选抓取一张图片后点「验证（编辑稿）」，红框出现的位置不是自己框的区域。
 
@@ -66,7 +82,7 @@
 | `library/image/grab/tgt_000015.yaml` | 补 `capture.rect`（原数据只有文字 note，无法参与 hint 搜索） |
 | `docs/DESIGN.md` | 新增 §13.6（搜索先验）、§15.6（未命中锚点 / 截图时机 / 编辑稿保真）；§4 补 `rect` / `hint` |
 
-## 未发布 · 2026-11-30 — 图片抓取（IMG-03，图片库闭环）
+## v0.4.0 · 2026-11-30 — 图片抓取（IMG-03，图片库闭环）
 
 **范围**：`IMG-03` —— 选择器新增「抓取: 图片」：全屏拖拽框选 → 截图 → 写
 `tpl/<名称>_<缩放>.png` → 入库（`kind: image` + `capture` 记录 DPI/缩放/主题）；同名再抓
@@ -116,7 +132,7 @@
 | `tests/test_image_grab.py` | **新增** 17 项（命名/形状/变体 11 + 几何 2 + gui 5） |
 | `docs/DESIGN.md` | 新增 §15（流程 / 两套坐标 / 命名 / 变体 / 限制） |
 
-## 未发布 · 2026-11-30 — 图片动作与跨库兜底（IMG-02）
+## v0.4.0 · 2026-11-30 — 图片动作与跨库兜底（IMG-02）
 
 **范围**：`IMG-02` —— 图片元素可 `click`（点 rect 中心）；浏览器/桌面元素链尾的
 `engine: image, ref: tgt_xxx` 在语义定位全部超时后降级为像素定位；`Strategy.timeout`
@@ -173,7 +189,7 @@
 | `library/image/poc/tgt_000014.yaml` + `tpl/搜索指令_100_b.png` | 第二个同缩放变体 |
 | `docs/DESIGN.md` | 新增 §14（链条规则、点击原语与 DPI 换算、错误表、限制）；§11.7 动作矩阵 |
 
-## 未发布 · 2026-11-30 — 图片定位（IMG-01）
+## v0.4.0 · 2026-11-30 — 图片定位（IMG-01）
 
 **范围**：`IMG-01` 图片定位 —— 新增 `image` driver（`mss` 抓屏 + OpenCV 模板匹配 + NMS）
 与 `template` 引擎；门面 `RPA.count` 支持图片目标；CLI 新增 `elementrpa img match`；
@@ -237,7 +253,7 @@
 | `pyproject.toml` / `uv.lock` | 新增 `opencv-python-headless` / `mss` 依赖与 `screen` marker |
 | `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `screen` marker |
 
-## 未发布 · 2026-11-30 — 桌面链路打通（DESK-01/02/03/04）+ 抓取参数化（UX-01）
+## v0.4.0 · 2026-11-30 — 桌面链路打通（DESK-01/02/03/04）+ 抓取参数化（UX-01）
 
 **范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存）+ `DESK-02`（定位 / 计数 /
 读取 / 点击 / 输入 + actions 门面按 kind 路由）+ `DESK-03`（桌面抓取：倒计时点选 → 控件 →

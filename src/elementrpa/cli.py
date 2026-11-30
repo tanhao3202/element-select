@@ -54,6 +54,16 @@ class State:
     project: Path | None = None
 
 
+def _show_version(value: bool) -> None:
+    """Print the version and exit (eager: works without a subcommand)."""
+    if not value:
+        return
+    from elementrpa import __version__
+
+    typer.echo(f"elementrpa {__version__}")
+    raise typer.Exit
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
@@ -61,6 +71,16 @@ def main(
         Path | None,
         typer.Option("--project", "-p", help="项目根目录（含 library/），默认为当前目录"),
     ] = None,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_show_version,
+            is_eager=True,
+            help="打印版本号并退出",
+        ),
+    ] = False,
 ) -> None:
     """Store global options for subcommands."""
     ctx.obj = State(project=project)

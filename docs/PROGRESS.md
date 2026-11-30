@@ -182,7 +182,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 278 项**（204 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
+- **测试总计 279 项**（205 passed / 35 skipped 无 CDP / 39 deselected = gui + desktop + screen 标记），ruff 0 告警；`scripts/ci.sh` 与 CI 同一套命令。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -237,8 +237,9 @@
 - **变更说明**：`docs/CHANGELOG.md`（v0.2.0 章节：CLI / 导入导出 / 守卫 / 自愈 /
   wait 等，含兼容性说明与文件级清单；v0.1.x 基线段保留在后半部分）。
 - **版本管理**：git 仓库（默认分支 **`master`**，与 Gitee 远端一致）；tag `v0.1.0`
-  （基线 `03325c5`）、`v0.2.0`（P0 完成）；桌面线与图片线（DESK-01~04、IMG-01/02）
-  **已提交但未推送**（本地领先 origin 22 个提交，等 v0.3.0 一起发）；已推送至
+  （基线 `03325c5`）、`v0.2.0`（P0 完成）、**`v0.4.0`（三库补齐：桌面 + 图片，
+  2026-11-30 发布）**，并补打遗漏的 `v0.2.1`（发布提交 `b1261ac`）。发布动作按 ROADMAP §10：
+  全量测试 → ruff → PROGRESS/CHANGELOG → tag → push（含 tag）；已推送至
   `https://gitee.com/tanhao3202/element-select.git`（含 Gitee 初始 README 的合并，
   全程未强制推送）。`.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
 

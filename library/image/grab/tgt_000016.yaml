@@ -1,0 +1,29 @@
+id: tgt_000016
+name: 图片元素-72x55
+kind: image
+expect: one
+tags:
+  - grab
+aliases: []
+capture:
+  captured_at: '2026-11-30T13:47:53.837439'
+  note: GUI 抓取（图片框选）· 区域 (7, 304) 72×55 @ 100%
+  dpi_scale: 1.0
+  resolution:
+    - 1920
+    - 1080
+  theme: light
+  rect:
+    - 7
+    - 304
+    - 79
+    - 359
+params: []
+strategies:
+  - engine: template
+    value:
+      templates:
+        - file: tpl/图片元素-72x55_100.png
+          scale: 1.0
+      grayscale: true
+      multi: false
