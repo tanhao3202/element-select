@@ -6,10 +6,16 @@ Scripts only ever touch :class:`RPA`; target references are polymorphic
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Self
 
-from elementrpa.core.errors import LocateTimeout, UnsupportedAction
+from elementrpa.core.errors import (
+    ActionFailed,
+    AssertionFailed,
+    LocateTimeout,
+    UnsupportedAction,
+)
 from elementrpa.core.models import Engine, Kind, Strategy, Target
 from elementrpa.core.render import render_target
 from elementrpa.core.result import ActionResult
@@ -27,6 +33,15 @@ from elementrpa.paths import resolve_library_root
 #: Locate timeout used for desktop targets when the caller does not pass one.
 DESKTOP_TIMEOUT_MS = 5000
 
+#: Poll interval while waiting for a desktop / image target.
+SCREEN_POLL_S = 0.15
+
+#: wait states screen-based kinds can honour (DESIGN.md §16.7).
+SCREEN_WAIT_STATES = ("appear", "disappear")
+
+#: assert_that conditions screen-based kinds can evaluate.
+SCREEN_CONDITIONS = ("exists", "not_exists", "visible", "count", "count_at_least")
+
 
 def _is_desktop(resolved: Any) -> bool:
     """True when the resolved reference is a desktop library target."""
@@ -36,6 +51,40 @@ def _is_desktop(resolved: Any) -> bool:
 def _is_image(resolved: Any) -> bool:
     """True when the resolved reference is an image library target."""
     return isinstance(resolved, Target) and resolved.kind is Kind.IMAGE
+
+
+def _kind_label(target: Target) -> str:
+    """Human label used in error messages ("桌面" / "图像")."""
+    return "桌面" if target.kind is Kind.DESKTOP else "图像"
+
+
+def _screen_condition_holds(condition: str, matched: int, value: Any) -> bool:
+    """Evaluate one ``assert_that`` condition against a match count.
+
+    Args:
+        condition: One of :data:`SCREEN_CONDITIONS`.
+        matched: Current match count.
+        value: Expected value for ``count`` / ``count_at_least``.
+
+    Returns:
+        Whether the condition holds right now.
+
+    Raises:
+        ActionFailed: When ``value`` is required but missing / not numeric.
+    """
+    if condition in ("exists", "visible"):
+        return matched > 0
+    if condition == "not_exists":
+        return matched == 0
+    if value is None:
+        raise ActionFailed(f"条件 {condition!r} 需要 value（期望数量）")
+    try:
+        expected = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ActionFailed(f"条件 {condition!r} 的 value 必须是整数，收到 {value!r}") from exc
+    if condition == "count":
+        return matched == expected
+    return matched >= expected
 
 
 def _desktop_timeout(timeout_ms: int | None) -> int:
@@ -159,6 +208,7 @@ class RPA:
         self._desktop_key: str | None = None
         self._image_driver: ImageDriver | None = None
         self._image_key: str | None = None
+        self._shotter_driver: ImageDriver | None = None
         self.cdp_url = cdp_url
 
     # ------------------------------------------------------------- plumbing
@@ -593,8 +643,21 @@ class RPA:
         timeout_ms: int | None = None,
         params: dict[str, Any] | None = None,
     ) -> None:
-        """Wait until a target appears / disappears / is enabled / is stable."""
-        ref = self._to_target(target, "wait")
+        """Wait until a target appears / disappears / is enabled / is stable.
+
+        Browser targets honour every state; desktop and image targets only
+        ``appear`` / ``disappear`` — pixels and UIA expose no trustworthy
+        "enabled" semantics (DESIGN.md §16.7).
+        """
+        resolved = self._resolve(target)
+        if _is_desktop(resolved) or _is_image(resolved):
+            self._wait_screen(
+                render_target(resolved, params),
+                state=state,
+                timeout_ms=timeout_ms,
+            )
+            return
+        ref = self._browser_ref(resolved, "wait")
         self.browser.wait(ref, state=state, timeout_ms=timeout_ms, params=params)
 
     def assert_that(
@@ -607,7 +670,16 @@ class RPA:
         params: dict[str, Any] | None = None,
     ) -> None:
         """Assert a condition on a target (``exists`` / ``visible`` / ``count`` …)."""
-        ref = self._to_target(target, "assert_that")
+        resolved = self._resolve(target)
+        if _is_desktop(resolved) or _is_image(resolved):
+            self._assert_screen(
+                render_target(resolved, params),
+                condition,
+                value=value,
+                timeout_ms=timeout_ms,
+            )
+            return
+        ref = self._browser_ref(resolved, "assert_that")
         self.browser.assert_that(
             ref,
             condition,
@@ -636,8 +708,16 @@ class RPA:
         timeout_ms: int | None = None,
         params: dict[str, Any] | None = None,
     ) -> bytes:
-        """Capture a target as PNG bytes (used by the picker's grab flow)."""
-        ref = self._browser_ref(self._resolve(target), "screenshot")
+        """Capture a target as PNG bytes (browser / desktop / image).
+
+        Desktop and image targets have no native screenshot API, so the located
+        rectangle is cropped from the screen instead — which is also what a flow
+        needs for a failure screenshot (DESIGN.md §16.4).
+        """
+        resolved = self._resolve(target)
+        if _is_desktop(resolved) or _is_image(resolved):
+            return self._screen_png(render_target(resolved, params))
+        ref = self._browser_ref(resolved, "screenshot")
         return self.browser.screenshot(ref, timeout_ms=timeout_ms, params=params)
 
     def switch_tab(
@@ -675,16 +755,94 @@ class RPA:
                 action,
                 "桌面",
                 "该动作只由浏览器驱动实现",
-                "桌面驱动目前只支持 click / input / read / count",
+                "桌面支持 click / input / read / count / screenshot / wait / assert_that；"
+                "query / scroll / switch_tab 仅浏览器",
             )
         if isinstance(resolved, Target) and resolved.kind is Kind.IMAGE:
             raise UnsupportedAction(
                 action,
                 "图像",
-                "图片目标只支持 count / click（像素没有读写语义）",
+                "图片目标只支持 count / click / screenshot / wait / assert_that",
                 "input / read 需要语义定位；请改用浏览器 / 桌面元素",
             )
         return resolved
+
+    def _shotter(self) -> ImageDriver:
+        """Shared capture driver for cropped snapshots (base dir is irrelevant)."""
+        if self._shotter_driver is None:
+            self._shotter_driver = ImageDriver(".")
+        return self._shotter_driver
+
+    def _screen_png(self, target: Target) -> bytes:
+        """PNG of a desktop / image target; full screen when it cannot be found."""
+        if _is_desktop(target):
+            handle = self._desktop(target).locate_first(target)
+        else:
+            handle = self._image(target).locate_first(target)
+        return self._shotter().png_bytes(handle.rect if handle is not None else None)
+
+    def _wait_screen(
+        self, target: Target, *, state: str, timeout_ms: int | None
+    ) -> None:
+        """Poll until a desktop / image target appears or disappears.
+
+        Raises:
+            UnsupportedAction: For states that need semantics pixels lack.
+            LocateTimeout: The state never held before the deadline.
+        """
+        if state not in SCREEN_WAIT_STATES:
+            raise UnsupportedAction(
+                "wait",
+                _kind_label(target),
+                f"state={state!r}",
+                "桌面 / 图片只能等 appear 或 disappear；enabled / stable 需要语义信息",
+            )
+        timeout = (timeout_ms or DESKTOP_TIMEOUT_MS) / 1000
+        deadline = time.monotonic() + timeout
+        while True:
+            matched = self.count(target)
+            if bool(matched) is (state == "appear"):
+                return
+            if time.monotonic() >= deadline:
+                raise LocateTimeout(
+                    target.name,
+                    [
+                        f"等待 {state} 超时（当前匹配 {matched} 个，预算 {timeout:.1f}s）",
+                        "确认目标窗口已打开、界面已就绪，或放宽 timeout_ms",
+                    ],
+                    timeout,
+                )
+            time.sleep(SCREEN_POLL_S)
+
+    def _assert_screen(
+        self,
+        target: Target,
+        condition: str,
+        *,
+        value: Any | None,
+        timeout_ms: int | None,
+    ) -> None:
+        """Poll an ``assert_that`` condition for a desktop / image target."""
+        if condition not in SCREEN_CONDITIONS:
+            raise UnsupportedAction(
+                "assert_that",
+                _kind_label(target),
+                f"condition={condition!r}",
+                f"桌面 / 图片支持：{', '.join(SCREEN_CONDITIONS)}",
+            )
+        timeout = (timeout_ms or DESKTOP_TIMEOUT_MS) / 1000
+        deadline = time.monotonic() + timeout
+        while True:
+            matched = self.count(target)
+            if _screen_condition_holds(condition, matched, value):
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionFailed(
+                    target.name,
+                    condition,
+                    f"当前匹配 {matched} 个，期望 {value!r}（预算 {timeout:.1f}s）",
+                )
+            time.sleep(SCREEN_POLL_S)
 
     def _to_target(self, target: Any, action: str = "action") -> Target:
         """Resolve a browser reference that must be a library target."""
@@ -712,6 +870,9 @@ class RPA:
         if self._image_driver is not None:
             self._image_driver.close()
             self._image_driver = None
+        if self._shotter_driver is not None:
+            self._shotter_driver.close()
+            self._shotter_driver = None
             self._image_key = None
 
     def __enter__(self) -> Self:

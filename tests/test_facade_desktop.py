@@ -203,11 +203,12 @@ def test_desktop_rejects_double_click(rpa: RPA, fake: FakeDesktopDriver) -> None
 def test_desktop_rejects_browser_only_actions(
     rpa: RPA, fake: FakeDesktopDriver
 ) -> None:
+    """``query`` stays browser-only; the message lists what desktop *does* support."""
     with pytest.raises(UnsupportedAction) as info:
-        rpa.wait(_desktop_target())
+        rpa.query(_desktop_target())
 
-    assert "wait" in str(info.value)
-    assert "click / input / read / count" in str(info.value)
+    assert "query" in str(info.value)
+    assert "screenshot / wait / assert_that" in str(info.value)
 
 
 def test_image_target_rejects_read(rpa: RPA, fake: FakeDesktopDriver) -> None:

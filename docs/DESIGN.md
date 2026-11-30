@@ -232,9 +232,18 @@ switch_tab(*, title=None, url=None, index=None) -> None           # 多标签页
 ```
 
 **按 kind 分派**：以上动作接收 `browser` / `desktop` / `image` 目标，由 `target.kind`
-路由到对应驱动（桌面侧目前只有 `click` / `input` / `read` / `count`，其余抛
-`UnsupportedAction`；图片侧目前只有 `count`，其余抛 `UnsupportedAction`（IMG-02 补动作）；
-详见 §11.7 与 §13）。不支持的动作与选项一律**报错，不静默降级**。
+路由到对应驱动：
+
+| 动作 | browser | desktop | image |
+|------|---------|---------|-------|
+| `click` / `input` / `read` / `count` | CDP | UIA | 仅 `click` / `count`（像素没有读写语义） |
+| `screenshot` | 元素截图 | 按 UIA `rect` 裁屏 | 按命中 `rect` 裁屏（未命中截全屏） |
+| `wait` | 全部 state | 仅 `appear` / `disappear` | 仅 `appear` / `disappear` |
+| `assert_that` | 全部 condition | `exists` / `not_exists` / `visible` / `count` / `count_at_least` | 同桌面 |
+| `query` / `scroll` / `switch_tab` | CDP | `UnsupportedAction` | `UnsupportedAction` |
+
+不支持的动作与选项一律**报错，不静默降级**：桌面/图片把 `enabled`、`text_equals`
+这类需要语义的条件直接拒收，并在消息里列出"支持哪些"。详见 §11.7、§13 与 §16。
 
 ### 5.1 集合型元素与循环操作（多目标场景）
 
@@ -1295,3 +1304,133 @@ multi: true → 永远全屏（计数语义不能只看家门口）
 **编辑稿必须保真**：验证跑的是 `_draft_target()`。它过去只用控件里的字段重建 Target，
 把 `capture` / `app` / `context` 全丢了——后果是桌面元素验证找不到窗口（`app` 没了）、
 图片元素验证失去搜索先验（`capture.rect` 没了）。现在以存盘目标为底、只覆盖可编辑字段。
+
+
+## 16. 流程与执行器（RUN-01 / RUN-05）
+
+元素是"能点什么"，流程是"按什么顺序点、失败了怎么办、结果怎么留证"。这一节定流程文件
+放哪、长什么样、执行语义、以及报告里必须有什么。
+
+### 16.1 存放：`library/flows/`
+
+一个流程一个 YAML：`library/flows/<流程名>.yaml`（文件名即流程名，CLI 直接用）。
+
+- **为什么放在库里**：流程引用的全是库内元素引用（`browser/poc/login/登录按钮`），
+  库整体导出/导入时流程跟着走，"一套方案"才是自洽的；
+- **不会污染元素索引**：元素库只扫描三个 kind 根下的 `tgt_*.yaml`（§9.2），
+  `flows/` 既不在 kind 根下也不匹配该 glob，`audit` / `list` / 分组树都不受影响；
+- **按分组导出不含流程**：分组导出是"元素子集"，流程可能跨分组，混在一起会导出半份流程。
+
+### 16.2 schema
+
+```yaml
+name: 登录并下单
+description: 演示三库混用 + 步骤产出引用
+vars:
+  user: demo
+  order_prefix: "SO-"
+defaults:
+  timeout_ms: 10000
+  retry: { times: 1, interval_ms: 500 }
+steps:
+  - id: open
+    action: goto
+    url: https://example.com/login
+  - id: user
+    action: input
+    target: browser/poc/login/用户名
+    text: "{{vars.user}}"
+  - id: submit
+    action: click
+    target: browser/poc/login/登录按钮
+    save_as: login
+  - id: order
+    action: read
+    target: browser/poc/list/订单号
+    save_as: order_no
+  - id: find
+    action: input
+    target: desktop/shadowbot/指令搜索框
+    text: "{{vars.order_prefix}}{{steps.order.text}}"
+  - id: verify
+    action: assert_that
+    target: browser/poc/list/结果行
+    condition: count
+    value: "1"
+```
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `step.id` | | 步骤标识，缺省 `step_<n>`；流程内唯一（重复在加载期报错） |
+| `action` | ✅ | `click` / `input` / `read` / `count` / `wait` / `assert_that` / `screenshot` / `scroll` / `goto` / `sleep` |
+| `target` | 视动作 | 引用写法与 CLI 一致（路径 / id / 别名）；`goto` / `sleep` 不需要 |
+| `text` | `input` 必填 | 输入内容（渲染后） |
+| `url` | `goto` 必填 | 导航地址（渲染后） |
+| `condition` / `value` | `assert_that` 必填 | 见 §5.1 的条件表 |
+| `state` | | `wait` 状态，默认 `appear` |
+| `amount` / `ms` | | `scroll` 像素 / `sleep` 毫秒 |
+| `params` | | 元素参数（`{{...}}`），与 `vars` 合并后渲染 |
+| `save_as` | | 把结果写进上下文：`read`→`text`、`count`→`count`、其余→`ActionResult` 摘要 |
+| `retry` / `timeout_ms` | | 步骤级覆盖流程 `defaults` |
+
+### 16.3 引用与渲染（两层）
+
+```
+步骤字段（text / url / value / params）  ←  {{vars.x}} · {{steps.<id>.text|count|engine|matched}}
+       ↓ 渲染结果
+元素参数                                  ←  {{name}}（vars + step.params 合并）
+```
+
+- **静态检查前移**：加载流程时就校验 `target` 能解析、`steps.<id>` 指向已出现的步骤
+  （不允许前向引用），`save_as` 不重名；错误指向"第几个步骤、哪个字段"。
+- **占位符必须全部解析**：渲染后仍剩 `{{...}}` 一律抛 `MissingParam`，
+  绝不把字面量当值传下去（会把 `{{user}}` 打进输入框）。
+
+### 16.4 执行语义
+
+- **顺序执行**，每步最多 `1 + retry.times` 次，间隔 `interval_ms`；
+- **默认 abort**：任一步最终失败即停止，后续步骤标 `skipped`。
+  本版不提供 `continue`——没有汇总报告时"继续跑"只会把错误状态叠成一片假象，
+  等 RUN-03 的报告能说清"哪些步是踩在错误状态上跑的"再放开；
+- **失败截图**：优先截**该步骤的目标元素**（三库都支持 `screenshot`，见 §5），
+  目标不可截（无 reference / 未命中）则截全屏；存 `reports/<run-id>/step-<n>_<id>.png`；
+- **步骤产出可引用**：`save_as` 写入上下文，后续步骤用 `{{steps.<id>.text}}` 取；
+- **退出码**：`0` 全通过 / `1` 有步骤失败 / `2` 流程文件或引用无效。
+
+### 16.5 报告（JSON，RUN-05 的交付面）
+
+`reports/run-<YYYYmmdd-HHMMSS>.json`：
+
+```json
+{
+  "flow": "登录并下单",
+  "started_at": "2026-11-30T14:40:00",
+  "elapsed_ms": 4210,
+  "status": "failed",
+  "steps": [
+    {"index": 1, "id": "open", "action": "goto", "status": "ok", "attempts": 1,
+     "elapsed_ms": 820, "engine": null, "strategy_index": null, "matched": null},
+    {"index": 2, "id": "user", "action": "input", "target": "browser/poc/login/用户名",
+     "status": "failed", "attempts": 2, "elapsed_ms": 2100,
+     "error": "LocateTimeout: 未找到 …", "screenshot": "reports/…/step-2_user.png"},
+    {"index": 3, "id": "submit", "action": "click", "status": "skipped"}
+  ]
+}
+```
+
+HTML 报告属 RUN-03，JSON 字段先按上面定死，避免二次改格式。
+
+### 16.6 新增错误类型
+
+| 错误 | 何时 |
+|------|------|
+| `FlowInvalid` | 流程 YAML 解析失败 / `steps.<id>` 前向引用 / `save_as` 重名 / `target` 解析不到 |
+| `StepFailed` | 步骤在重试耗尽后仍失败；`__cause__` 保留原始异常 |
+
+### 16.7 已知限制
+
+- **无分支与循环**：只有顺序步骤。逐行处理走 RUN-02 的数据驱动（同一个流程喂多行参数）；
+- **没有"启动应用"原语**：桌面步骤要求目标窗口已打开（DESK 线只做 attach，不做 launch）；
+- **`wait` 的 state 按 kind 收窄**：浏览器支持 `appear/disappear/enabled/disabled/stable`，
+  桌面与图片只支持 `appear` / `disappear`（像素与 UIA 都读不到 enabled 语义）；
+- **截图是证据不是断言**：不比对前后差异，只回答"当时长什么样"。
