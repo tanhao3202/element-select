@@ -34,7 +34,9 @@
 | R | 新增错误 `NoControlAtPoint`；新增 `picker/grab.py`（纯函数组装 Target）与 `picker/desk_pick.py`（倒计时取点） | 新增 API | 否 |
 | S | `GrabDialog` 改收预格式化的 `summary` / `source`，浏览器与桌面共用同一个确认对话框 | 内部重构 | 否 |
 | T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
+| U | **修复**：抓取对话框把分组硬编码为 `browser/`，桌面元素一律无法入库；改为按元素 kind 校验 | 修复 | 否 |
 | T | 库中新增首个桌面样本 `desktop/shadowbot/指令搜索框`（`tgt_000012`）+ 分组中文标题 `影刀设计器` | 数据 | 否 |
+| U | **修复**：抓取对话框把分组硬编码为 `browser/`，桌面元素一律无法入库；改为按元素 kind 校验 | 修复 | 否 |
 
 ### 2. 行为说明
 

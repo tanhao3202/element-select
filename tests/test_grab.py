@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from elementrpa.core.models import Strategy, Target
+from elementrpa.core.models import Kind, Strategy, Target
 from elementrpa.core.render import slice_to_placeholder
 from elementrpa.drivers.browser import BrowserDriver
 from elementrpa.library.library import ElementLibrary
+from elementrpa.picker.grab import group_kind_error
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TEST_PAGE = PROJECT_ROOT / "poc" / "browser_poc" / "test_page.html"
@@ -190,6 +191,7 @@ def test_grab_dialog_autochecks_unique_candidates(tk_root) -> None:
     ]
     dialog = GrabDialog(
         tk_root,
+        kind=Kind.BROWSER,
         summary='button  "登录"',
         source="file:///test.html   ·   Chrome 158",
         candidates=candidates,
@@ -244,6 +246,7 @@ def test_grab_dialog_carries_parameters_into_result(tk_root) -> None:
     candidates = [{"engine": "css", "value": "#row-8823", "matched": 1, "note": ""}]
     dialog = GrabDialog(
         tk_root,
+        kind=Kind.BROWSER,
         summary='tr  ""',
         source="file:///t.html   ·   Chrome 158",
         candidates=candidates,
@@ -262,3 +265,22 @@ def test_grab_dialog_carries_parameters_into_result(tk_root) -> None:
     _, _, _, strategies, params = dialog.result
     assert strategies == [{"engine": "css", "value": "#row-{{order_no}}"}]
     assert params == [{"name": "order_no", "example": "8823"}]
+
+
+def test_group_must_match_the_element_kind() -> None:
+    """Regression: the grab dialog used to demand ``browser/`` even for desktop."""
+    assert group_kind_error("desktop/shadowbot", Kind.DESKTOP) is None
+    assert group_kind_error("browser/poc/login", Kind.BROWSER) is None
+    assert group_kind_error("/desktop/grab/", Kind.DESKTOP) is None
+
+    desktop_err = group_kind_error("desktop/shadowbot", Kind.BROWSER)
+    assert desktop_err is not None
+    assert "browser/" in desktop_err, "错误提示必须说明该存到哪里"
+
+    browser_err = group_kind_error("browser/grab", Kind.DESKTOP)
+    assert browser_err is not None
+    assert "desktop/" in browser_err
+    assert "示例" not in browser_err
+
+    empty_err = group_kind_error("", Kind.DESKTOP)
+    assert empty_err is not None and "desktop/" in empty_err

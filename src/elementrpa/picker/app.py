@@ -27,7 +27,13 @@ from elementrpa.core.models import Engine, Expect, Kind, ParamSpec, Target
 from elementrpa.core.render import placeholders_in, slice_to_placeholder
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
-from elementrpa.picker.grab import browser_target, desktop_target, suggest_desktop_name
+from elementrpa.picker.grab import (
+    KIND_LABELS,
+    browser_target,
+    desktop_target,
+    group_kind_error,
+    suggest_desktop_name,
+)
 from elementrpa.picker.highlight import ScreenHighlighter
 from elementrpa.picker.state import PickerState
 
@@ -1216,6 +1222,7 @@ class ElementPickerApp:
 
         dialog = GrabDialog(
             self.root,
+            kind=Kind.BROWSER,
             summary=_browser_summary(info),
             source=f"{driver.page.url[:100]}   ·   Chrome {driver.version}",
             candidates=candidates,
@@ -1387,6 +1394,7 @@ class ElementPickerApp:
 
         dialog = GrabDialog(
             self.root,
+            kind=Kind.DESKTOP,
             summary=summary,
             source=source,
             candidates=candidates,
@@ -1429,7 +1437,7 @@ class ElementPickerApp:
         return "desktop/grab"
 
     def _grab_notice(self, kind: str) -> None:
-        label = {"browser": "浏览器", "desktop": "桌面", "image": "图片"}[kind]
+        label = KIND_LABELS[Kind(kind)]
         messagebox.showinfo(
             f"{label}抓取（下一步）",
             f"{label}元素抓取尚未接入：\n"
@@ -1806,6 +1814,7 @@ class GrabDialog(tk.Toplevel):
         self,
         parent: tk.Misc,
         *,
+        kind: Kind,
         summary: str,
         source: str,
         candidates: list[dict[str, Any]],
@@ -1820,6 +1829,7 @@ class GrabDialog(tk.Toplevel):
         self.result: (
             tuple[str, str, str, list[dict[str, Any]], list[dict[str, Any]]] | None
         ) = None
+        self._kind = kind
         self._candidates = candidates
         self._params: list[dict[str, Any]] = []
         # Auto-check every candidate that uniquely matches the page
@@ -2014,8 +2024,9 @@ class GrabDialog(tk.Toplevel):
         if not name:
             messagebox.showerror("无法入库", "请填写元素名称", parent=self)
             return
-        if not group.startswith("browser/"):
-            messagebox.showerror("无法入库", "分组必须以 browser/ 开头", parent=self)
+        group_error = group_kind_error(group, self._kind)
+        if group_error:
+            messagebox.showerror("无法入库", group_error, parent=self)
             return
         selected = [
             {"engine": candidate["engine"], "value": candidate["value"]}

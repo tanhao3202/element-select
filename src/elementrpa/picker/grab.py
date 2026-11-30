@@ -24,6 +24,19 @@ from elementrpa.drivers.desktop import ControlNode, WindowInfo
 
 _UNSAFE = re.compile(r'[\s/:*?"<>|]+')
 
+#: Chinese label per library kind, shared by the GUI and error messages.
+KIND_LABELS: dict[Kind, str] = {
+    Kind.BROWSER: "浏览器",
+    Kind.DESKTOP: "桌面",
+    Kind.IMAGE: "图片",
+}
+
+_GROUP_EXAMPLES = {
+    Kind.BROWSER: "browser/poc/login",
+    Kind.DESKTOP: "desktop/shadowbot",
+    Kind.IMAGE: "image/icons",
+}
+
 #: Chinese suffix per UIA control type, so ``Button`` ends up as ``…按钮``.
 _CONTROL_SUFFIX: dict[str, str] = {
     "Button": "按钮",
@@ -41,6 +54,28 @@ _CONTROL_SUFFIX: dict[str, str] = {
     "Window": "窗口",
     "Pane": "面板",
 }
+
+
+def group_kind_error(group: str, kind: Kind) -> str | None:
+    """Validate that a target group belongs to the grabbed ``kind``.
+
+    A desktop element stored under ``browser/...`` would load but never resolve
+    (the library routes by folder), so the grab dialog rejects it up-front.
+
+    Args:
+        group: Group path typed in the grab dialog, e.g. ``desktop/shadowbot``.
+        kind: Kind of the element being saved.
+
+    Returns:
+        An error message, or ``None`` when the group matches.
+    """
+    prefix = group.strip("/").split("/")[0]
+    if prefix == kind.value:
+        return None
+    example = _GROUP_EXAMPLES[kind]
+    return (
+        f"{KIND_LABELS[kind]}元素必须存放在 {kind.value}/ 分组下\n例如：{example}"
+    )
 
 
 def slug(text: str, *, limit: int = 30) -> str:
