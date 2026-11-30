@@ -56,6 +56,7 @@ class StepResult:
     engine: str | None = None
     strategy_index: int | None = None
     matched: int | None = None
+    transport: str | None = None
     text: str | None = None
     error: str | None = None
     screenshot: str | None = None
@@ -73,7 +74,15 @@ class StepResult:
         data["status"] = self.status
         data["attempts"] = self.attempts
         data["elapsed_ms"] = round(self.elapsed_ms, 1)
-        for name in ("engine", "strategy_index", "matched", "text", "error", "screenshot"):
+        for name in (
+            "engine",
+            "strategy_index",
+            "matched",
+            "transport",
+            "text",
+            "error",
+            "screenshot",
+        ):
             value = getattr(self, name)
             if value is not None:
                 data[name] = value
@@ -359,10 +368,36 @@ class FlowRunner:
 
             result.elapsed_ms = (time.perf_counter() - started) * 1000
             self._absorb(result, produced)
+            self._tag_transport(result, step)
             if secret_name:
                 result.text = f"<cred:{secret_name}>"
             context["steps"][step.key] = self._context_entry(result, produced)
             return result
+
+    def _tag_transport(self, result: StepResult, step: FlowStep) -> None:
+        """Record which browser channel served a browser step (DESIGN §19.10).
+
+        Only ``ActionResult``-producing steps carry ``transport`` by themselves;
+        ``goto`` / ``wait`` / ``assert_that`` return nothing, yet they are exactly
+        the steps whose failure message starts with "which channel was this?".
+        Desktop / image steps keep ``None`` so the report does not lie.
+        """
+        if result.transport is not None:
+            return
+        transport = getattr(self.session, "transport", "unknown")
+        if transport not in ("cdp", "extension"):
+            return
+        if step.action is StepAction.GOTO:
+            result.transport = transport
+            return
+        if not step.target:
+            return
+        try:
+            target = self.session.lib.get(step.target)
+        except ElementRPAError:
+            return
+        if target.kind.value == "browser":
+            result.transport = transport
 
     def _render_step(self, step: FlowStep, context: dict[str, Any]) -> dict[str, Any]:
         """Render every field a step will use (raises on a dangling reference)."""
@@ -441,7 +476,7 @@ class FlowRunner:
         if isinstance(produced, bytes):
             result.text = f"<png {len(produced)} bytes>"
             return
-        for name in ("engine", "strategy_index", "matched"):
+        for name in ("engine", "strategy_index", "matched", "transport"):
             value = getattr(produced, name, None)
             if value is not None:
                 setattr(result, name, value)

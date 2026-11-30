@@ -12,6 +12,7 @@ Examples:
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -47,10 +48,16 @@ cred_app = typer.Typer(
     no_args_is_help=True,
     help="凭据：DPAPI 加密存储，绑定当前 Windows 用户",
 )
+bridge_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="浏览器扩展桥（路径 B）：本地 HTTP 桥，供扩展轮询",
+)
 app.add_typer(lib_app, name="lib")
 app.add_typer(desk_app, name="desk")
 app.add_typer(img_app, name="img")
 app.add_typer(cred_app, name="cred")
+app.add_typer(bridge_app, name="bridge")
 
 
 @dataclass
@@ -728,6 +735,74 @@ def cred_remove(
         typer.secho(f"没有这条凭据：{name}", fg=typer.colors.YELLOW, err=True)
         raise typer.Exit(code=1)
     typer.secho(f"已删除凭据 {name}", fg=typer.colors.GREEN)
+
+
+# -------------------------------------------------------------------- bridge
+
+
+@bridge_app.command("serve")
+def bridge_serve(
+    port: Annotated[
+        int, typer.Option("--port", help="监听端口（需与扩展 config.js 一致）")
+    ] = 8765,
+    token: Annotated[
+        str, typer.Option("--token", help="令牌（需与扩展 config.js 一致）")
+    ] = "dev-poc",
+    pages: Annotated[
+        Path | None,
+        typer.Option("--pages", help="额外服务的静态页面目录（挂在 /page/ 下）"),
+    ] = None,
+) -> None:
+    """起本地桥，等扩展来轮询（Ctrl+C 结束）。
+
+    驱动在 browser="extension" 时会自己起桥；这条命令用于"先起桥、多个脚本共用"
+    或排查「扩展连不上」的场景。
+    """
+    from elementrpa.extension.bridge import Bridge
+
+    try:
+        bridge = Bridge(page_root=pages, port=port, token=token).start()
+    except OSError as exc:
+        typer.secho(f"端口 {port} 起不来：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.secho(f"桥已在 {bridge.base_url}（token={token}）", fg=typer.colors.GREEN)
+    typer.echo(
+        "  Chrome → chrome://extensions → 开发者模式 → 加载已解压的扩展程序 → 选 extension/"
+    )
+    typer.echo("  验证：elementrpa bridge info")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        typer.echo("\n桥已停止")
+    finally:
+        bridge.stop()
+
+
+@bridge_app.command("info")
+def bridge_info(
+    port: Annotated[int, typer.Option("--port", help="桥端口")] = 8765,
+    token: Annotated[str, typer.Option("--token", help="桥令牌")] = "dev-poc",
+) -> None:
+    """探测桥与扩展是否在线（退出码 1 表示不通）。"""
+    from elementrpa.extension.client import ExtensionBridgeClient
+
+    client = ExtensionBridgeClient(f"http://127.0.0.1:{port}", token)
+    try:
+        status = client.info()
+    except ElementRPAError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"桥：{status.get('base_url')}  轮询次数={status.get('polls')}")
+    if status.get("extension_connected"):
+        typer.secho("扩展：在线", fg=typer.colors.GREEN)
+        return
+    typer.secho(
+        "扩展：未连接（桥在，但没有扩展轮询）", fg=typer.colors.YELLOW, err=True
+    )
+    raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

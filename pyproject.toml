@@ -38,4 +38,5 @@ markers = [
     "gui: requires a desktop session for Tkinter",
     "desktop: requires Windows and a real application window (UIA)",
     "screen: requires an interactive display (screen capture)",
+    "extension: requires a Chromium that accepts --load-extension",
 ]

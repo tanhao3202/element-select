@@ -92,7 +92,8 @@ def _steps_table(steps: list[dict[str, Any]], report_dir: Path) -> str:
         return '<p class="empty">没有步骤记录</p>'
     head = (
         "<tr><th>#</th><th>状态</th><th>动作</th><th>目标</th><th>尝试</th>"
-        "<th>耗时</th><th>引擎</th><th>匹配</th><th>产出 / 错误 / 截图</th></tr>"
+        "<th>耗时</th><th>通道</th><th>引擎</th><th>匹配</th>"
+        "<th>产出 / 错误 / 截图</th></tr>"
     )
     lines: list[str] = []
     for step in steps:
@@ -114,6 +115,7 @@ def _steps_table(steps: list[dict[str, Any]], report_dir: Path) -> str:
             f'<td>{escape(str(step.get("target", "—")))}</td>'
             f'{_num(step.get("attempts"))}'
             f'{_num(step.get("elapsed_ms"), suffix=" ms")}'
+            f'<td>{escape(str(step.get("transport") or "—"))}</td>'
             f'<td>{escape(str(step.get("engine") or "—"))}</td>'
             f'{_num(step.get("matched"))}'
             f'<td>{"".join(extra) or "—"}{shot if step.get("screenshot") else ""}</td>'
@@ -127,12 +129,16 @@ def _stats(steps: list[dict[str, Any]]) -> dict[str, Any]:
     engines = Counter(
         str(step.get("engine")) for step in steps if step.get("engine")
     )
+    transports = Counter(
+        str(step.get("transport")) for step in steps if step.get("transport")
+    )
     return {
         "steps": len(steps),
         "failed": sum(1 for step in steps if step.get("status") == "failed"),
         "skipped": sum(1 for step in steps if step.get("status") == "skipped"),
         "retries": sum(max(0, int(step.get("attempts", 1) or 1) - 1) for step in steps),
         "engines": engines,
+        "transports": transports,
     }
 
 
@@ -178,6 +184,13 @@ def render_html(payload: dict[str, Any], *, report_dir: Path) -> str:
         f'<div class="card"><span>重试</span><b>{stats["retries"]}</b></div>',
         "</div>",
     ]
+
+    if stats["transports"]:
+        channels = " · ".join(
+            f"{escape(name)} × {count}"
+            for name, count in stats["transports"].most_common()
+        )
+        parts.append(f'<div class="meta">浏览器通道：{channels}</div>')
 
     if stats["engines"]:
         chips = " · ".join(

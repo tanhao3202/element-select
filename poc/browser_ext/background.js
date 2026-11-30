@@ -15,16 +15,30 @@ const POLL_MS = CONFIG.poll_ms || 120;
 
 let running = false;
 let lastError = "";
+// 驱动通过 use_tab 固定目标标签页；为空时退回"当前活动页"。
+let pinnedTabId = null;
 
 function withToken(path) {
   return BASE + path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN);
 }
 
+function usable(tab) {
+  // 只对真实页面发 DOM 原语：chrome:// / about: 里没有 content script
+  return /^(https?|file):/i.test(tab.url || "");
+}
+
 async function targetTab() {
-  const tabs = await chrome.tabs.query({ url: "http://127.0.0.1/*" });
-  if (tabs.length === 0) return null;
-  // prefer the active one, else the first localhost tab
-  return tabs.find((tab) => tab.active) || tabs[0];
+  if (pinnedTabId != null) {
+    try {
+      const tab = await chrome.tabs.get(pinnedTabId);
+      if (tab && usable(tab)) return tab;
+    } catch (error) {
+      pinnedTabId = null; // 标签页已被关闭
+    }
+  }
+  const tabs = await chrome.tabs.query({});
+  const pages = tabs.filter(usable);
+  return pages.find((tab) => tab.active) || pages[0] || null;
 }
 
 async function listTabs() {
@@ -32,12 +46,30 @@ async function listTabs() {
   return {
     ok: true,
     count: tabs.length,
-    tabs: tabs.map((tab) => ({ id: tab.id, url: tab.url || "", title: tab.title || "" })),
+    tabs: tabs.map((tab) => ({
+      id: tab.id,
+      url: tab.url || "",
+      title: tab.title || "",
+      active: Boolean(tab.active),
+    })),
+  };
+}
+
+async function useTab(tabId) {
+  const tab = await chrome.tabs.get(Number(tabId));
+  if (!tab) return { ok: false, error: "找不到标签页 " + tabId };
+  pinnedTabId = tab.id;
+  return {
+    ok: true,
+    count: 1,
+    text: String(tab.id),
+    tabs: [{ id: tab.id, url: tab.url || "", title: tab.title || "", active: Boolean(tab.active) }],
   };
 }
 
 async function openTab(url) {
   const tab = await chrome.tabs.create({ url, active: true });
+  pinnedTabId = tab.id; // 新开的页就是后续动作的目标
   return { ok: true, count: 1, text: String(tab.id), tabs: [{ id: tab.id, url }] };
 }
 
@@ -57,9 +89,10 @@ async function info() {
 async function runCommand(command) {
   if (command.cmd === "info") return info();
   if (command.cmd === "list_tabs") return listTabs();
+  if (command.cmd === "use_tab") return useTab(command.args.tab_id);
   if (command.cmd === "open_tab") return openTab(String(command.args.url || ""));
   const tab = await targetTab();
-  if (!tab) return { ok: false, error: "no localhost tab" };
+  if (!tab) return { ok: false, error: "no usable tab（先打开一个 http/https 页面）" };
   try {
     const response = await chrome.tabs.sendMessage(tab.id, {
       cmd: command.cmd,

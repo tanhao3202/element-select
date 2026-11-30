@@ -13,6 +13,7 @@ from typing import Any, Self
 from elementrpa.core.errors import (
     ActionFailed,
     AssertionFailed,
+    ContextGone,
     LocateTimeout,
     UnsupportedAction,
 )
@@ -26,7 +27,9 @@ from elementrpa.drivers.browser import (
     BrowserHandle,
 )
 from elementrpa.drivers.desktop import DesktopDriver, DesktopHandle
+from elementrpa.drivers.extension import ExtensionBrowserDriver, ExtensionHandle
 from elementrpa.drivers.image import DEFAULT_FALLBACK_TIMEOUT_MS, ImageDriver
+from elementrpa.extension.client import DEFAULT_BRIDGE_URL
 from elementrpa.library.library import ElementLibrary, GroupView
 from elementrpa.paths import resolve_library_root
 
@@ -41,6 +44,13 @@ SCREEN_WAIT_STATES = ("appear", "disappear")
 
 #: assert_that conditions screen-based kinds can evaluate.
 SCREEN_CONDITIONS = ("exists", "not_exists", "visible", "count", "count_at_least")
+
+#: Browser channel selection (DESIGN.md §19.5).
+BROWSER_MODES = ("auto", "cdp", "extension")
+
+#: Probe budgets for ``browser="auto"`` (§19.5).
+CDP_PROBE_S = 0.3
+EXTENSION_PROBE_S = 1.0
 
 
 def _is_desktop(resolved: Any) -> bool:
@@ -187,12 +197,17 @@ class RPA:
             ``<cwd>`` (DESIGN.md §9.1 position convention). Passing the
             ``library`` directory itself is also accepted.
         cdp_url: CDP endpoint of the debugging Chrome.
+        browser: Channel selection — ``auto`` (probe CDP then extension),
+            ``cdp`` (Playwright only) or ``extension`` (bridge only).
+            See DESIGN.md §19.5.
+        bridge_url: Base URL of the extension bridge (``extension`` / ``auto``).
+        bridge_token: Shared secret for the bridge (must match ``config.js``).
 
     Example:
         >>> with RPA("D:/Project/demo") as rpa:
         ...     rpa.goto("file:///.../test_page.html")
         ...     result = rpa.click("browser/poc/login/登录按钮")
-        ...     print(result.engine, result.strategy_index)
+        ...     print(result.engine, result.strategy_index, result.transport)
     """
 
     def __init__(
@@ -200,10 +215,18 @@ class RPA:
         project_root: str | Path | None = None,
         *,
         cdp_url: str = DEFAULT_CDP_URL,
+        browser: str = "auto",
+        bridge_url: str = DEFAULT_BRIDGE_URL,
+        bridge_token: str = "dev-poc",
     ) -> None:
+        mode = (browser or "auto").strip().lower()
+        if mode not in BROWSER_MODES:
+            raise ValueError(
+                f"browser must be one of {BROWSER_MODES}, got {browser!r}"
+            )
         base = Path(project_root) if project_root is not None else Path.cwd()
         self.lib = ElementLibrary(resolve_library_root(base))
-        self._driver = BrowserDriver(cdp_url)
+        self._driver: BrowserDriver | ExtensionBrowserDriver | None = None
         self._desktop_driver: DesktopDriver | None = None
         self._desktop_key: str | None = None
         self._image_driver: ImageDriver | None = None
@@ -211,14 +234,74 @@ class RPA:
         self._shotter_driver: ImageDriver | None = None
         self._credential_store: Any | None = None
         self.cdp_url = cdp_url
+        self.browser_mode = mode
+        self.bridge_url = bridge_url
+        self.bridge_token = bridge_token
 
     # ------------------------------------------------------------- plumbing
 
+    def _cdp_alive(self, timeout_s: float = CDP_PROBE_S) -> bool:
+        """Cheap CDP liveness probe (no Playwright, no side effects)."""
+        import urllib.request
+
+        endpoint = f"{self.cdp_url.rstrip('/')}/json/version"
+        try:
+            with urllib.request.urlopen(endpoint, timeout=timeout_s) as response:
+                return int(getattr(response, "status", 200)) == 200
+        except OSError:
+            return False
+
+    def _pick_browser_driver(self) -> BrowserDriver | ExtensionBrowserDriver:
+        """Choose the channel for this session (DESIGN.md §19.5).
+
+        Raises:
+            ContextGone: ``auto`` found neither channel (message lists both
+                fixes), or an explicit channel cannot be opened.
+        """
+        if self.browser_mode == "cdp":
+            return BrowserDriver(self.cdp_url)
+        if self.browser_mode == "extension":
+            return ExtensionBrowserDriver(
+                self.bridge_url, self.bridge_token, autostart=True
+            )
+
+        if self._cdp_alive():
+            return BrowserDriver(self.cdp_url)
+        extension = ExtensionBrowserDriver(
+            self.bridge_url,
+            self.bridge_token,
+            autostart=False,
+            client=None,
+        )
+        if extension.is_alive():
+            return extension
+        raise ContextGone(
+            "浏览器两条通道都不通：\n"
+            f"  · CDP：{self.cdp_url} 无响应 → 用 poc/browser_poc/start_chrome_debug.bat 启动\n"
+            f"  · 扩展：{self.bridge_url} 无桥 → 装扩展 + `elementrpa bridge serve`，"
+            '或显式指定 browser="cdp" / browser="extension"'
+        )
+
     @property
-    def browser(self) -> BrowserDriver:
+    def browser(self) -> BrowserDriver | ExtensionBrowserDriver:
         """Lazily connected browser driver (attach happens on first use)."""
-        self._driver.connect()
+        if self._driver is None:
+            self._driver = self._pick_browser_driver()
+            self._driver.connect()
         return self._driver
+
+    @property
+    def transport(self) -> str:
+        """Which browser channel is serving this session.
+
+        Returns ``"cdp"`` / ``"extension"`` once a browser driver is resolved,
+        and ``"unknown"`` before that (asking must not open a connection).
+        """
+        if self._driver is None:
+            if self.browser_mode in ("cdp", "extension"):
+                return self.browser_mode
+            return "unknown"
+        return getattr(self._driver, "transport", "cdp")
 
     @property
     def desktop(self) -> DesktopDriver:
@@ -417,11 +500,13 @@ class RPA:
             TypeError: When a resolved handle is passed in.
         """
         resolved = self._resolve(target)
-        if isinstance(resolved, (BrowserHandle, DesktopHandle)):
+        if isinstance(resolved, (BrowserHandle, ExtensionHandle, DesktopHandle)):
             raise TypeError("el() expects a library target, not a resolved handle")
         return ElementProxy(self, render_target(resolved, params))
 
-    def _resolve(self, target: Any) -> Target | BrowserHandle | DesktopHandle:
+    def _resolve(
+        self, target: Any
+    ) -> Target | BrowserHandle | ExtensionHandle | DesktopHandle:
         """Normalise a polymorphic reference into a target or handle.
 
         Args:
@@ -436,7 +521,7 @@ class RPA:
         """
         if isinstance(target, ElementProxy):
             return target.target
-        if isinstance(target, (Target, BrowserHandle, DesktopHandle)):
+        if isinstance(target, (Target, BrowserHandle, ExtensionHandle, DesktopHandle)):
             return target
         if isinstance(target, str):
             return self.lib.get(target)
@@ -466,7 +551,7 @@ class RPA:
             >>> rpa.click(edit)
         """
         resolved = self._resolve(target)
-        if isinstance(resolved, (BrowserHandle, DesktopHandle)):
+        if isinstance(resolved, (BrowserHandle, ExtensionHandle, DesktopHandle)):
             raise TypeError("target() expects a library target, not a resolved handle")
         return render_target(resolved, params)
 
@@ -631,7 +716,7 @@ class RPA:
     ) -> BrowserCollection:
         """Return a lazy collection for a multi-match target (``expect: many``)."""
         resolved = self._resolve(target)
-        if isinstance(resolved, (BrowserHandle, DesktopHandle)):
+        if isinstance(resolved, (BrowserHandle, ExtensionHandle, DesktopHandle)):
             raise TypeError("query() expects a library target, not a resolved handle")
         ref = self._browser_ref(resolved, "query")
         return self.browser.query(ref, timeout_ms=timeout_ms, params=params)
@@ -736,8 +821,10 @@ class RPA:
         return self.browser.tabs()
 
     def _browser_ref(
-        self, resolved: Target | BrowserHandle | DesktopHandle, action: str
-    ) -> Target | BrowserHandle:
+        self,
+        resolved: Target | BrowserHandle | ExtensionHandle | DesktopHandle,
+        action: str,
+    ) -> Target | BrowserHandle | ExtensionHandle:
         """Return the reference when the browser driver can serve ``action``.
 
         Args:
@@ -848,7 +935,7 @@ class RPA:
     def _to_target(self, target: Any, action: str = "action") -> Target:
         """Resolve a browser reference that must be a library target."""
         resolved = self._resolve(target)
-        if isinstance(resolved, (BrowserHandle, DesktopHandle)):
+        if isinstance(resolved, (BrowserHandle, ExtensionHandle, DesktopHandle)):
             raise TypeError("this action needs a library target, not a resolved handle")
         return self._browser_ref(resolved, action)
 
@@ -880,9 +967,13 @@ class RPA:
     def close(self) -> None:
         """Detach from the browser, drop desktop window caches, release capture.
 
-        Chrome and the target applications keep running.
+        Chrome, the extension and the target applications keep running. When the
+        driver started its own bridge, that bridge is stopped too (the extension
+        simply keeps polling nothing).
         """
-        self._driver.close()
+        if self._driver is not None:
+            self._driver.close()
+            self._driver = None
         if self._desktop_driver is not None:
             self._desktop_driver.close()
             self._desktop_driver = None

@@ -17,6 +17,9 @@ class ActionResult:
         matched: Number of elements the winning strategy matched.
         elapsed_ms: Wall-clock duration of the whole action, in milliseconds.
         warnings: Non-fatal notes (e.g. ambiguity when ``expect: one``).
+        transport: Which browser channel served the action — ``"cdp"`` or
+            ``"extension"`` (DESIGN.md §19.10). Non-browser targets keep the
+            default so existing reports stay comparable.
     """
 
     action: str
@@ -26,6 +29,7 @@ class ActionResult:
     matched: int
     elapsed_ms: float
     warnings: list[str] = field(default_factory=list)
+    transport: str = "cdp"
 
     @property
     def ok(self) -> bool:

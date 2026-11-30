@@ -220,39 +220,45 @@
     );
   }
 
-  function unique(strategy) {
+  // 歧义判定属于驱动（它知道 expect: one / many），DOM 层只负责"取第 index 个"。
+  // 不传 index 时保留 PoC 的老行为：多命中直接报歧义、不猜。
+  function pickElement(strategy, index) {
     const hits = countMatches(strategy);
     if (hits.length === 0) return { hits, element: null, error: "0 命中" };
-    if (hits.length > 1) return { hits, element: null, error: "歧义 " + hits.length + " 个（不猜）" };
-    return { hits, element: hits[0], error: null };
+    if (index == null && hits.length > 1) {
+      return { hits, element: null, error: "歧义 " + hits.length + " 个（不猜）" };
+    }
+    const position = Number(index || 0);
+    if (position < 0 || position >= hits.length) {
+      return { hits, element: null, error: "index 越界：" + position + " / " + hits.length };
+    }
+    return { hits, element: hits[position], error: null };
   }
 
   function click(strategy, options) {
-    const found = find(strategy);
-    if (found.count === 0) return { ok: false, count: 0, error: "0 命中" };
-    if (found.count > 1) return { ...found, ok: false, error: "歧义 " + found.count + " 个（不猜）" };
-    const el = byEngine(strategy.engine, strategy.value, strategy.match)[0];
-    el.scrollIntoView({ block: "center", inline: "center" });
-    el.click();
-    return { ...describe(el), ok: true, count: 1 };
+    const { hits, element, error } = pickElement(strategy, options.index);
+    if (error) return { ok: false, count: hits.length, error };
+    element.scrollIntoView({ block: "center", inline: "center" });
+    element.click();
+    return { ...describe(element), ok: true, count: hits.length };
   }
 
-  function readText(strategy) {
-    const found = find(strategy);
-    if (found.count === 0) return { ok: false, count: 0, error: "0 命中" };
-    if (found.count > 1) return { ...found, ok: false, error: "歧义 " + found.count + " 个（不猜）" };
-    const el = byEngine(strategy.engine, strategy.value, strategy.match)[0];
-    const value = el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? el.value : el.innerText;
-    return { ok: true, count: 1, text: norm(value), ...describe(el) };
+  function readText(strategy, index) {
+    const { hits, element, error } = pickElement(strategy, index);
+    if (error) return { ok: false, count: hits.length, error };
+    const value = element.tagName === "INPUT" || element.tagName === "TEXTAREA"
+      ? element.value
+      : element.innerText;
+    return { ok: true, count: hits.length, text: norm(value), ...describe(element) };
   }
 
-  function input(strategy, text, clear) {
-    const { element, error } = unique(strategy);
-    if (error) return { ok: false, count: 0, error };
+  function input(strategy, text, clear, index) {
+    const { hits, element, error } = pickElement(strategy, index);
+    if (error) return { ok: false, count: hits.length, error };
     const el = element;
     const editable =
       ["INPUT", "TEXTAREA"].includes(el.tagName) || el.isContentEditable;
-    if (!editable) return { ok: false, count: 1, error: "元素不可输入：" + el.tagName };
+    if (!editable) return { ok: false, count: hits.length, error: "元素不可输入：" + el.tagName };
 
     el.focus();
     const value = clear === false ? String(el.value || "") + text : String(text);
@@ -269,17 +275,17 @@
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: true, count: 1, text: value, ...describe(el) };
+    return { ok: true, count: hits.length, text: value, ...describe(el) };
   }
 
   function scroll(args) {
     if (args.strategy) {
-      const { element, error } = unique(args.strategy);
-      if (error) return { ok: false, count: 0, error };
+      const { hits, element, error } = pickElement(args.strategy, args.index);
+      if (error) return { ok: false, count: hits.length, error };
       element.scrollIntoView({ block: "center", inline: "nearest" });
-      return { ok: true, count: 1, text: String(Math.round(window.scrollY)) };
+      return { ok: true, count: hits.length, text: String(Math.round(window.scrollY)) };
     }
-    window.scrollBy(0, Number(args.amount || 500));
+    window.scrollBy(Number(args.dx || 0), Number(args.dy || args.amount || 500));
     return { ok: true, count: 1, text: String(Math.round(window.scrollY)) };
   }
 
@@ -311,9 +317,14 @@
       case "click":
         return click(args.strategy, args);
       case "read_text":
-        return readText(args.strategy);
+        return readText(args.strategy, args.index);
       case "input":
-        return input(args.strategy, args.text == null ? "" : args.text, args.clear !== false);
+        return input(
+          args.strategy,
+          args.text == null ? "" : args.text,
+          args.clear !== false,
+          args.index
+        );
       case "scroll":
         return scroll(args);
       case "wait_for":
