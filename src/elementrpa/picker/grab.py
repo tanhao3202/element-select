@@ -14,6 +14,7 @@ from typing import Any
 from elementrpa.core.models import (
     BrowserContext,
     Capture,
+    Engine,
     Expect,
     Kind,
     ParamSpec,
@@ -201,6 +202,165 @@ def browser_target(
         params=[ParamSpec(**item) for item in (params or [])],
         strategies=[Strategy(**item) for item in strategies],
     )
+
+
+#: Sub-directory (next to the element YAML) that holds template PNGs.
+TEMPLATE_DIR = "tpl"
+
+#: Characters Windows forbids in a file name (plus path separators and spaces).
+_FILE_UNSAFE = re.compile(r'[\\/:*?"<>|\s]+')
+
+
+def suggest_image_name(width: int, height: int) -> str:
+    """Default element name for a grabbed rectangle.
+
+    Args:
+        width: Rectangle width in physical pixels.
+        height: Rectangle height in physical pixels.
+
+    Returns:
+        A readable name such as ``图片元素-94x24``.
+    """
+    return f"图片元素-{int(width)}x{int(height)}"
+
+
+def template_filename(name: str, scale: float) -> str:
+    """File name for a template, keyed by element name and capture scale.
+
+    Names are unique within a group (the library enforces it), so
+    ``<name>_<scale>.png`` cannot collide — which is why no target id is needed
+    before the file is written. CJK is kept (proven to work through
+    ``np.fromfile + cv2.imdecode``), path-hostile characters are replaced.
+
+    Args:
+        name: Element name the template belongs to.
+        scale: Display scale at capture time (``1.25`` → ``_125``).
+
+    Returns:
+        A relative path fragment such as ``指令搜索框_100.png``.
+    """
+    percent = round(scale * 100) if scale > 0 else 100
+    base = _FILE_UNSAFE.sub("_", str(name).strip())[:40].strip("_") or "template"
+    return f"{base}_{percent}.png"
+
+
+def image_capture(
+    *,
+    rect: tuple[int, int, int, int],
+    dpi_scale: float,
+    resolution: tuple[int, int],
+    theme: str = "light",
+) -> Capture:
+    """Provenance for a grabbed image template (DESIGN.md §4).
+
+    Args:
+        rect: Grabbed rectangle in physical pixels.
+        dpi_scale: Display scale at capture time.
+        resolution: Screen resolution in physical pixels.
+        theme: ``light`` / ``dark``; recorded so a mismatch is diagnosable.
+    """
+    left, top, right, bottom = rect
+    return Capture(
+        captured_at=datetime.now(),
+        dpi_scale=round(dpi_scale, 2),
+        resolution=[int(resolution[0]), int(resolution[1])],
+        theme=theme or None,
+        note=(
+            f"GUI 抓取（图片框选）· 区域 ({left}, {top}) "
+            f"{right - left}×{bottom - top} @ {round(dpi_scale * 100)}%"
+        ),
+    )
+
+
+def image_target(
+    *,
+    name: str,
+    template_file: str,
+    scale: float,
+    rect: tuple[int, int, int, int],
+    resolution: tuple[int, int],
+    threshold: float | None = None,
+    grayscale: bool = True,
+    multi: bool = False,
+    expect: str = "one",
+    theme: str = "light",
+) -> Target:
+    """Assemble the ``kind: image`` target a rectangle grab produces.
+
+    Args:
+        name: Element name (unique within the group).
+        template_file: ``tpl/…png`` path relative to the element YAML.
+        scale: Capture-time display scale, stored on the variant.
+        rect: Grabbed rectangle in physical pixels (documented in ``capture``).
+        resolution: Screen resolution in physical pixels.
+        threshold: Optional similarity threshold; ``None`` keeps the default.
+        grayscale: Compare in grayscale (the sane default for RPA).
+        multi: Allow multiple hits (``expect: many`` scenarios).
+        expect: ``"one"`` or ``"many"``.
+        theme: ``light`` / ``dark``.
+
+    Returns:
+        A target ready for ``ElementLibrary.create_target``.
+    """
+    variant: dict[str, Any] = {"file": f"{TEMPLATE_DIR}/{template_file}", "scale": scale}
+    if threshold is not None:
+        variant["threshold"] = threshold
+    payload: dict[str, Any] = {"templates": [variant], "grayscale": grayscale, "multi": multi}
+    return Target(
+        id="",
+        name=name,
+        kind=Kind.IMAGE,
+        expect=Expect(expect),
+        tags=["grab"],
+        capture=image_capture(
+            rect=rect, dpi_scale=scale, resolution=resolution, theme=theme
+        ),
+        strategies=[Strategy(engine=Engine.TEMPLATE, value=payload)],
+    )
+
+
+def append_variant(
+    strategies: list[dict[str, Any]],
+    file: str,
+    *,
+    scale: float,
+    threshold: float | None = None,
+) -> list[dict[str, Any]]:
+    """Return a copy of an image target's strategies with one more variant.
+
+    Used when the same UI is re-grabbed at another scale (or after a restyle):
+    the new PNG is appended to the existing ``templates`` list instead of
+    creating a second element with the same name (DESIGN.md §4 — variants are
+    tried in order, so keeping both is the point).
+
+    Args:
+        strategies: Existing strategy dicts of the image target.
+        file: New template file name (relative to ``tpl/``).
+        scale: Capture-time display scale of the new variant.
+        threshold: Optional threshold for the new variant.
+
+    Returns:
+        Deep-copied strategy list with the variant appended.
+    """
+    import copy
+
+    updated = copy.deepcopy(strategies)
+    variant: dict[str, Any] = {"file": f"{TEMPLATE_DIR}/{file}", "scale": scale}
+    if threshold is not None:
+        variant["threshold"] = threshold
+    for strategy in updated:
+        if strategy.get("engine") != Engine.TEMPLATE.value:
+            continue
+        payload = strategy.setdefault("value", {})
+        payload.setdefault("templates", []).append(variant)
+        break
+    else:  # pragma: no cover - an image target without a template strategy is broken
+        updated.append(
+            Strategy(engine=Engine.TEMPLATE, value={"templates": [variant]}).model_dump(
+                mode="json", exclude_none=True
+            )
+        )
+    return updated
 
 
 def _url_pattern(url: str) -> str:

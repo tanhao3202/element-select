@@ -418,8 +418,26 @@ class ImageDriver:
             shot.height, shot.width, 4
         )
 
+    def png_bytes(self, region: Rect | None = None) -> bytes:
+        """Encode a screenshot as PNG bytes (preview, clipboard, template save).
+
+        Args:
+            region: Optional sub-rectangle; ``None`` captures the whole screen.
+
+        Returns:
+            PNG-encoded bytes.
+        """
+        import cv2
+
+        frame = self.grab(region)
+        image = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        ok, buffer = cv2.imencode(".png", image)
+        if not ok:  # pragma: no cover - encoder failure is environmental
+            raise ActionFailed("PNG 编码失败")
+        return buffer.tobytes()
+
     def save_png(self, path: Path | str, region: Rect | None = None) -> Path:
-        """Write a screenshot to disk (used by the CLI and by IMG-03 later).
+        """Write a screenshot to disk (used by the CLI and by IMG-03).
 
         Args:
             path: Destination PNG path.
@@ -428,16 +446,9 @@ class ImageDriver:
         Returns:
             The written path.
         """
-        import cv2
-
         destination = Path(path)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        frame = self.grab(region)
-        image = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-        ok, buffer = cv2.imencode(".png", image)
-        if not ok:  # pragma: no cover - encoder failure is environmental
-            raise ActionFailed(f"PNG 编码失败：{destination}")
-        destination.write_bytes(buffer.tobytes())
+        destination.write_bytes(self.png_bytes(region))
         return destination
 
     # ------------------------------------------------------------ locating

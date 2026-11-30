@@ -73,6 +73,32 @@ def to_logical_box(
     )
 
 
+def to_physical_box(
+    x: int, y: int, w: int, h: int, scale: float
+) -> tuple[int, int, int, int]:
+    """Convert a Tk logical box into physical pixels (``to_logical_box`` inverse).
+
+    Needed when the *user* draws something: the drag happens in Tk's logical
+    coordinates while screenshots and clicks live in physical pixels
+    (DESIGN.md §15.2).
+    """
+    if scale <= 0:
+        scale = 1.0
+    return (
+        round(x * scale),
+        round(y * scale),
+        max(1, round(w * scale)),
+        max(1, round(h * scale)),
+    )
+
+
+def screen_scale(root: tk.Misc) -> float:
+    """Screen scale for ``root``'s display (``1.0`` when it cannot be measured)."""
+    logical = root.winfo_screenwidth()
+    physical, _ = _physical_screen_size()
+    return scale_factor(logical, physical)
+
+
 def _physical_screen_size() -> tuple[int, int]:
     """Real screen size in pixels (not virtualised by DPI awareness)."""
     try:

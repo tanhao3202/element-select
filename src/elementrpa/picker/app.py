@@ -32,13 +32,18 @@ from elementrpa.core.render import (
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
 from elementrpa.picker.grab import (
-    KIND_LABELS,
+    TEMPLATE_DIR,
+    append_variant,
     browser_target,
     desktop_target,
     group_kind_error,
+    image_target,
     suggest_desktop_name,
+    suggest_image_name,
+    template_filename,
 )
 from elementrpa.picker.highlight import ScreenHighlighter
+from elementrpa.picker.screen_pick import pick_rect
 from elementrpa.picker.state import PickerState
 
 FONT_UI = ("Microsoft YaHei UI", 9)
@@ -180,9 +185,9 @@ class ElementPickerApp:
         )
         self._build_library_menu(bar2)
 
-        ttk.Button(
-            bar2, text="抓取: 图片", command=lambda: self._grab_notice("image")
-        ).pack(side="right")
+        ttk.Button(bar2, text="抓取: 图片", command=self._grab_image).pack(
+            side="right"
+        )
         ttk.Button(bar2, text="抓取: 桌面", command=self._grab_desktop).pack(
             side="right", padx=4
         )
@@ -998,14 +1003,12 @@ class ElementPickerApp:
             self._set_status("编辑稿无效，无法验证", "error")
             return
 
-        if target.kind is Kind.IMAGE:
-            self._set_status(
-                "图片元素的验证尚未实现（IMG-01 图片定位）", "warn"
-            )
-            return
-
         params = self._collect_params()
         started = time.perf_counter()
+
+        if target.kind is Kind.IMAGE:
+            self._validate_image(target, params, started)
+            return
 
         if target.kind is Kind.DESKTOP:
             self._validate_desktop(target, params, started)
@@ -1110,6 +1113,52 @@ class ElementPickerApp:
                 f"歧义警告：匹配 {matched} 个（expect: one）· 建议收窄策略 · {hit}",
                 "warn",
             )
+
+    def _validate_image(
+        self, target: Target, params: dict[str, str], started: float
+    ) -> None:
+        """Verify an image element: match on screen, then flash the match.
+
+        Mirrors :meth:`_validate_desktop`: the rectangle is in physical pixels,
+        so the overlay converts it to logical coordinates (DESIGN.md §10.4).
+        """
+        from elementrpa.drivers.image import ImageDriver
+
+        if self.library is None:  # pragma: no cover - guarded by the caller
+            return
+        try:
+            rendered = render_target(target, params)
+            folder = self.library.path_of(rendered).parent
+            with ImageDriver(folder) as driver:
+                handle = driver.locate_first(rendered)
+        except ElementRPAError as exc:
+            self._set_status(f"验证失败：{type(exc).__name__}", "error")
+            messagebox.showerror("验证失败", str(exc), parent=self.root)
+            return
+
+        elapsed = round((time.perf_counter() - started) * 1000)
+        if handle is None:
+            self._set_status(
+                "验证失败：屏幕上没有达到阈值的匹配（检查缩放 / 主题 / 是否被遮挡）",
+                "error",
+            )
+            return
+
+        rect = handle.rect
+        if rect.width > 0 and rect.height > 0:
+            self.highlighter.highlight(
+                rect.left, rect.top, rect.width, rect.height, physical=True
+            )
+
+        hit = f"命中策略 #{handle.strategy_index} (template)"
+        detail = (
+            f"匹配 {handle.matched} 个 · score {handle.score:.3f} · "
+            f"{handle.template.file} · {hit} · {elapsed}ms"
+        )
+        if target.expect is Expect.MANY or handle.matched == 1:
+            self._set_status(f"验证通过：{detail}", "ok")
+        else:
+            self._set_status(f"歧义警告：{detail}（expect: one）", "warn")
 
     def _save_yaml(self) -> None:
         """Validate the YAML tab content and write it back to disk."""
@@ -1512,16 +1561,166 @@ class ElementPickerApp:
                 return "/".join(parts[:-1])
         return "desktop/grab"
 
-    def _grab_notice(self, kind: str) -> None:
-        label = KIND_LABELS[Kind(kind)]
-        messagebox.showinfo(
-            f"{label}抓取（下一步）",
-            f"{label}元素抓取尚未接入：\n"
-            "· 图片：框选屏幕区域存模板 + 记录 DPI（随 IMG-01/03 实现）\n\n"
-            "浏览器抓取：点「抓取: 浏览器」后在页面里点击目标元素。\n"
-            "桌面抓取：点「抓取: 桌面」，3 秒倒计时后在目标软件上点击控件。",
-            parent=self.root,
+    # ------------------------------------------------------------ image grab
+
+    def _grab_image(self) -> None:
+        """Frame a screen region and store it as a template (IMG-03).
+
+        The picker hides itself, the user drags a rectangle, and the cropped
+        PNG becomes ``tpl/<name>_<scale>.png`` next to the element YAML. Scale,
+        resolution and theme are recorded so a later mismatch is diagnosable
+        (DESIGN.md §15).
+        """
+        if self.library is None:
+            return
+
+        self._set_status("图片抓取：拖拽框选区域（Esc 取消）", "idle")
+        self.root.update_idletasks()
+
+        try:
+            rect = pick_rect(self.root)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            self._set_status("图片抓取不可用", "error")
+            messagebox.showerror("图片抓取失败", str(exc), parent=self.root)
+            return
+
+        if rect is None:
+            self._set_status("图片抓取已取消（未框选区域）", "idle")
+            return
+
+        self._finish_image_grab(rect)
+
+    def _finish_image_grab(self, rect: tuple[int, int, int, int]) -> None:
+        """Crop the rectangle, then name and file it as an image target."""
+        from elementrpa.drivers.image import ImageDriver, system_scale
+
+        left, top, right, bottom = rect
+        width, height = right - left, bottom - top
+        scale = system_scale()
+
+        self._set_status(f"已框选 {width}×{height}，正在截图…", "idle")
+        self.root.update_idletasks()
+
+        try:
+            from elementrpa.drivers.desktop import Rect
+
+            with ImageDriver(".") as shotter:
+                png = shotter.png_bytes(Rect(left, top, right, bottom))
+                resolution = (shotter.screen().width, shotter.screen().height)
+        except ElementRPAError as exc:
+            messagebox.showerror("截图失败", str(exc), parent=self.root)
+            self._set_status("截图失败", "error")
+            return
+        except Exception as exc:  # noqa: BLE001 - missing backend, no display
+            messagebox.showerror("截图失败", str(exc), parent=self.root)
+            self._set_status("截图失败", "error")
+            return
+
+        group = self._suggest_image_group()
+        name = suggest_image_name(width, height)
+        existing = self._existing_image(group, name)
+
+        dialog = ImageGrabDialog(
+            self.root,
+            png=png,
+            size=(width, height),
+            scale=scale,
+            groups=self._image_groups(),
+            default_group=group,
+            default_name=name,
+            existing=existing,
         )
+        self.root.wait_window(dialog)
+        if dialog.result is None:
+            self._set_status("图片抓取已取消", "idle")
+            return
+
+        chosen_name, chosen_group, threshold, as_variant = dialog.result
+        if self.library is None:
+            return
+
+        filename = template_filename(chosen_name, scale)
+        folder = self.library.root.joinpath(*chosen_group.strip("/").split("/"))
+        template_path = folder / TEMPLATE_DIR / filename
+        try:
+            template_path.parent.mkdir(parents=True, exist_ok=True)
+            template_path.write_bytes(png)
+        except OSError as exc:
+            messagebox.showerror("模板保存失败", str(exc), parent=self.root)
+            self._set_status("模板保存失败", "error")
+            return
+
+        try:
+            if as_variant and existing is not None:
+                strategies = [
+                    item.model_dump(mode="json", exclude_none=True)
+                    for item in existing.strategies
+                ]
+                self.library.update_target(
+                    existing.id,
+                    strategies=append_variant(
+                        strategies, filename, scale=scale, threshold=threshold
+                    ),
+                )
+                self._refresh_tree()
+                self._select_ref(self.library.ref_of(existing))
+                self._set_status(
+                    f"已为 {existing.name} 追加变体：{filename}（共 "
+                    f"{len(self.library.get(existing.id).strategies[0].template_payload.templates)} 个）",
+                    "ok",
+                )
+                return
+
+            target = image_target(
+                name=chosen_name,
+                template_file=filename,
+                scale=scale,
+                rect=rect,
+                resolution=resolution,
+                threshold=threshold,
+            )
+            created = self.library.create_target(chosen_group, target)
+        except ElementRPAError as exc:
+            template_path.unlink(missing_ok=True)
+            messagebox.showerror("保存失败", str(exc), parent=self.root)
+            self._set_status("保存失败", "error")
+            return
+
+        self._refresh_tree()
+        self._select_ref(f"{chosen_group}/{created.name}")
+        self._set_status(
+            f"已入库：{created.name}（图片模板 {filename} · "
+            f"{round(scale * 100)}% · id={created.id}）",
+            "ok",
+        )
+
+    def _existing_image(self, group: str, name: str) -> Target | None:
+        """Same-named image element in ``group`` (candidate for a new variant)."""
+        if self.library is None:
+            return None
+        try:
+            target = self.library.get(f"{group.strip('/')}/{name}")
+        except ElementRPAError:
+            return None
+        return target if target.kind is Kind.IMAGE else None
+
+    def _image_groups(self) -> list[str]:
+        """Existing ``image/...`` group paths from the library."""
+        groups: set[str] = set()
+        if self.library is not None:
+            for key in self.library.names():
+                parts = key.split("/")
+                if parts[0] == "image" and len(parts) > 2:
+                    groups.add("/".join(parts[:-1]))
+        groups.add("image/grab")
+        return sorted(groups)
+
+    def _suggest_image_group(self) -> str:
+        if self.current_ref and self.current_ref.startswith("image/"):
+            parts = self.current_ref.split("/")
+            if len(parts) > 2:
+                return "/".join(parts[:-1])
+        return "image/grab"
 
     # ------------------------------------------------------- driver lifecycle
 
@@ -2119,4 +2318,152 @@ class GrabDialog(tk.Toplevel):
             selected,
             list(self._params),
         )
+        self.destroy()
+
+
+class ImageGrabDialog(tk.Toplevel):
+    """Name and file a framed screenshot as an image element (IMG-03).
+
+    Attributes:
+        result: ``(name, group, threshold, as_variant)`` or ``None`` when
+            cancelled. ``threshold`` is ``None`` unless the user typed a value;
+            ``as_variant`` is true when an element with the same name already
+            exists in the group and the user chose to extend it.
+    """
+
+    PREVIEW_W = 360
+    PREVIEW_H = 220
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        png: bytes,
+        size: tuple[int, int],
+        scale: float,
+        groups: list[str],
+        default_group: str,
+        default_name: str,
+        existing: Target | None,
+    ) -> None:
+        super().__init__(parent)
+        self.title("抓取图片 — 确认模板")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result: tuple[str, str, float | None, bool] | None = None
+        self._existing = existing
+
+        width, height = size
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+
+        preview = ttk.Frame(body)
+        preview.pack(side="left", fill="y", padx=(0, 14))
+        self._photo = self._load_preview(png, width, height)
+        canvas = tk.Canvas(
+            preview,
+            width=self.PREVIEW_W,
+            height=self.PREVIEW_H,
+            bg="#101418",
+            highlightthickness=1,
+            highlightbackground="#30363d",
+        )
+        canvas.pack()
+        canvas.create_image(
+            self.PREVIEW_W // 2, self.PREVIEW_H // 2, image=self._photo, anchor="center"
+        )
+        ttk.Label(
+            preview,
+            text=f"{width} × {height} px · 缩放 {round(scale * 100)}%",
+            font=FONT_UI,
+        ).pack(anchor="w", pady=(6, 0))
+
+        form = ttk.Frame(body)
+        form.pack(side="left", fill="both", expand=True)
+
+        ttk.Label(form, text="元素名称", font=FONT_UI).grid(row=0, column=0, sticky="w")
+        self.name_var = tk.StringVar(value=default_name)
+        ttk.Entry(form, textvariable=self.name_var, width=28).grid(
+            row=1, column=0, sticky="we", pady=(2, 8)
+        )
+
+        ttk.Label(form, text="分组（必须以 image/ 开头）", font=FONT_UI).grid(
+            row=2, column=0, sticky="w"
+        )
+        self.group_var = tk.StringVar(value=default_group)
+        ttk.Combobox(
+            form, textvariable=self.group_var, values=groups, width=26
+        ).grid(row=3, column=0, sticky="we", pady=(2, 8))
+
+        ttk.Label(form, text="匹配阈值（留空用默认 0.85）", font=FONT_UI).grid(
+            row=4, column=0, sticky="w"
+        )
+        self.threshold_var = tk.StringVar()
+        ttk.Entry(form, textvariable=self.threshold_var, width=10).grid(
+            row=5, column=0, sticky="w", pady=(2, 8)
+        )
+
+        self.variant_var = tk.BooleanVar(value=False)
+        if existing is not None:
+            count = len(existing.strategies[0].template_payload.templates)
+            self.variant_var.set(True)
+            ttk.Checkbutton(
+                form,
+                text=f"同名图片元素已存在，追加为第 {count + 1} 个变体",
+                variable=self.variant_var,
+            ).grid(row=6, column=0, sticky="w", pady=(2, 0))
+        else:
+            ttk.Label(
+                form,
+                text="入库后可用 `elementrpa img match` 校验命中",
+                font=FONT_SMALL,
+            ).grid(row=6, column=0, sticky="w", pady=(2, 0))
+
+        buttons = ttk.Frame(self, padding=(12, 0, 12, 12))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text="入库", command=self._ok).pack(
+            side="right", padx=(0, 6)
+        )
+
+        self.bind("<Escape>", lambda _event: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        self.update_idletasks()
+        self.geometry(f"+{parent.winfo_rootx() + 60}+{parent.winfo_rooty() + 60}")
+        self.grab_set()
+
+    def _load_preview(self, png: bytes, width: int, height: int) -> tk.PhotoImage:
+        """Decode the PNG and subsample it so a big crop still fits the canvas."""
+        import base64
+
+        photo = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
+        factor = max(
+            1,
+            (width + self.PREVIEW_W - 1) // self.PREVIEW_W,
+            (height + self.PREVIEW_H - 1) // self.PREVIEW_H,
+        )
+        return photo.subsample(factor) if factor > 1 else photo
+
+    def _ok(self) -> None:
+        name = self.name_var.get().strip()
+        group = self.group_var.get().strip().strip("/")
+        if not name:
+            messagebox.showerror("无法入库", "请填写元素名称", parent=self)
+            return
+        error = group_kind_error(group, Kind.IMAGE)
+        if error:
+            messagebox.showerror("无法入库", error, parent=self)
+            return
+        threshold: float | None = None
+        raw = self.threshold_var.get().strip()
+        if raw:
+            try:
+                threshold = float(raw)
+            except ValueError:
+                messagebox.showerror("无法入库", "阈值必须是数字（0~1）", parent=self)
+                return
+            if not 0.0 <= threshold <= 1.0:
+                messagebox.showerror("无法入库", "阈值必须在 0~1 之间", parent=self)
+                return
+        self.result = (name, group, threshold, bool(self.variant_var.get()))
         self.destroy()
