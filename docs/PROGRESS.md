@@ -175,7 +175,33 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-11-30）
+## 当前状态（2026-11-30 20:35 快照）
+
+**版本与质量**
+
+| 项 | 值 |
+|----|----|
+| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1） |
+| 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519），`master` 与本地同步 |
+| 测试 | **430 项**：355 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected（gui/desktop/screen） |
+| 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（`--basetemp=.cache/pt`） |
+
+**能力面**
+
+| 泳道 | 状态 |
+|------|------|
+| 三库定位 | 浏览器（CDP）✅ / 桌面（UIA）✅ / 图片（模板匹配）✅，链尾可跨库兜底 |
+| 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
+| 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
+| 浏览器扩展桥（PROD-01） | PoC **17/17**；你本机 Chrome（v0.2.0，手动加载）真机验收 **10/10**；驱动契约见 DESIGN §19（**未实现 Python 驱动**） |
+| 产品化剩余 | PROD-02 Native Messaging/双通道、PROD-03 打包（手动加载扩展 + 安装引导）、PROD-05 CI 托管 |
+
+**两处待定（阻塞 PROD-01 实现）**
+
+1. `goto` 在扩展通道下用 `open_tab`（会新开标签页）；要不要顺手加 `navigate` 原语做到"同 tab 跳转"；
+2. 扩展通道的 `assert_that(visible)` 用 `getClientRects().length > 0` 近似（与 CDP `is_visible` 有细微差异）——接受并标注，还是 v1 直接拒收。
+
+### 环境与文档（早期记录，仍有效）
 
 - **开发环境已就绪**：
   - 虚拟环境：`D:\projects\element-select\.venv`（CPython 3.13.13，uv 创建；
@@ -297,22 +323,20 @@
 
 待办与依赖以 **`docs/ROADMAP.md`** 为准，此处只列当前起手顺序：
 
-> **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期），先推进桌面 / 图片主线。
+> **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期）；P2 已全部完成；P3 进行中。
 
-1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入 ✅ → `DESK-02` desktop driver ✅ →
-   `DESK-03` 桌面抓取 ✅ / `DESK-04` 验证高亮 ✅ → 桌面线只剩 PROD-04（随 v1.0.0）。技术前提已在本机验证：
-   `pywinauto 0.6.9 + comtypes 1.5.0 + pywin32 312` 在 3.13.13 可装可导入，
-   UIA 枚举顶层窗口约 662ms。
-2. **v0.4.0**：`IMG-01` 图片定位 ✅ → `IMG-02` 图片动作 + 跨库兜底 ✅ → `IMG-03` 框选抓图 ✅
-   （图片库闭环）→ 三库策略链贯通（SAP 部分视 `SAP-00` 结论再定）
-3. **v0.5.0**：`RUN-01~05` 流程执行 / 数据驱动 / 报告
-4. **PROD-05 收尾**：托管 CI 待接平台（GitHub 镜像或 Gitee Go）；本地闸门 `scripts/ci.sh` 已可用
-5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
-
-P4 已全部完成：**UX-01** 于 2026-11-30 落地（抓取时设参数），UX-02~05 随 v0.2.1 发布。
+1. **PROD-01 收尾（当前）**：实现 `ExtensionBrowserDriver`（契约见 DESIGN §19）——
+   公共面 12 个方法、能力差异显式拒收、`RPA(browser="auto"|"cdp"|"extension")` 路由、
+   `ActionResult.transport` 报告字段；用 `test_page` 跑真实元素回归。
+   **开工前需你拍两点**：`goto` 是否加 `navigate` 原语、`visible` 是否接受近似语义。
+2. **PROD-02**：Native Messaging 替换 HTTP 轮询 + 双通道探测；同一套 integration 用例两通道各跑一遍。
+3. **PROD-03**：打包（PyInstaller onedir）+ 带上 `extension/` 目录与 `docs/EXTENSION_INSTALL.md` 引导；
+   升级不丢 `library/`。
+4. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发。
+5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3。
 
 **倒计时点选仍需人工验证一次**：DESK-03 的取点内核（`GetAsyncKeyState` + `interpret_click`）
-已由 `gui` 测试与单测覆盖，但「真人点一下能被捕获」这一环在本会话无法验证——
-`mouse_event` 与 `SendInput` 注入的点击都观测不到（`GetAsyncKeyState` 恒为 0），
-故首个元素是用控件中心坐标程序化写入的（见 `capture.note`）。
-建议你在影刀上点一次「抓取: 桌面」走完整链路，确认无误后再删掉这条备注。
+已由 `gui` 测试与单测覆盖，但「真人点一下能被捕获」这一环尚未验证；首个桌面元素是用控件中心
+坐标程序化写入的（见 `capture.note`）。建议在影刀上点一次「抓取: 桌面」走完整链路。
+
+**未覆盖的真机项**：浏览器 3 步流程（需 CDP 9222 会话）、125%/150% 缩放下的桌面高亮与图片点击。
