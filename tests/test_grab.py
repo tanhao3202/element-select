@@ -190,13 +190,12 @@ def test_grab_dialog_autochecks_unique_candidates(tk_root) -> None:
     ]
     dialog = GrabDialog(
         tk_root,
-        info={"tag": "button", "text": "登录"},
+        summary='button  "登录"',
+        source="file:///test.html   ·   Chrome 158",
         candidates=candidates,
         groups=["browser/grab"],
         default_group="browser/grab",
         default_name="登录按钮",
-        page_url="file:///test.html",
-        browser_version="158",
     )
     assert dialog._checked == [True, False], "unique candidates auto-checked"
 
@@ -245,13 +244,12 @@ def test_grab_dialog_carries_parameters_into_result(tk_root) -> None:
     candidates = [{"engine": "css", "value": "#row-8823", "matched": 1, "note": ""}]
     dialog = GrabDialog(
         tk_root,
-        info={"tag": "tr"},
+        summary='tr  ""',
+        source="file:///t.html   ·   Chrome 158",
         candidates=candidates,
         groups=["browser/grab"],
         default_group="browser/grab",
         default_name="订单行",
-        page_url="file:///t.html",
-        browser_version="158",
     )
     # 模拟 ParamSliceDialog 的结果回写候选与参数表
     dialog._candidates[0]["value"] = "#row-{{order_no}}"

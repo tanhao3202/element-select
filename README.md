@@ -20,10 +20,12 @@
   `wait` / `assert_that` / `scroll`、多标签 `switch_tab()`、嵌套 iframe `frame_path`
 - **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI 选择器**：库树浏览（显示分组中文标题）、属性与策略链编辑、页面高亮验证（2 秒自动消失）、
-  浏览器抓取（候选策略自动勾选 + 选中片段设为参数 + 元素截图入库）、搜索过滤、库体检面板、窗口/列宽记忆
+  浏览器 / 桌面抓取（候选策略自动勾选 + 选中片段设为参数 + 元素截图入库）、搜索过滤、
+  库体检面板、窗口/列宽记忆
 - **桌面 UIA 驱动**（v0.3.0）：`elementrpa desk windows / dump` 枚举窗口、导出控件树
   （`control_type / name / automation_id / rect`）；元素库里的桌面元素可 `rpa.click / input / read / count`，
-  由 `target.kind` 自动路由。实测影刀设计器 200 控件 / 1109ms，最小化窗口显式报错或 `restore=True` 还原
+  由 `target.kind` 自动路由。**桌面抓取**：3 秒倒计时点选 → Win32 定窗口 + 「rect 包含点、面积最小」
+  取控件 → 候选策略带匹配数 → 入库（`app` 记窗口标题与进程名）。实测影刀设计器 252 控件 / 1128ms
 
 ## 快速开始
 
@@ -133,14 +135,16 @@ elementSelect/
 - [x] **v0.1.0** GUI 选择器：浏览 / 编辑 / 验证高亮 / 浏览器抓取
 - [x] **v0.2.0** CLI 与库导出导入、抓取截图、`url_pattern` 守卫、断线自愈、`wait` / 集合增强 / iframe
 - [x] **v0.2.1** 选择器体验补齐（搜索 / 体检面板 / 分组标题 / 布局记忆）+ `__version__` 动态化 + CI 闸门
-- [ ] **v0.3.0** 桌面 driver（pywinauto / UIA；DESK-01 读取 ✅ / DESK-02 动作 ✅，待补桌面抓取与高亮）+ SAP scripting 开关确认
+- [ ] **v0.3.0** 桌面 driver（pywinauto / UIA；DESK-01 读取 ✅ / DESK-02 动作 ✅ / DESK-03 抓取 ✅，待补验证高亮）+ SAP scripting 开关确认
 - [ ] **v0.4.0** 图片 driver（mss + OpenCV）+ 三库策略链贯通 + SAP driver
 - [ ] **v0.5.0** 流程编排 / 数据驱动 / 运行报告
 - [ ] **v1.0.0** 路径 B 扩展桥、打包分发、CI
 
 ## 已知限制
 
-- 桌面 driver 支持 `click / input / read / count`；`wait / assert_that / query / screenshot` 仍只由浏览器实现（桌面目标调用会抛 `UnsupportedAction`）。桌面抓取（DESK-03）与验证高亮（DESK-04）待做
+- 桌面 driver 支持 `click / input / read / count`；`wait / assert_that / query / screenshot` 仍只由浏览器实现（桌面目标调用会抛 `UnsupportedAction`）。桌面验证高亮（DESK-04）待做
+- 桌面抓取只能抓**当前屏幕上可见**的控件；被遮挡的控件按屏幕坐标取不到（本来就是「所见即所点」）
+- 桌面元素暂不存截图（需要 mss 截屏裁剪，随 IMG-01 一起做），`audit` 不对桌面元素报截图缺失
 - 图片 driver 尚未实现，对应元素只能存储、不能验证与执行
 - `css` / `xpath` 策略不支持 `match`；浏览器仅实现 XPath 1.0（无 `matches()`）
 - `texts(scroll_collect=True)` 按文本去重，完全相同的行会合并

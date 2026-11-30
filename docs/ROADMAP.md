@@ -2,7 +2,7 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01 / DESK-02 ✅；PROD-05 配置就绪）
+> 最后更新：2026-11-30（v0.2.1 已发布；P4 全部完成；DESK-01/02/03 ✅；PROD-05 配置就绪）
 
 ## 0. 使用约定
 
@@ -23,7 +23,7 @@
 |------|------|------|------|
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
-| P1 三库补齐 | 10 | 2 | v0.3.0 / v0.4.0 |
+| P1 三库补齐 | 10 | 3 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
@@ -125,7 +125,7 @@ B-05 ── PROD-01 ── PROD-02
 |------|------|------|------|------|------|
 | [x] | DESK-01 | **UIA 接入**：窗口枚举、控件树 dump、句柄缓存 | B-03 | M | 对记事本/计算器可 dump 出 `control_type / name / automation_id / rect`；对一款真实业务软件（WPF 或 Win32）可枚举到目标控件；单次 dump 耗时可接受（目标 < 2s） |
 | [x] | DESK-02 | **desktop driver**：策略链 `automation_id → name → class_name` + click/input/read；`RPA` 按 kind 路由 | DESK-01 | L | 库中桌面元素可 `rpa.click(...)`；匹配数可回报；`read` 能取 Edit/Text 控件的值；窗口最小化时行为明确（报错或自动恢复，不静默失败） |
-| [ ] | DESK-03 | **桌面抓取**：倒计时后 `ElementFromPoint` 取控件 | DESK-02, CAP-01 | M | 点「抓取: 桌面」→ 3 秒后在目标软件上点选 → 生成候选策略 + 匹配数 → 入库；`capture` 记录进程名与窗口标题 |
+| [x] | DESK-03 | **桌面抓取**：3 秒倒计时 → Win32 定位窗口 → rect 包含点取控件 | DESK-02, CAP-01 | M | 点「抓取: 桌面」→ 3 秒后在目标软件上点选 → 生成候选策略 + 匹配数 → 入库；`capture` 记录进程名与窗口标题 |
 | [ ] | DESK-04 | **桌面验证高亮**：Win32 叠层画框 2 秒 | DESK-02 | S | 125% / 150% 缩放下框位置正确（多屏至少测双屏一次）；不抢焦点、鼠标穿透 |
 
 **DESK-02 验收证据（2026-11-30，已完成）**
@@ -153,6 +153,17 @@ B-05 ── PROD-01 ── PROD-02
 | 句柄缓存 | `DesktopDriver._handle_cache` + `process_id` 探活；`test_attach_dump_and_paths_are_stable` |
 | 测试 | `tests/test_desktop.py` 9 项（单元 5 跨平台 + 集成 4 Windows/`desktop` marker）；CLI `elementrpa desk windows / dump` 实测通过 |
 | 实现文档 | `DESIGN.md §11`（path 契约、性能、已知限制） |
+
+**DESK-03 验收证据（2026-11-30，已完成）**
+
+| 判据 | 证据 |
+|------|------|
+| 倒计时点选 | `picker/desk_pick.py`：置顶无边框提示窗 3→2→1，`GetAsyncKeyState` 检测左键（Esc 取消 / 60s 超时），丢弃倒计时期间缓存的点击；`test_pick_point_times_out_without_a_click`（`gui`）验证覆盖层可用且主窗还原 |
+| 不误抓覆盖层 | `window_at()` 用 Win32 `WindowFromPoint` + `GetAncestor(GA_ROOT)`；`control_at()` 用「rect 包含该点 + 面积最小 + 更深优先」（`_nodes_at`），3 项几何单测锁定 |
+| 候选 + 匹配数 | `build_candidates()`：AutomationId → id+类型 → Name → 类型+类名 → 路径；匹配数就地用当前 dump 计数；唯一命中自动勾选 |
+| 入库字段 | `picker/grab.py::desktop_target`：`kind=desktop`、`app={window_title, process_name}`、`capture` 记进程名 + 窗口标题 + pid + 控件矩形；测试断言 YAML 形状 |
+| 真机实测 | 影刀设计器还原后：`window_at` 命中同一句柄；`control_at(80,80)` → `IconStudioButton`；候选匹配数依次 **1（path）/ 5（id）/ 5（id+type）/ 41（type）** |
+| 测试 | `tests/test_desktop_grab.py` 17 项（纯逻辑 14 + `gui` 1 + 真机 `desktop` 1 + 几何边界）；全量 **114 passed / 44 skipped / 13 deselected**，`ruff` 0 |
 
 **前置风险**：UIA 对 Electron / 自绘控件（含 SAP）常常为空树。DESK-01 第一步就要拿
 **真实业务软件**试，不要只测记事本——记事本永远能过，业务软件才是判据。

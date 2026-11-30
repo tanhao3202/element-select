@@ -141,6 +141,23 @@ class WindowNotFound(ElementRPAError):
         self.selector = selector
 
 
+class NoControlAtPoint(ElementRPAError):
+    """The clicked point does not fall inside any dumped control.
+
+    Raised by the desktop grab flow when the user clicks blank space, a window
+    border, or an area the UIA tree does not expose.
+    """
+
+    def __init__(self, x: int, y: int, window_title: str) -> None:
+        super().__init__(
+            f"坐标 ({x}, {y}) 处没有可识别的控件（窗口：{window_title!r}）\n"
+            "  → 往目标控件中心再点一次；若整块区域都没有控件，说明该界面未暴露 UIA"
+        )
+        self.x = x
+        self.y = y
+        self.window_title = window_title
+
+
 class WindowMinimized(ElementRPAError):
     """The target window is minimized, so its controls cannot be acted on.
 

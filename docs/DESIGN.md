@@ -707,9 +707,10 @@ elementrpa lib list / tree / rename / move / new-group
    写入 `<分组>/shots/<id>.png`，`capture.screenshot` 指向相对路径；截图失败不阻断入库，
    `audit()` 会把它列为待补项。
 
-桌面抓取：鼠标位置 → `ElementFromPoint`（UIA）→ hover 红框 → 点选 → dump
-AutomationId / Name / ClassName / 控件路径为候选策略。图片抓取：框选屏幕区域 →
-存模板 + 记录 DPI。
+桌面抓取（DESK-03，已实现）：3 秒倒计时 → 捕获下一次左键坐标 → `WindowFromPoint`
+（Win32，Z 序）定位窗口 → 在窗口 dump 里按「rect 包含该点且面积最小」取控件 →
+生成 AutomationId / Name / 类型+类名 / 路径候选。**不使用裸 `ElementFromPoint`**，
+原因见 §12.2。图片抓取：框选屏幕区域 → 存模板 + 记录 DPI。
 
 ### 10.6 架构关系
 
@@ -902,3 +903,84 @@ attach(title="影刀", restore=True)  -> rect 52,52,1492,964；dump 65 控件 / 
 
 
 
+## 12. 桌面元素抓取（DESK-03）
+
+目标：点「抓取: 桌面」→ 3 秒倒计时 → 在目标软件上点一下 → 生成候选策略（带匹配数）→ 入库，
+`capture` 记录进程名与窗口标题。
+
+### 12.1 流程
+
+```
+[抓取: 桌面]
+   ├─ 选择器主窗口隐藏（避免自己遮住目标）
+   ├─ 顶层小窗显示倒计时 3 → 2 → 1（置顶、无边框、鼠标穿透）
+   ├─ 倒计时结束后开始监听左键（Esc 取消，60s 超时）
+   ├─ 取得屏幕坐标 (x, y)
+   ├─ window_at(x, y)      → 该点所属顶层窗口（Win32 → 句柄 → WindowInfo）
+   ├─ attach(handle) + dump() → control_at(x, y) → ControlNode
+   ├─ build_candidates(node) → 候选 + 匹配数（就地用当前 dump 计数）
+   ├─ GrabDialog 确认（名称 / 分组 / 策略勾选 / 设为参数）
+   └─ 写入 library/desktop/<group>/：kind=desktop, app={window_title, process_name}
+```
+
+### 12.2 为什么不用裸 `ElementFromPoint`
+
+实测（影刀，2026-11-30）：在 `Application_Create_Btn` 中心调用坐标反查，返回的是覆盖层
+`TaskBarView`（Custom），不是目标按钮——UIA 的 `ElementFromPoint` 会命中视觉覆盖层。
+
+因此取控件分两步，各自用更可靠的来源：
+
+1. **窗口**用 Win32：`WindowFromPoint` 按 Z 序返回**真正可见**的窗口，再 `GetAncestor(GA_ROOT)`
+   归到顶层；UIA 只在这个窗口内部枚举。
+2. **控件**用几何：在 dump 结果里筛「rect 包含该点」，**按面积升序取最小**；面积相同取
+   树更深的那个（子控件更具体）。
+
+这条规则被 `_nodes_at()` 固定下来并单测，避免以后又退回裸 `ElementFromPoint`。
+
+### 12.3 候选策略
+
+| 顺序 | 引擎 | 值 | 说明 |
+|------|------|----|------|
+| 1 | `uia_automation_id` | 字符串 | 开发者显式设置的 id，唯一性最好 |
+| 2 | `uia_automation_id` | `{automation_id, control_type}` | 同 id 多实例时消歧（实测影刀 `IconStudioButton` 一个 id 挂 5 个） |
+| 3 | `uia_name` | 字符串 | 无 id 时的次选；随语言/主题变化 |
+| 4 | `uia_control_type` | `{control_type, class_name}` | 类型 + 类名组合 |
+| 5 | `uia_path` | `Window[0]/Button[3]` | 兜底，结构与位置绑定 |
+
+- 匹配数**就地计算**：复用当前 dump 的过滤结果，不再额外遍历 UIA 树。
+- 排序：唯一命中优先 → 引擎顺序 → 匹配数升序。
+- 自动勾选规则与浏览器一致：**恰好命中 1 个才勾**，其余留给人判断。
+
+### 12.4 多条件值的通用化（§3 扩展）
+
+原契约只允许 `uia_automation_id` 用 dict 做 AND 组合。DESK-03 需要
+`{control_type, class_name}`，故**所有 `uia_*` 引擎的 value 都接受 dict**：dict 里出现的
+每个键都作为 AND 条件（键限于 `automation_id` / `class_name` / `control_type` / `name`）；
+字符串值等价于「该引擎对应的单键」。这是纯扩展，旧写法语义不变。
+
+### 12.5 入库字段
+
+```yaml
+kind: desktop
+app:
+  window_title: 影刀应用设计器 (PC自动化)   # 子串匹配，抓取时的窗口标题
+  process_name: ShadowBot.exe              # 诊断用；定位不依赖它
+capture:
+  app_version: ShadowBot.exe               # 抓取时的进程名
+  captured_at: 2026-11-30T11:20:00
+  note: GUI 抓取（桌面 pick）· 窗口「影刀应用设计器 (PC自动化)」pid 8124
+```
+
+- 桌面截图（`shots/<id>.png`）不在 DESK-03 范围：需要 mss 截屏裁剪，随 IMG-01 一起做；
+  `audit` 对桌面元素不报「截图缺失」。
+- `url_pattern` 不适用桌面，不写入。
+
+### 12.6 已知限制
+
+- **只能抓当前屏幕可见的控件**：被遮挡的控件按屏幕坐标抓不到（这本来就是"所见即所点"）。
+- **不处理同进程多窗口**：`window_title` 是子串匹配，同名多窗口时后续定位可能选错窗口；
+  需要时用 `window_re` 收紧。
+- **不做 DPI 归一**：抓取记录的是当时分辨率下的屏幕坐标；`uia_path` 与 `automation_id`
+  不受 DPI 影响，`rect` 会。
+- **抓取的是"点"**：点在两个控件的间隙时会取到最近的祖先（面积最小的包含者），
+  这通常就是用户想点的区域容器。

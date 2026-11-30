@@ -1,0 +1,220 @@
+"""Pure builders for grabbed elements (DESIGN.md §12).
+
+No Tkinter and no Win32 here on purpose: the GUI layer collects the input, these
+functions turn it into a :class:`Target`. That keeps the YAML shape unit-testable
+on every platform and in CI.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from elementrpa.core.models import (
+    BrowserContext,
+    Capture,
+    Expect,
+    Kind,
+    ParamSpec,
+    Strategy,
+    Target,
+)
+from elementrpa.drivers.desktop import ControlNode, WindowInfo
+
+_UNSAFE = re.compile(r'[\s/:*?"<>|]+')
+
+#: Chinese suffix per UIA control type, so ``Button`` ends up as ``…按钮``.
+_CONTROL_SUFFIX: dict[str, str] = {
+    "Button": "按钮",
+    "Edit": "输入框",
+    "Text": "文本",
+    "CheckBox": "复选框",
+    "RadioButton": "单选框",
+    "ComboBox": "下拉框",
+    "ListItem": "列表项",
+    "MenuItem": "菜单项",
+    "TabItem": "页签",
+    "TreeItem": "树节点",
+    "DataItem": "数据项",
+    "Hyperlink": "链接",
+    "Window": "窗口",
+    "Pane": "面板",
+}
+
+
+def slug(text: str, *, limit: int = 30) -> str:
+    """Turn arbitrary control text into a filesystem- and YAML-safe name."""
+    cleaned = _UNSAFE.sub("-", str(text).strip())[:limit].strip("-")
+    return cleaned or "新元素"
+
+
+def suggest_desktop_name(node: ControlNode) -> str:
+    """Derive a readable element name from a grabbed control.
+
+    Args:
+        node: Control returned by :meth:`DesktopDriver.control_at`.
+
+    Returns:
+        A short name such as ``新建应用按钮``; never empty.
+    """
+    base = (node.name or node.automation_id or "").strip()
+    if not base:
+        base = f"{node.control_type}-{node.index}" if node.control_type else "新元素"
+    name = slug(base)
+    suffix = _CONTROL_SUFFIX.get(node.control_type, "")
+    if suffix and not name.endswith(suffix):
+        name = (name + suffix)[:30]
+    return name
+
+
+def desktop_app(window: WindowInfo) -> dict[str, Any]:
+    """``app`` block for a grabbed desktop element.
+
+    ``window_title`` is what :meth:`DesktopDriver.for_target` matches on, so it
+    is stored verbatim (substring match). ``process_name`` is diagnostic only.
+    """
+    app: dict[str, Any] = {"window_title": window.title}
+    if window.process_name:
+        app["process_name"] = window.process_name
+    return app
+
+
+def desktop_capture(window: WindowInfo, node: ControlNode) -> Capture:
+    """Provenance recorded when a desktop element is grabbed."""
+    return Capture(
+        app_version=window.process_name or window.class_name or None,
+        captured_at=datetime.now(),
+        note=(
+            f"GUI 抓取（桌面 pick）· 窗口「{window.title}」pid {window.pid}"
+            f" · {node.control_type} @ ({node.rect.left}, {node.rect.top})"
+            if node.rect
+            else f"GUI 抓取（桌面 pick）· 窗口「{window.title}」pid {window.pid}"
+        ),
+    )
+
+
+def desktop_target(
+    *,
+    name: str,
+    expect: str,
+    strategies: list[dict[str, Any]],
+    window: WindowInfo,
+    control: ControlNode,
+    params: list[dict[str, Any]] | None = None,
+) -> Target:
+    """Assemble the ``kind: desktop`` target a grab produces.
+
+    Args:
+        name: Element name (unique within the group).
+        expect: ``"one"`` or ``"many"``.
+        strategies: Candidate strategies the user kept.
+        window: Window the control was grabbed from.
+        control: The grabbed control (used for the capture note).
+        params: Parameters registered through "设为参数…".
+
+    Returns:
+        A target ready for ``ElementLibrary.create_target``.
+    """
+    return Target(
+        id="",
+        name=name,
+        kind=Kind.DESKTOP,
+        expect=Expect(expect),
+        tags=["grab"],
+        capture=desktop_capture(window, control),
+        app=desktop_app(window),
+        params=[ParamSpec(**item) for item in (params or [])],
+        strategies=[Strategy(**item) for item in strategies],
+    )
+
+
+def browser_target(
+    *,
+    name: str,
+    expect: str,
+    strategies: list[dict[str, Any]],
+    url: str,
+    browser_version: str,
+    params: list[dict[str, Any]] | None = None,
+    url_pattern: str | None = None,
+) -> Target:
+    """Assemble the ``kind: browser`` target a grab produces.
+
+    Args:
+        name: Element name.
+        expect: ``"one"`` or ``"many"``.
+        strategies: Candidate strategies the user kept.
+        url: Page the element was grabbed on (used for ``context``).
+        browser_version: Chrome version string.
+        params: Parameters registered through "设为参数…".
+        url_pattern: Pre-computed scope pattern; derived from ``url`` when omitted.
+    """
+    pattern = url_pattern if url_pattern is not None else _url_pattern(url)
+    return Target(
+        id="",
+        name=name,
+        kind=Kind.BROWSER,
+        expect=Expect(expect),
+        tags=["grab"],
+        capture=Capture(
+            app_version=f"Chrome {browser_version}" if browser_version else None,
+            captured_at=datetime.now(),
+            note="GUI 抓取（浏览器 pick）",
+        ),
+        context=BrowserContext(url_pattern=pattern) if pattern else None,
+        params=[ParamSpec(**item) for item in (params or [])],
+        strategies=[Strategy(**item) for item in strategies],
+    )
+
+
+def _url_pattern(url: str) -> str:
+    """Reduce a URL to a scope pattern (scheme + host + path)."""
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
+    if parsed.scheme in ("http", "https"):
+        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    return url
+
+
+def interpret_click(
+    *,
+    esc: bool,
+    clicked: bool,
+    cursor: tuple[int, int],
+    ignore_rect: tuple[int, int, int, int] | None,
+    expired: bool,
+) -> tuple[str, tuple[int, int] | None]:
+    """Decide what one polling tick of the desktop grab means (DESK-03).
+
+    Kept here (no Tkinter, no Win32) so the state machine is testable on any
+    platform; :mod:`elementrpa.picker.desk_pick` only feeds it real input.
+
+    Args:
+        esc: Escape is currently down.
+        clicked: A left click happened since the previous tick.
+        cursor: Current screen position.
+        ignore_rect: ``(left, top, right, bottom)`` to ignore — our own hint
+            window, so clicking the countdown does not capture the hint.
+        expired: The overall timeout has passed.
+
+    Returns:
+        ``("click", point)`` / ``("cancel", None)`` / ``("timeout", None)`` /
+        ``("wait", None)``.
+    """
+    if esc:
+        return "cancel", None
+    if clicked:
+        x, y = cursor
+        if ignore_rect is not None:
+            left, top, right, bottom = ignore_rect
+            if left <= x <= right and top <= y <= bottom:
+                return "wait", None
+        return "click", cursor
+    if expired:
+        return "timeout", None
+    return "wait", None

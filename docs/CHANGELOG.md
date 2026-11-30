@@ -1,13 +1,14 @@
 # 变更说明
 
-## 未发布 · 2026-11-30 — 桌面链路（DESK-01 / DESK-02 完成）+ 抓取参数化（UX-01）
+## 未发布 · 2026-11-30 — 桌面链路打通（DESK-01/02/03）+ 抓取参数化（UX-01）
 
 **范围**：P1 的 `DESK-01`（窗口枚举 / 控件树 dump / 句柄缓存）+ `DESK-02`（定位 / 计数 /
-读取 / 点击 / 输入 + actions 门面按 kind 路由）+ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。
+读取 / 点击 / 输入 + actions 门面按 kind 路由）+ `DESK-03`（桌面抓取：倒计时点选 → 控件 →
+候选策略 → 入库）+ P4 的 `UX-01`（抓取对话框把选中片段设为参数）。
 版本号不变，跟随 v0.3.0 发布。
 **验证**：`test_desktop.py` 9 + `test_desktop_locate.py` 14 + `test_facade_desktop.py` 14
-+ 抓取参数化 4；全量 **99 passed / 43 skipped / 12 deselected**；`ruff` 0 告警；
-影刀设计器 200 控件 dump **1109ms**；最小化窗口 `restore=True` 后 65 控件 / **345ms**。
++ `test_desktop_grab.py` 17 + 抓取参数化 4；全量 **114 passed / 44 skipped / 13 deselected**；
+`ruff` 0 告警；影刀设计器 252 控件 dump **1128ms**；最小化窗口 `restore=True` 后 65 控件 / **345ms**。
 
 ### 1. 概览
 
@@ -27,6 +28,11 @@
 | L | 新增门面 `RPA.count(...)`（浏览器与桌面均可回报匹配数） | 新增 API | 否 |
 | M | 桌面 `click` 只支持单击；`button="right"` / `double=True` 抛 `UnsupportedAction` | 行为约定 | 否 |
 | N | 最小化窗口：`attach` 抛 `WindowMinimized`，`restore=True` 代为还原 | 行为约定 | 否 |
+| O | **桌面抓取（DESK-03）**：3 秒倒计时 → 点选 → 控件 → 候选策略 → 写入 `library/desktop/` | 新功能 | 否 |
+| P | `DesktopDriver.window_at / control_at / build_candidates`（Win32 定窗 + rect 最小面积取控件） | 新增 API | 否 |
+| Q | **所有 `uia_*` 引擎的 value 都接受 dict**（AND 组合），不再只有 `uia_automation_id` | 契约扩展 | 否 |
+| R | 新增错误 `NoControlAtPoint`；新增 `picker/grab.py`（纯函数组装 Target）与 `picker/desk_pick.py`（倒计时取点） | 新增 API | 否 |
+| S | `GrabDialog` 改收预格式化的 `summary` / `source`，浏览器与桌面共用同一个确认对话框 | 内部重构 | 否 |
 
 ### 2. 行为说明
 
@@ -44,6 +50,13 @@
   `UnsupportedAction`（不静默返回）。同一 `app` 选择器复用同一个桌面驱动与控件树缓存。
 - **最小化语义**：默认报错而不擅自还原窗口（会抢焦点、改桌面状态），需要时
   `DesktopDriver.attach(..., restore=True)`。
+- **桌面抓取不采信 `ElementFromPoint`**：实测影刀按钮中心反查返回覆盖层 `TaskBarView`。
+  改为 Win32 `WindowFromPoint` 定窗口 + 「rect 包含该点、面积最小、更深优先」取控件
+  （DESIGN.md §12.2），点空白处抛 `NoControlAtPoint`。
+- **倒计时期间不接点击**：3 秒内用于把目标窗口点到前台的那一下不被捕获；提示窗自身
+  区域的点击也被忽略；Esc 取消、60 秒超时。
+- **桌面元素不存截图**：需要 mss 截屏裁剪，随 IMG-01 一起做；`audit` 不对桌面元素报
+  「截图缺失」。
 
 ### 3. 变更文件
 
@@ -61,6 +74,10 @@
 | `src/elementrpa/core/result.py` | `ActionResult.ok` 只读属性（失败一律抛异常） |
 | `src/elementrpa/drivers/desktop.py` | 新增 `DesktopHandle`；`DesktopDriver` 加 `for_target` / `locate` / `count` / `read` / `click` / `input`、`_ready`（最小化判定）及过滤辅助 |
 | `src/elementrpa/actions/api.py` | **按 `target.kind` 路由**；新增 `RPA.count` 与 `count` 代理；`_browser_ref` 护栏；桌面驱动按窗口缓存 |
+| `src/elementrpa/picker/grab.py` | **新增**：`desktop_target` / `browser_target` / `desktop_app` / `desktop_capture` / `suggest_desktop_name` / `interpret_click`（纯函数，无 Tkinter） |
+| `src/elementrpa/picker/desk_pick.py` | **新增**：`pick_point()` 置顶倒计时窗 + `GetAsyncKeyState` 取点 |
+| `src/elementrpa/picker/app.py` | 「抓取: 桌面」接入 `_grab_desktop` / `_finish_desktop_grab`；`_persist` 统一入库；`GrabDialog(summary, source)` |
+| `tests/test_desktop_grab.py` | **新增** 17 项（几何/候选/入库/取点判定 14 + `gui` 1 + 真机 `desktop` 1，含 1 项 gui 排除） |
 | `tests/test_desktop_locate.py` | **新增** 14 项（模型 3 纯逻辑 + 定位/读取/动作 8 集成 + 最小化 3 fake） |
 | `tests/test_facade_desktop.py` | **新增** 14 项（路由 5 + 驱动缓存 2 + 护栏 4 + 库路径串 1 + 真实窗口 1） |
 | `docs/DESIGN.md` | §3 引擎表与多条件说明；§5 按 kind 分派；§11.7 定位 / 动作 / 最小化 / 门面路由 |

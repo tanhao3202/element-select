@@ -16,28 +16,18 @@ import re
 import threading
 import time
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
-from urllib.parse import urlparse
 
 from playwright.sync_api import Error as PlaywrightError
 
 from elementrpa.core.errors import ElementRPAError
-from elementrpa.core.models import (
-    BrowserContext,
-    Capture,
-    Engine,
-    Expect,
-    Kind,
-    ParamSpec,
-    Strategy,
-    Target,
-)
+from elementrpa.core.models import Engine, Expect, Kind, ParamSpec, Target
 from elementrpa.core.render import placeholders_in, slice_to_placeholder
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
 from elementrpa.library.library import ElementLibrary
+from elementrpa.picker.grab import browser_target, desktop_target, suggest_desktop_name
 from elementrpa.picker.highlight import ScreenHighlighter
 from elementrpa.picker.state import PickerState
 
@@ -181,9 +171,9 @@ class ElementPickerApp:
         ttk.Button(
             bar2, text="抓取: 图片", command=lambda: self._grab_notice("image")
         ).pack(side="right")
-        ttk.Button(
-            bar2, text="抓取: 桌面", command=lambda: self._grab_notice("desktop")
-        ).pack(side="right", padx=4)
+        ttk.Button(bar2, text="抓取: 桌面", command=self._grab_desktop).pack(
+            side="right", padx=4
+        )
         ttk.Button(bar2, text="抓取: 浏览器", command=self._grab_browser).pack(
             side="right"
         )
@@ -1226,13 +1216,12 @@ class ElementPickerApp:
 
         dialog = GrabDialog(
             self.root,
-            info=info,
+            summary=_browser_summary(info),
+            source=f"{driver.page.url[:100]}   ·   Chrome {driver.version}",
             candidates=candidates,
             groups=self._browser_groups(),
             default_group=self._suggest_group(),
             default_name=_suggest_name(info),
-            page_url=driver.page.url,
-            browser_version=driver.version,
         )
         self.root.wait_window(dialog)
         if dialog.result is None:
@@ -1268,7 +1257,7 @@ class ElementPickerApp:
         strategies: list[dict[str, Any]],
         params: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Persist a grabbed element into the library."""
+        """Persist a grabbed browser element into the library."""
         if self.library is None:
             return
 
@@ -1281,20 +1270,13 @@ class ElementPickerApp:
             except ElementRPAError:
                 pass
 
-        target = Target(
-            id="",
+        target = browser_target(
             name=name,
-            kind=Kind.BROWSER,
-            expect=Expect(expect_value),
-            tags=["grab"],
-            capture=Capture(
-                app_version=f"Chrome {version}" if version else None,
-                captured_at=datetime.now(),
-                note="GUI 抓取（浏览器 pick）",
-            ),
-            context=BrowserContext(url_pattern=_url_pattern(url)) if url else None,
-            params=[ParamSpec(**item) for item in (params or [])],
-            strategies=[Strategy(**item) for item in strategies],
+            expect=expect_value,
+            strategies=strategies,
+            url=url,
+            browser_version=version,
+            params=params,
         )
 
         # Capture the element itself before writing: the screenshot is what makes
@@ -1306,6 +1288,20 @@ class ElementPickerApp:
             except ElementRPAError:
                 shot = None
 
+        self._persist(group, target, shot, param_count=len(params or []))
+
+    def _persist(
+        self,
+        group: str,
+        target: Target,
+        shot: bytes | None = None,
+        *,
+        param_count: int = 0,
+    ) -> None:
+        """Write a target into the library and report the outcome."""
+        if self.library is None:
+            return
+
         try:
             created = self.library.create_target(group, target, screenshot=shot)
         except ElementRPAError as exc:
@@ -1316,22 +1312,130 @@ class ElementPickerApp:
         ref = f"{group.strip('/')}/{created.name}"
         self._refresh_tree()
         self._select_ref(ref)
-        shot_note = "，已存截图" if shot else "，截图失败（元素仍可用）"
-        param_note = f" · {len(params)} 个参数" if params else ""
+        shot_note = ""
+        if target.kind is Kind.BROWSER:
+            shot_note = "，已存截图" if shot else "，截图失败（元素仍可用）"
+        param_note = f" · {param_count} 个参数" if param_count else ""
         self._set_status(
             f"已入库：{created.name}（{len(created.strategies)} 条策略{param_note} · "
             f"id={created.id}{shot_note}）",
             "ok",
         )
 
+    # ---------------------------------------------------------- desktop grab
+
+    def _grab_desktop(self) -> None:
+        """Pick a control from any open window (DESK-03).
+
+        The window is identified with Win32 ``WindowFromPoint`` and the control
+        with "smallest rectangle containing the point" — UIA's
+        ``ElementFromPoint`` returns visual overlays (DESIGN.md §12.2).
+        """
+        if self.library is None:
+            return
+
+        self._set_status("桌面抓取：3 秒倒计时后在目标软件上点击控件（Esc 取消）", "idle")
+        self.root.update_idletasks()
+
+        try:
+            from elementrpa.picker.desk_pick import pick_point
+
+            point = pick_point(self.root, countdown=3)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            self._set_status("桌面抓取不可用", "error")
+            messagebox.showerror("桌面抓取失败", str(exc), parent=self.root)
+            return
+
+        if point is None:
+            self._set_status("桌面抓取已取消（未选择控件）", "idle")
+            return
+
+        self._finish_desktop_grab(*point)
+
+    def _finish_desktop_grab(self, x: int, y: int) -> None:
+        """Resolve the clicked point into a control and offer its candidates."""
+        from elementrpa.drivers.desktop import DesktopDriver
+
+        self._set_status(f"已取点 ({x}, {y})，正在识别控件…", "idle")
+        self.root.update_idletasks()
+
+        try:
+            window = DesktopDriver.window_at(x, y)
+            driver = DesktopDriver.attach(handle=window.handle)
+            try:
+                node = driver.control_at(x, y)
+                candidates = driver.build_candidates(node)
+            finally:
+                driver.close()
+        except ElementRPAError as exc:
+            messagebox.showerror("识别控件失败", str(exc), parent=self.root)
+            self._set_status("识别控件失败", "error")
+            return
+
+        if not candidates:
+            self._set_status("未生成可用候选（控件可能已变化）", "warn")
+            return
+
+        rect = node.rect
+        summary = f"[{node.control_type}] {node.label}"
+        if rect:
+            summary += f"   ({rect.width}×{rect.height} @ {rect.left},{rect.top})"
+        source = f"窗口「{window.title}」 · {window.process_name or window.class_name}"
+        source += f" · pid {window.pid}"
+        if node.path:
+            source += f"   ·   {node.path}"
+
+        dialog = GrabDialog(
+            self.root,
+            summary=summary,
+            source=source,
+            candidates=candidates,
+            groups=self._desktop_groups(),
+            default_group=self._suggest_desktop_group(),
+            default_name=suggest_desktop_name(node),
+        )
+        self.root.wait_window(dialog)
+        if dialog.result is None:
+            self._set_status("抓取已取消", "idle")
+            return
+
+        name, group, expect_value, strategies, params = dialog.result
+        target = desktop_target(
+            name=name,
+            expect=expect_value,
+            strategies=strategies,
+            window=window,
+            control=node,
+            params=params,
+        )
+        self._persist(group, target, param_count=len(params))
+
+    def _desktop_groups(self) -> list[str]:
+        """Existing ``desktop/...`` group paths from the library."""
+        groups: set[str] = set()
+        if self.library is not None:
+            for key in self.library.names():
+                parts = key.split("/")
+                if parts[0] == "desktop" and len(parts) > 2:
+                    groups.add("/".join(parts[:-1]))
+        groups.add("desktop/grab")
+        return sorted(groups)
+
+    def _suggest_desktop_group(self) -> str:
+        if self.current_ref and self.current_ref.startswith("desktop/"):
+            parts = self.current_ref.split("/")
+            if len(parts) > 2:
+                return "/".join(parts[:-1])
+        return "desktop/grab"
+
     def _grab_notice(self, kind: str) -> None:
         label = {"browser": "浏览器", "desktop": "桌面", "image": "图片"}[kind]
         messagebox.showinfo(
             f"{label}抓取（下一步）",
             f"{label}元素抓取尚未接入：\n"
-            "· 桌面：UIA ElementFromPoint 点选 → 控件属性候选\n"
-            "· 图片：框选屏幕区域存模板 + 记录 DPI\n\n"
-            "浏览器抓取已可用：点「抓取: 浏览器」后在页面里点击目标元素。",
+            "· 图片：框选屏幕区域存模板 + 记录 DPI（随 IMG-01/03 实现）\n\n"
+            "浏览器抓取：点「抓取: 浏览器」后在页面里点击目标元素。\n"
+            "桌面抓取：点「抓取: 桌面」，3 秒倒计时后在目标软件上点击控件。",
             parent=self.root,
         )
 
@@ -1533,6 +1637,16 @@ _TAG_SUFFIX = {
 }
 
 
+def _browser_summary(info: dict[str, Any]) -> str:
+    """One-line description of a grabbed page element, for the grab dialog."""
+    element_label = str(info.get("text") or info.get("ariaLabel") or "")[:40]
+    return (
+        str(info.get("tag") or "?")
+        + (f"#{info['id']}" if info.get("id") else "")
+        + f'  "{element_label}"'
+    )
+
+
 def _suggest_name(info: dict[str, Any]) -> str:
     """Derive a readable element name from the pick result."""
     tag = str(info.get("tag") or "").lower()
@@ -1549,17 +1663,6 @@ def _suggest_name(info: dict[str, Any]) -> str:
     if suffix and name and not name.endswith(suffix):
         name = f"{name}{suffix}"[:30]
     return name or "新元素"
-
-
-def _url_pattern(url: str) -> str:
-    """Reduce a URL to a scope pattern (scheme + host + path)."""
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return url
-    if parsed.scheme in ("http", "https"):
-        return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-    return url
 
 
 class ParamSliceDialog(tk.Toplevel):
@@ -1703,13 +1806,12 @@ class GrabDialog(tk.Toplevel):
         self,
         parent: tk.Misc,
         *,
-        info: dict[str, Any],
+        summary: str,
+        source: str,
         candidates: list[dict[str, Any]],
         groups: list[str],
         default_group: str,
         default_name: str,
-        page_url: str,
-        browser_version: str,
     ) -> None:
         super().__init__(parent)
         self.title("抓取元素 — 确认候选策略")
@@ -1723,12 +1825,6 @@ class GrabDialog(tk.Toplevel):
         # Auto-check every candidate that uniquely matches the page
         self._checked = [candidate["matched"] == 1 for candidate in candidates]
 
-        element_label = str(info.get("text") or info.get("ariaLabel") or "")[:40]
-        summary = (
-            str(info.get("tag") or "?")
-            + (f"#{info['id']}" if info.get("id") else "")
-            + f'  "{element_label}"'
-        )
         ttk.Label(
             self,
             text=summary,
@@ -1737,7 +1833,7 @@ class GrabDialog(tk.Toplevel):
         ).pack(anchor="w")
         ttk.Label(
             self,
-            text=f"{page_url[:100]}   ·   Chrome {browser_version}",
+            text=source,
             font=FONT_SMALL,
             foreground=GROUP_COLOR,
             padding=(12, 2, 12, 0),
@@ -1745,7 +1841,7 @@ class GrabDialog(tk.Toplevel):
 
         ttk.Label(
             self,
-            text="候选策略（点击行切换勾选；匹配数 = 当前页面命中个数，1 为唯一）",
+            text="候选策略（点击行切换勾选；匹配数 = 当前界面命中个数，1 为唯一）",
             font=FONT_UI,
             padding=(12, 10, 12, 4),
         ).pack(anchor="w")

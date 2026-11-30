@@ -30,6 +30,7 @@ from elementrpa.core.errors import (
     ActionFailed,
     DesktopUnavailable,
     LocateTimeout,
+    NoControlAtPoint,
     WindowMinimized,
     WindowNotFound,
 )
@@ -95,6 +96,7 @@ class WindowInfo:
     title: str
     class_name: str
     rect: Rect
+    process_name: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         """Serialise for ``--json`` output."""
@@ -102,6 +104,7 @@ class WindowInfo:
             "handle": self.handle,
             "handle_hex": hex(self.handle),
             "pid": self.pid,
+            "process_name": self.process_name,
             "title": self.title,
             "class_name": self.class_name,
             "rect": self.rect.as_tuple(),
@@ -169,16 +172,21 @@ def _criteria(strategy: Strategy) -> dict[str, str]:
     Returns:
         Criteria dict keyed by ``automation_id`` / ``class_name`` /
         ``control_type`` / ``name``; empty when the engine is not UIA.
+
+    Every UIA engine accepts a dict value: each recognised key becomes an AND
+    condition (DESIGN.md §12.4). A plain string is the single key the engine
+    stands for.
     """
     value = strategy.value
+    if isinstance(value, dict):
+        return {
+            str(key): str(item)
+            for key, item in value.items()
+            if str(key) in _CRITERIA_KEYS
+        }
+
     if strategy.engine is Engine.AUTOMATION_ID:
-        if isinstance(value, dict):
-            return {
-                str(key): str(item)
-                for key, item in value.items()
-                if str(key) in _CRITERIA_KEYS
-            }
-        return {"automation_id": str(value)}
+        return {"automation_id": str(value)} if value is not None else {}
 
     field = {
         Engine.UIA_NAME: "name",
@@ -188,6 +196,51 @@ def _criteria(strategy: Strategy) -> dict[str, str]:
     if field is None or value is None:
         return {}
     return {field: str(value)}
+
+
+def _nodes_at(nodes: Iterable[ControlNode], x: int, y: int) -> list[ControlNode]:
+    """Controls whose rectangle contains the point, smallest area first.
+
+    Picking the smallest containing rectangle is what makes grabbing work at
+    all: UIA's ``ElementFromPoint`` returns visual overlays (实测影刀按钮中心
+    返回覆盖层 ``TaskBarView``), while the geometry never lies. Ties are broken
+    by depth (a deeper node is more specific).
+
+    Args:
+        nodes: Dumped control tree.
+        x: Screen x coordinate.
+        y: Screen y coordinate.
+
+    Returns:
+        Matching nodes, most specific first; empty when the point is blank.
+    """
+
+    def area(node: ControlNode) -> int:
+        return node.rect.width * node.rect.height if node.rect else 2**31
+
+    return sorted(
+        (node for node in nodes if node.rect and node.rect.contains(x, y)),
+        key=lambda node: (area(node), -node.depth),
+    )
+
+
+def _process_name(pid: int) -> str:
+    """Best-effort executable name of ``pid`` (empty when unavailable)."""
+    try:
+        import win32api
+        import win32con
+        import win32process
+
+        handle = win32api.OpenProcess(
+            win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+        )
+        try:
+            path = win32process.GetModuleFileNameEx(handle, 0)
+        finally:
+            win32api.CloseHandle(handle)
+        return path.rsplit("\\", 1)[-1]
+    except Exception:  # noqa: BLE001 - 权限不足 / 进程已退出都只是缺个诊断字段
+        return ""
 
 
 def _matches(wrapper: Any, criteria: dict[str, str]) -> bool:
@@ -498,6 +551,7 @@ class DesktopDriver:
             title=element.name or "",
             class_name=element.class_name or "",
             rect=Rect(rect.left, rect.top, rect.right, rect.bottom),
+            process_name=_process_name(element.process_id),
         )
 
     # ----------------------------------------------------------------- dump
@@ -620,6 +674,133 @@ class DesktopDriver:
             raise WindowNotFound(f"window_re={pattern!r}")
 
         raise WindowNotFound("target.app 缺少 window_title / window_re")
+
+    # ------------------------------------------------------------------ grab
+
+    @classmethod
+    def window_at(cls, x: int, y: int) -> WindowInfo:
+        """Top-level window covering a screen point (DESK-03).
+
+        Uses Win32 ``WindowFromPoint`` (Z-order aware) rather than UIA's
+        ``ElementFromPoint``, which returns visual overlays instead of the
+        control you see.
+
+        Args:
+            x: Screen x coordinate.
+            y: Screen y coordinate.
+
+        Returns:
+            Info of the owning top-level window.
+
+        Raises:
+            DesktopUnavailable: Backend not usable.
+            WindowNotFound: No window under the point.
+            WindowMinimized: The window is minimized (cannot be grabbed).
+        """
+        _require_backend()
+        import win32con
+        import win32gui
+
+        hwnd = win32gui.WindowFromPoint((x, y))
+        if not hwnd:
+            raise WindowNotFound(f"point=({x}, {y})")
+        root = win32gui.GetAncestor(hwnd, win32con.GA_ROOT) or hwnd
+        return cls.attach(handle=root).info
+
+    def control_at(self, x: int, y: int) -> ControlNode:
+        """Most specific control covering a screen point (DESK-03).
+
+        Args:
+            x: Screen x coordinate.
+            y: Screen y coordinate.
+
+        Returns:
+            The node with the smallest rectangle containing the point.
+
+        Raises:
+            NoControlAtPoint: The point falls outside every dumped control.
+        """
+        self._ensure_dump()
+        hits = _nodes_at(self.nodes, x, y)
+        if not hits:
+            raise NoControlAtPoint(x, y, self.info.title)
+        return hits[0]
+
+    def build_candidates(self, node: ControlNode) -> list[dict[str, Any]]:
+        """Generate candidate strategies for a grabbed control, with counts.
+
+        Args:
+            node: Control returned by :meth:`control_at`.
+
+        Returns:
+            Candidates sorted by (uniqueness first, engine rank, match count).
+            Each entry is ``{"engine", "value", "matched", "note"}``.
+        """
+        self._ensure_dump()
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def add(engine: Engine, value: Any, note: str = "") -> None:
+            if not value:
+                return
+            try:
+                strategy = Strategy(engine=engine, value=value)
+                matched = len(self._filter(strategy))
+            except (ValueError, TypeError):
+                return
+            fingerprint = f"{engine.value}|{value!r}"
+            if fingerprint in seen:
+                return
+            seen.add(fingerprint)
+            candidates.append(
+                {
+                    "engine": engine.value,
+                    "value": value,
+                    "matched": matched,
+                    "note": note,
+                }
+            )
+
+        automation_id = node.automation_id.strip()
+        name = node.name.strip()
+        control_type = node.control_type.strip()
+        class_name = node.class_name.strip()
+
+        # 1) automation id — best uniqueness when the developer set one.
+        add(Engine.AUTOMATION_ID, automation_id, "自动化 id")
+        if automation_id and control_type:
+            add(
+                Engine.AUTOMATION_ID,
+                {"automation_id": automation_id, "control_type": control_type},
+                "id + 控件类型（消歧）",
+            )
+        # 2) name — falls back when no id; locale dependent.
+        add(Engine.UIA_NAME, name, "控件名称")
+        # 3) type + class, for id-less custom controls.
+        if control_type and class_name:
+            add(
+                Engine.CONTROL_TYPE,
+                {"control_type": control_type, "class_name": class_name},
+                "类型 + 类名（消歧）",
+            )
+        add(Engine.CONTROL_TYPE, control_type, "控件类型")
+        # 4) structural path — last resort, position bound.
+        add(Engine.UIA_PATH, node.path, "结构路径（位置绑定）")
+
+        rank = {
+            Engine.AUTOMATION_ID: 0,
+            Engine.UIA_NAME: 1,
+            Engine.CONTROL_TYPE: 2,
+            Engine.UIA_PATH: 3,
+        }
+        candidates.sort(
+            key=lambda item: (
+                item["matched"] != 1,
+                rank.get(Engine(item["engine"]), 9),
+                item["matched"],
+            )
+        )
+        return candidates
 
     def count(self, target: Target) -> int:
         """Number of controls matched by the first strategy that hits.

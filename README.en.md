@@ -25,8 +25,11 @@ drivers are on the roadmap.
 - **Object-style access** — `rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI picker** — browse (Chinese group titles), edit, verify with 2-second highlight,
   grab candidates in page, search filter, audit panel, remembered layout
-- **Desktop UIA probe** (v0.3.0 in progress) — `elementrpa desk windows / dump` lists windows
-  and dumps control trees (`control_type / name / automation_id / rect`); read-only for now
+- **Desktop UIA driver** (v0.3.0) — `elementrpa desk windows / dump` lists windows and dumps
+  control trees; library desktop elements support `rpa.click / input / read / count`, routed by
+  `target.kind`. **Desktop grabbing**: 3-second countdown, then Win32 `WindowFromPoint` plus
+  "smallest rectangle containing the point" to pick the control, candidates with match counts,
+  saved with `app.window_title` / `process_name` and a `capture` note
 
 ## Quick start
 
@@ -83,14 +86,16 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
 - [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
 - [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
-- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read ✅, DESK-02 actions ✅), SAP GUI Scripting
+- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read ✅, DESK-02 actions ✅, DESK-03 grab ✅), SAP GUI Scripting
 - [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
 - [ ] v0.5.0 Flow runner, data-driven runs, reporting
 - [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 
 ## Known limitations
 
-- Desktop driver supports `click / input / read / count`; `wait / assert_that / query / screenshot` remain browser-only and raise `UnsupportedAction` for desktop targets. Desktop grabbing (DESK-03) and highlight (DESK-04) are pending
+- Desktop driver supports `click / input / read / count`; `wait / assert_that / query / screenshot` remain browser-only and raise `UnsupportedAction` for desktop targets. Desktop highlight (DESK-04) is pending
+- Desktop grabbing only sees controls **visible on screen**; occluded controls cannot be hit by a screen point
+- Desktop elements carry no screenshot yet (needs mss cropping, bundled with IMG-01)
 - Image driver is not implemented yet
 - `css` / `xpath` do not support `match`; browsers implement XPath 1.0 only (no `matches()`)
 - `texts(scroll_collect=True)` de-duplicates by text, so identical rows collapse

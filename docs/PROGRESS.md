@@ -48,6 +48,10 @@
 | 2026-11-30 | 桌面驱动按 `app` 选择器缓存（同窗口复用、换窗口先 `close`） | 每次动作重新 attach 会重建 COM 连接与控件树 dump；实测全量 dump 200 控件需 1109ms，复用能省掉这笔开销 |
 | 2026-11-30 | 最小化窗口**默认报错**（`WindowMinimized`），不自动还原；`attach(..., restore=True)` 才还原 | 自动还原会抢焦点、改变用户桌面状态；RPA 里"窗口没在前台"应是显式决策而不是隐式副作用 |
 | 2026-11-30 | 桌面 `click` 拒绝 `button="right"` / `double=True`，抛 `UnsupportedAction` | 静默按左键会让人以为点了右键；宁可报错让人知道 UIA 侧只实现了单击 |
+| 2026-11-30 | 桌面抓取的**窗口**用 Win32 `WindowFromPoint`，**控件**用「rect 包含点、面积最小、更深优先」，两者都不用 `ElementFromPoint` | 实测反查返回覆盖层 `TaskBarView`；几何与 Z 序不会骗人。抽成 `_nodes_at()` 纯函数并单测，防止以后退回旧写法 |
+| 2026-11-30 | 抓取产物的 YAML 组装放 `picker/grab.py`（纯函数），GUI 只负责交互 | 14 项形状/几何测试可在无桌面、无 Tk 的 CI 里跑；也避免 app.py 继续膨胀 |
+| 2026-11-30 | `GrabDialog` 改收 `summary` / `source` 两个字符串，不再收 `info` + `page_url` + `browser_version` | 浏览器与桌面共用同一个确认对话框；格式化职责回到调用方，对话框只管展示与勾选 |
+| 2026-11-30 | 桌面元素**不入库截图** | 截屏裁剪需要 mss（IMG-01 的依赖）；先用 `capture.note` 记录窗口/进程/矩形，`audit` 不对桌面报缺失 |
 
 ## 里程碑
 
@@ -63,6 +67,8 @@
   - [x] **控件操作（2026-11-30，DESK-02）**：5 个 UIA 引擎 + `locate/count/read/click/input`
         + `actions` 门面按 kind 路由；`test_desktop_locate.py` 14 项 +
         `test_facade_desktop.py` 14 项；最小化窗口显式报错 / `restore=True` 还原
+  - [x] **抓取入库（2026-11-30，DESK-03）**：倒计时点选 + Win32 定窗 + rect 最小面积取控件 +
+        候选策略（含匹配数）+ `capture` 记进程名/窗口标题；`test_desktop_grab.py` 17 项
 - [ ] **M3 SAP PoC**：确认 scripting 开关 + win32com 拿到 session
 - [ ] **M4 内核实现**：统一 Locator 抽象 + 三 driver + Action 语义层
   - [x] **浏览器部分（2026-11-29 完成）**：`core`（models / errors / result）+
@@ -150,7 +156,7 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 154 项**（99 passed / 43 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
+- **测试总计 171 项**（114 passed / 44 skipped 无 CDP / 13 deselected gui），ruff 0 告警。
 - **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
   句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
 - **UX-01 已完成（2026-11-30，P4 收尾）**：抓取对话框「设为参数…」把策略值里的选中片段
@@ -160,8 +166,12 @@
   `actions/api.py` 按 `target.kind` 路由并新增 `RPA.count`；最小化窗口在 attach 阶段显式
   报错或按 `restore=True` 还原。测试：`test_desktop_locate.py` 14 项 +
   `test_facade_desktop.py` 14 项。
-  **遗留**：真实 `library/` 仍无桌面元素（等 DESK-03 抓取写入）；桌面侧暂无
-  `wait / assert_that / query / screenshot`。
+- **DESK-03 已完成（2026-11-30）**：「抓取: 桌面」→ 3 秒倒计时 → 点选 → `window_at` /
+  `control_at` / `build_candidates` → 确认对话框 → 写入 `library/desktop/`（`app` 记窗口标题 +
+  进程名，`capture` 记 pid 与控件矩形）。真机：影刀 252 控件 / 1128ms，候选匹配数
+  1（path）/ 5（id）/ 5（id+type）/ 41（type）。
+  **遗留**：真实 `library/` 仍无桌面元素（抓取要人点一下，见下方「下一步」）；桌面侧暂无
+  `wait / assert_that / query / screenshot`；桌面元素无截图。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据
@@ -188,8 +198,8 @@
 
 > **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期），先推进桌面 / 图片主线。
 
-1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入（先拿真实业务软件试，别只测记事本）→
-   `DESK-02` desktop driver → `DESK-03/04` 抓取与高亮。技术前提已在本机验证：
+1. **v0.3.0（P1 桌面）**：`DESK-01` UIA 接入 ✅ → `DESK-02` desktop driver ✅ →
+   `DESK-03` 桌面抓取 ✅ → 剩 `DESK-04` 验证高亮。技术前提已在本机验证：
    `pywinauto 0.6.9 + comtypes 1.5.0 + pywin32 312` 在 3.13.13 可装可导入，
    UIA 枚举顶层窗口约 662ms。
 2. **v0.4.0**：`IMG-01/02/03` 图片库 + 三库策略链贯通（SAP 部分视 `SAP-00` 结论再定）
@@ -198,3 +208,7 @@
 5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3
 
 P4 已全部完成：**UX-01** 于 2026-11-30 落地（抓取时设参数），UX-02~05 随 v0.2.1 发布。
+
+**桌面元素首个入库样本待补**：DESK-03 已能抓取，但 `library/` 里还没有真实桌面元素——
+抓取需要人点一下目标控件。下一步任选其一：① 你启动影刀后点「抓取: 桌面」自己抓一个；
+② 我用 `control_at` + `build_candidates` 直接写一条（不需点选，但少了倒计时链路的实测）。
