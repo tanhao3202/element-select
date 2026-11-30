@@ -109,6 +109,24 @@ python poc/browser_ext/serve.py --selftest --interactive   # 命令行里 poke �
 `--selftest` 实测：`SELFTEST PASS`，`find css #login-btn` → `count=1 rect=(344,217,68,36)`。
 安装与排障步骤见 `docs/EXTENSION_INSTALL.md`。
 
+### 真机验收（2026-11-30，用户自己的 Chrome）
+
+用户手动加载 `poc/browser_ext`（扩展 v0.2.0，ID `bcmilmflgnkdikleiomemcdgogfinlp`），
+桥在 8765 上跑一遍协议，**10/10 PASS**：
+
+```
+poll: YES（扩展在轮询）
+info 版本              0.2.0
+list_tabs            1 个标签页
+open_tab 测试页        在用户浏览器里打开 test_page.html
+ping                 elementSelect PoC test page
+find · css / text / role   count=1，三条矩形完全一致 (344,217,68,36)
+click 生效            0 → 1
+input 中文            value=验过了-2026
+```
+
+> 首次失败的原因不是安装，而是 SW 休眠（坑 4）；补 alarms 后重开浏览器即连上。
+
 ## 7. 边界（没做，别当成已完成）
 
 - 没做 Native Messaging / 注册表 / 双通道探测（PROD-02）——**传输层是唯一还没产品化的部分**；

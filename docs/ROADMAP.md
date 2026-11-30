@@ -342,6 +342,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 原语可用 | `find`（含 count/rect/tag/id）、`click`（页面计数 0→1→2）、`read_text`（「点击次数: 2」） |
 | 语义与库一致 | `match` 读 `Strategy.match`；`text` 取最深命中；歧义（6 个命中）拒绝而不猜；未命中报 `count=0` |
 | 传输 | 零依赖 HTTP 桥（`/poll` `/result` `/page/*`），token 保护 + 路径穿越防护，8 项契约测试 |
+| 真机（用户 Chrome） | 手动加载 v0.2.0 后跑协议 **10/10 PASS**：`info` 报版本、`open_tab` 开页、`ping` 就绪、css/text/role 三策略同矩形、`click` 计数 0→1、`input` 中文写入 |
 | 关键限制 | **品牌版 Chrome 禁止 `--load-extension`**（M137+）→ 交付形态受限于手动加载/商店/企业策略；PoC 用 Playwright Chromium 验证 |
 | 原语覆盖 | `find / click / read_text / input / scroll / wait_for / list_tabs / eval` **八项全通**；iframe / 虚拟滚动未做 |
 | 分发方式 | **手动加载**（`chrome://extensions` → 加载已解压扩展）：不需账号/域控，代价是一次性手工步骤 + 升级点一次「重新加载」 |
