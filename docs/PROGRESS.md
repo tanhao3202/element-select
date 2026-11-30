@@ -252,7 +252,9 @@
   2026-11-30 发布）**，并补打遗漏的 `v0.2.1`（发布提交 `b1261ac`）。发布动作按 ROADMAP §10：
   全量测试 → ruff → PROGRESS/CHANGELOG → tag → push（含 tag）；已推送至
   `https://gitee.com/tanhao3202/element-select.git`（含 Gitee 初始 README 的合并，
-  全程未强制推送）。`.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
+  全程未强制推送）。**远端已切到 SSH**：`git@gitee.com:tanhao3202/element-select.git`
+  （ed25519，指纹 `SHA256:XMxi0xU8xqDV9QwU3X8lNnPmc3Dwif+RFeqFa5bn68w`，`~/.ssh/config`
+  固定 IdentityFile + IdentitiesOnly）。`.venv/`、缓存、Chrome 调试 profile、临时截图不入库。
 
 ## 下一步
 
