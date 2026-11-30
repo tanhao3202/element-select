@@ -714,4 +714,73 @@ AutomationId / Name / ClassName / 控件路径为候选策略。图片抓取：�
 - 写入：临时文件 + `os.replace()` 原子替换；任何 `OSError` 只返回 `False`，不抛到 GUI。
 - 生命周期：启动时读取 → `after_idle` 应用（此时窗口已 realized）→ 关闭时采集并写盘。
 
+## 11. 桌面驱动实现（UIA，DESK-01）
+
+**范围**：只读探索——窗口枚举、控件树 dump、句柄缓存。定位与动作（click / input /
+read）属 DESK-02，本节不含。
+
+### 11.1 模块与 API
+
+`src/elementrpa/drivers/desktop.py`
+
+| 对象 | 职责 |
+|------|------|
+| `DesktopDriver.windows(min_width, min_height)` | 枚举可见顶层窗口 → `WindowInfo[]` |
+| `DesktopDriver.attach(title/pid/handle, exact=False)` | 绑定一个窗口；句柄命中则复用缓存 |
+| `DesktopDriver.dump(max_depth, limit)` | 深度优先遍历 → `(ControlNode[], 耗时秒)` |
+| `DesktopDriver.wrapper_of(path)` | 按 path 取回 pywinauto wrapper（DESK-02 用） |
+| `Rect` / `WindowInfo` / `ControlNode` | 不可变数据类，`as_dict()` 供 JSON 输出 |
+| `format_tree(nodes)` | CLI 缩进渲染 |
+
+```bash
+elementrpa desk windows [--json] [--min-size N]
+elementrpa desk dump (-w TITLE | --pid N | --handle 0x...) \
+    [--max-depth N] [--limit N] [--json]
+```
+
+`pywinauto` 惰性导入（`_require_backend()`），非 Windows 或依赖缺失时抛
+`DesktopUnavailable` 并给出修复命令，保证 `import elementrpa` 在 Linux/macOS 始终可用。
+
+### 11.2 path 格式与稳定性
+
+`Type[index]` 逐层拼接（`Window[0]/Button[3]/Text[0]`）；`index` 是**同 control_type
+兄弟中的序号**，不是全部兄弟序号。同一窗口、同一 UI 状态下重复 dump 得到相同 path，
+由 `test_attach_dump_and_paths_are_stable` 固定该契约。
+
+与 §3 的 `uia_path`（`pane>tab>button#3`）语义等价，仅分隔符不同；DESK-02 实现策略时
+负责两种写法互转，不要求用户改写已有库。
+
+### 11.3 句柄缓存
+
+类级 `_handle_cache: dict[handle, wrapper]`。`attach()` 先探活（读一次 `process_id`），
+存活则复用、失效则剔除重连；进程内反复 attach 同一窗口不重复建立 COM 连接。
+
+### 11.4 性能实测（2026-11-30）
+
+| 对象 | 控件数 | 深度 | 耗时 |
+|------|--------|------|------|
+| 影刀应用设计器（WPF，真实业务软件） | 200 | 5 | **1109ms** |
+| 影刀首页（WPF） | 62 | 5 | 189ms |
+
+门禁 < 2s 满足；`--max-depth` / `--limit` 可进一步压缩。
+
+### 11.5 已知限制
+
+- **`ElementFromPoint` 不可独信**：实测在按钮中心反查返回覆盖层（影刀 `TaskBarView`）。
+  DESK-03 抓取必须二次判定——取「rect 包含该点且面积最小」者。
+- **AutomationId 可能被复用**：影刀 `myAppsView` 同属 `MyApps2View` 与 `DevelopedAppView`，
+  策略需支持 `automation_id + class_name` 组合（DESK-02 扩模型）。
+- **窗口坐标会漂移**：`set_focus` 后位置可能变化，rect 不可跨会话缓存。
+- **跨权限窗口**：UIPI 下读不到管理员进程的控件树（PROD-04 处理）。
+- **非 Windows**：抛 `DesktopUnavailable`；CI 的 Linux 矩阵按 `desktop` marker 排除。
+
+### 11.6 验收证据（DESK-01）
+
+- 影刀应用设计器：`desk dump` 得 200 控件 / 1109ms，含 `automation_id`
+  （`IconStudioButton` / `CenterScrollViewer` / `RightPanel_Show_Btn`）、
+  `control_type`、`name`、`rect`。
+- 测试 9 项全绿：单元 5 项（跨平台：Rect 几何、WindowInfo 序列化、label 优先级、
+  树渲染、非 Windows 报错）+ 集成 4 项（Windows / `desktop` marker：窗口枚举、
+  dump 与 path 稳定、limit 截断、未知窗口报错）。
+
 

@@ -23,7 +23,7 @@
 |------|------|------|------|
 | 基线 v0.1.0 | 9 | 9 | v0.1.0（已发布） |
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
-| P1 三库补齐 | 10 | 0 | v0.3.0 / v0.4.0 |
+| P1 三库补齐 | 10 | 1 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 0 | v0.5.0 |
 | P3 产品化 | 5 | 0（PROD-05 配置就绪） | v1.0.0 |
 | P4 体验项 | 5 | 4 | 随版本插队（UX-02~05 已完成） |
@@ -123,13 +123,24 @@ B-05 ── PROD-01 ── PROD-02
 
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
-| [ ] | DESK-01 | **UIA 接入**：窗口枚举、控件树 dump、句柄缓存 | B-03 | M | 对记事本/计算器可 dump 出 `control_type / name / automation_id / rect`；对一款真实业务软件（WPF 或 Win32）可枚举到目标控件；单次 dump 耗时可接受（目标 < 2s） |
+| [x] | DESK-01 | **UIA 接入**：窗口枚举、控件树 dump、句柄缓存 | B-03 | M | 对记事本/计算器可 dump 出 `control_type / name / automation_id / rect`；对一款真实业务软件（WPF 或 Win32）可枚举到目标控件；单次 dump 耗时可接受（目标 < 2s） |
 | [ ] | DESK-02 | **desktop driver**：策略链 `automation_id → name → class_name` + click/input/read | DESK-01 | L | 库中桌面元素可 `rpa.click(...)`；匹配数可回报；`read` 能取 Edit/Text 控件的值；窗口最小化时行为明确（报错或自动恢复，不静默失败） |
 | [ ] | DESK-03 | **桌面抓取**：倒计时后 `ElementFromPoint` 取控件 | DESK-02, CAP-01 | M | 点「抓取: 桌面」→ 3 秒后在目标软件上点选 → 生成候选策略 + 匹配数 → 入库；`capture` 记录进程名与窗口标题 |
 | [ ] | DESK-04 | **桌面验证高亮**：Win32 叠层画框 2 秒 | DESK-02 | S | 125% / 150% 缩放下框位置正确（多屏至少测双屏一次）；不抢焦点、鼠标穿透 |
 
+**DESK-01 验收证据（2026-11-30）**
+
+| 判据 | 证据 |
+|------|------|
+| 真实业务软件可枚举 | **影刀 RPA 应用设计器**（`HwndWrapper[ShadowBot.Shell;…]`，WPF 非 Electron）：**200 控件 / 深度 5 / 1109ms**；影刀首页 62 控件 / 189ms |
+| 字段齐全 | `control_type` / `name` / `automation_id` / `rect` 均可用，例：`Button#IconStudioButton`、`Pane#CenterScrollViewer`、`Button#RightPanel_Show_Btn` |
+| 句柄缓存 | `DesktopDriver._handle_cache` + `process_id` 探活；`test_attach_dump_and_paths_are_stable` |
+| 测试 | `tests/test_desktop.py` 9 项（单元 5 跨平台 + 集成 4 Windows/`desktop` marker）；CLI `elementrpa desk windows / dump` 实测通过 |
+| 实现文档 | `DESIGN.md §11`（path 契约、性能、已知限制） |
+
 **前置风险**：UIA 对 Electron / 自绘控件（含 SAP）常常为空树。DESK-01 第一步就要拿
 **真实业务软件**试，不要只测记事本——记事本永远能过，业务软件才是判据。
+（2026-11-30 实测补充：影刀是 WPF，未出现空树；其设计器含 199 个原生控件、WebView 迹象为 0。）
 
 ### 5.2 SAP（与桌面并行，受外部开关阻塞）
 

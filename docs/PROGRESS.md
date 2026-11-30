@@ -37,6 +37,10 @@
 | 2026-11-30 | **发布 v0.2.1**（UX-02~05 + 版本号/CI 收尾），不再把未发布增量攒到 v0.3.0 | master 已含 4 项新功能，继续挂 0.2.0 会让同一版本号对应两种代码状态，CHANGELOG 与 tag 的边界无法界定 |
 | 2026-11-30 | `__version__` 改为 `importlib.metadata.version("element-select-rpa")`，未安装时兜底 `0.0.0+unknown` | 硬编码 `0.1.0` 与 `pyproject` 的 0.2.0 早已脱节；靠人工同步版本号必然漏改，不是偶然 |
 | 2026-11-30 | CI 采用**标准 GitHub Actions 配置 + 本地闸门脚本**双轨，暂不接 Gitee Go | Gitee 个人仓库不提供托管 CI（Gitee Go 属企业版）；workflow 可移植，`scripts/ci.sh` 与 CI 共用同一套命令，杜绝"本地绿、CI 红" |
+| 2026-11-30 | **DESK-01 按「只读先行」落地**：先做窗口枚举 + 控件树 dump，不做点击/输入 | 先用真实业务软件验证 UIA 可行性（影刀 WPF：200 控件 / 1109ms 通过），再定定位模型，避免返工 |
+| 2026-11-30 | 桌面 dump 的 path 用 `Type[index]`（同 control_type 兄弟内计数），不复用 §3 的 `pane>button#3` 写法 | 实现简单、稳定可复现；DESK-02 做策略时在两种写法间映射，不强迫用户改写已有库 |
+| 2026-11-30 | `pywinauto` 用 `sys_platform == 'win32'` 环境标记并惰性导入 | Linux CI 与 macOS 开发者可正常 `import elementrpa`；缺依赖时错误信息自带修复命令 |
+| 2026-11-30 | 抓取（DESK-03）不用裸 `ElementFromPoint`，改为「rect 包含该点 + 面积最小」二次判定 | 实测影刀按钮中心反查返回覆盖层 `TaskBarView`，直接采信会抓到透明层而非目标按钮 |
 
 ## 里程碑
 
@@ -46,6 +50,10 @@
   - [x] PoC 代码：`poc/browser_poc/`（start_chrome_debug.bat / verify_attach.py / test_page.html）
   - [x] 运行验证通过，验收记录见 `poc/browser_poc/RESULT.md`
 - [ ] **M2 桌面元素库 PoC**：pywinauto 读真实业务软件（WPF/Win32）控件并操作
+  - [x] **UIA 读取（2026-11-30，DESK-01）**：窗口枚举 + 控件树 dump + 句柄缓存；
+        影刀设计器 200 控件 / 1109ms；`tests/test_desktop.py` 9 项；
+        副产物：确认影刀为 WPF（无 WebView），`ElementFromPoint` 会被覆盖层欺骗
+  - [ ] 控件操作（click / input / read，DESK-02）
 - [ ] **M3 SAP PoC**：确认 scripting 开关 + win32com 拿到 session
 - [ ] **M4 内核实现**：统一 Locator 抽象 + 三 driver + Action 语义层
   - [x] **浏览器部分（2026-11-29 完成）**：`core`（models / errors / result）+
@@ -131,7 +139,10 @@
   - 对象访问：`lib.browser.poc.login.用户名输入框`（Target）/
     `rpa.elements.browser.poc.login.用户名输入框.click()`（ElementProxy，含
     `input/read/query/bind`）；名称含 `-` 用 `group["名称"]`
-- **测试总计 113 项全绿**（单元 + 真实 Chrome 集成 + GUI 闭环），ruff 0 告警。
+- **测试总计 122 项**（75 passed / 35 skipped 无 CDP / 12 deselected gui），ruff 0 告警。
+- **DESK-01 已完成（2026-11-30）**：`drivers/desktop.py`（窗口枚举 / 控件树 dump /
+  句柄缓存）+ CLI `elementrpa desk windows|dump`；影刀设计器实测 200 控件 / 1109ms。
+  **只读，不含点击/输入**（属 DESK-02）。
 - **v0.2.1 已发布（2026-11-30）**：选择器体验补齐（UX-02~05）+ 版本号 / CI 收尾。要点：
   搜索过滤、库操作菜单 + 体检页签、分组中文标题、界面状态记忆；新增 `picker/state.py`、
   `.github/workflows/ci.yml`、`scripts/ci.sh`、`.python-version`；`__version__` 改为从包元数据

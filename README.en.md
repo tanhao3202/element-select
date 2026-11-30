@@ -25,6 +25,8 @@ drivers are on the roadmap.
 - **Object-style access** — `rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI picker** — browse (Chinese group titles), edit, verify with 2-second highlight,
   grab candidates in page, search filter, audit panel, remembered layout
+- **Desktop UIA probe** (v0.3.0 in progress) — `elementrpa desk windows / dump` lists windows
+  and dumps control trees (`control_type / name / automation_id / rect`); read-only for now
 
 ## Quick start
 
@@ -39,6 +41,8 @@ uv run python examples/params_quickstart.py    # parameterised locator demo
 uv run elementrpa-picker --project .           # open the element picker
 uv run elementrpa lib audit                    # library health check
 uv run elementrpa lib export browser/poc/orders -o orders.zip
+uv run elementrpa desk windows                 # list visible windows (Windows only)
+uv run elementrpa desk dump -w 影刀 -d 2       # dump control tree (read-only)
 ```
 
 ## Example
@@ -79,14 +83,15 @@ Chinese documentation lives in [`docs/`](docs/):
 - [x] v0.1.0 GUI picker: browse / edit / verified highlight / browser grabbing
 - [x] v0.2.0 CLI + portable library export/import + grab screenshots + URL guard + reconnect + wait/assert
 - [x] v0.2.1 Picker UX (search / audit panel / group titles / layout memory) + dynamic `__version__` + CI
-- [ ] v0.3.0 Desktop driver (pywinauto / UIA), SAP GUI Scripting
+- [ ] v0.3.0 Desktop driver (pywinauto / UIA; DESK-01 read-only ✅), SAP GUI Scripting
 - [ ] v0.4.0 Image driver (mss + OpenCV template matching), three-library strategy chain
 - [ ] v0.5.0 Flow runner, data-driven runs, reporting
 - [ ] v1.0.0 Chrome-extension bridge (path B), packaging, CI
 
 ## Known limitations
 
-- Desktop / image drivers are not implemented yet
+- Desktop driver is **read-only** for now (DESK-01); locating and acting on controls is DESK-02
+- Image driver is not implemented yet
 - `css` / `xpath` do not support `match`; browsers implement XPath 1.0 only (no `matches()`)
 - `texts(scroll_collect=True)` de-duplicates by text, so identical rows collapse
 - Rewriting the strategy chain may drop YAML comments attached to that block (ruamel limitation)

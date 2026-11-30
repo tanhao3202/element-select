@@ -102,3 +102,22 @@ class ActionFailed(ElementRPAError):
 
 class EnvironmentMismatch(ElementRPAError):
     """Capture environment (DPI / theme / app version) no longer matches."""
+
+
+class DesktopUnavailable(ElementRPAError):
+    """The desktop (UIA) backend cannot be used on this machine.
+
+    Raised when not running on Windows, or when the optional ``pywinauto``
+    dependency is missing. The message always carries the fix.
+    """
+
+
+class WindowNotFound(ElementRPAError):
+    """No top-level window matched the given selector (title / pid / handle)."""
+
+    def __init__(self, selector: str) -> None:
+        super().__init__(
+            f"no window matched {selector}\n"
+            "  → run `elementrpa desk windows` to list visible windows"
+        )
+        self.selector = selector

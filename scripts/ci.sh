@@ -23,8 +23,8 @@ else
   uvx "ruff@${RUFF_VERSION}" check src tests
 fi
 
-echo "==> 3/3 pytest (排除 gui；无 CDP 时 integration 自动 skip)"
+echo "==> 3/3 pytest (排除 gui / desktop；无 CDP 时 integration 自动 skip)"
 mkdir -p reports
-uv run --frozen pytest -q -m "not gui" --junitxml=reports/junit-local.xml
+uv run --frozen pytest -q -m "not gui and not desktop" --junitxml=reports/junit-local.xml
 
 echo "==> CI 闸门全部通过"

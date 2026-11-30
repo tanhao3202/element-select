@@ -32,7 +32,13 @@ lib_app = typer.Typer(
     no_args_is_help=True,
     help="元素库管理（list / tree / audit / export / import / rename-group）",
 )
+desk_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="桌面（UIA）：窗口枚举与控件树 dump",
+)
 app.add_typer(lib_app, name="lib")
+app.add_typer(desk_app, name="desk")
 
 
 @dataclass
@@ -258,6 +264,106 @@ def rename_group(
         return
     typer.secho(f"已重命名：{old} -> {new}", fg=typer.colors.GREEN)
     typer.echo(f"  目录：{path}")
+
+
+# --------------------------------------------------------------------- desk
+
+
+@desk_app.command("windows")
+def desk_windows(
+    as_json: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+    min_size: Annotated[
+        int, typer.Option("--min-size", help="跳过宽或高小于该像素值的窗口（滤掉浮层）")
+    ] = 0,
+) -> None:
+    """列出当前可见的顶层窗口（handle / pid / class / 标题）。"""
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    try:
+        windows = DesktopDriver.windows(min_width=min_size, min_height=min_size)
+    except ElementRPAError as exc:
+        _fail(exc)
+        return
+
+    if as_json:
+        payload = [w.as_dict() for w in windows]
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    typer.echo(f"{'HWND':<10} {'PID':<7} {'CLASS':<32} 标题")
+    for win in windows:
+        typer.echo(
+            f"{hex(win.handle):<10} {win.pid:<7} {win.class_name[:32]:<32} "
+            f"{win.title[:48]}"
+        )
+    typer.echo(f"共 {len(windows)} 个窗口")
+
+
+@desk_app.command("dump")
+def desk_dump(
+    window: Annotated[
+        str | None,
+        typer.Option("--window", "-w", help="窗口标题（子串匹配，不区分大小写）"),
+    ] = None,
+    pid: Annotated[
+        int | None, typer.Option("--pid", help="按进程 id 选择窗口")
+    ] = None,
+    handle: Annotated[
+        str | None, typer.Option("--handle", help="按窗口句柄（支持 0x 前缀）")
+    ] = None,
+    max_depth: Annotated[
+        int | None, typer.Option("--max-depth", "-d", help="最大深度（默认全量）")
+    ] = None,
+    limit: Annotated[
+        int | None, typer.Option("--limit", help="最多输出多少个控件")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """dump 指定窗口的 UIA 控件树（只读，不点击、不修改界面）。
+
+    示例：`elementrpa desk dump -w 影刀 --max-depth 3`
+    """
+    from elementrpa.drivers.desktop import DesktopDriver, format_tree
+
+    handle_int: int | None = None
+    if handle:
+        try:
+            handle_int = int(handle, 0)
+        except ValueError:
+            typer.secho(
+                f"错误：--handle 不是合法整数：{handle!r}", fg=typer.colors.RED, err=True
+            )
+            raise typer.Exit(code=2) from None
+
+    if window is None and pid is None and handle_int is None:
+        typer.secho(
+            "错误：需要 --window / --pid / --handle 之一", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(code=2)
+
+    try:
+        with DesktopDriver.attach(title=window, pid=pid, handle=handle_int) as drv:
+            nodes, elapsed = drv.dump(max_depth=max_depth, limit=limit)
+            if as_json:
+                payload = {
+                    "window": drv.info.as_dict(),
+                    "elapsed_ms": round(elapsed * 1000, 1),
+                    "controls": [node.as_dict() for node in nodes],
+                }
+                typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+                return
+
+            typer.echo(
+                f"窗口：{drv.info.title!r}  hwnd={hex(drv.info.handle)}  pid={drv.info.pid}"
+            )
+            typer.echo(
+                f"class={drv.info.class_name}  rect={drv.info.rect.as_tuple()}"
+            )
+            for line in format_tree(nodes):
+                typer.echo(line)
+            typer.echo(f"共 {len(nodes)} 个控件，耗时 {elapsed * 1000:.0f}ms")
+    except ElementRPAError as exc:
+        _fail(exc)
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

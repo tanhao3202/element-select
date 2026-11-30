@@ -1,5 +1,44 @@
 # 变更说明
 
+## 未发布 · 2026-11-30 — 桌面驱动 UIA 接入（DESK-01）
+
+**范围**：路线图 P1 的 `DESK-01`——窗口枚举、控件树 dump、句柄缓存。**只读探索**，
+不含点击/输入（属于 DESK-02）。版本号不变，跟随 v0.3.0 发布。
+**验证**：`tests/test_desktop.py` 9 项全绿（单元 5 + 集成 4），全量 75 passed / 35 skipped；
+`ruff` 0 告警；影刀设计器 200 控件 dump 耗时 **1109ms**（门禁 < 2s）。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|------|
+| A | 新增桌面 driver：`DesktopDriver.windows / attach / dump / wrapper_of` | 新功能 | 否 |
+| B | 新增 CLI `elementrpa desk windows` 与 `desk dump`（均支持 `--json`） | 新功能 | 否 |
+| C | 新增依赖 `pywinauto>=0.6.9`，仅 Windows（`sys_platform` 标记） | 依赖 | 否 |
+| D | 新增错误 `DesktopUnavailable` / `WindowNotFound` | 新增 API | 否 |
+| E | 新增 pytest marker `desktop`，CI 排除（需要真实业务窗口） | 工程化 | 否 |
+
+### 2. 行为说明
+
+- **惰性导入**：非 Windows 或缺少 `pywinauto` 时抛 `DesktopUnavailable` 并附安装命令，
+  `import elementrpa` 在 Linux/macOS 上不受影响。
+- **path 格式**：`Window[0]/Button[3]`，`index` 是同 `control_type` 兄弟内序号；
+  同一窗口同一状态重复 dump 路径稳定（有测试固定该契约）。
+- **句柄缓存**：按 window handle 复用 COM 连接，探活（读 `process_id`）失败自动重连。
+- **CI 隔离**：Linux 与 Windows runner 均排除 `desktop` marker——用例依赖真实业务窗口。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `src/elementrpa/drivers/desktop.py` | **新增**：`Rect` / `WindowInfo` / `ControlNode` / `DesktopDriver` / `format_tree` |
+| `src/elementrpa/core/errors.py` | 新增 `DesktopUnavailable` / `WindowNotFound` |
+| `src/elementrpa/cli.py` | 新增 `desk` 子命令组（`windows` / `dump`） |
+| `src/elementrpa/drivers/__init__.py` | 导出桌面类型 |
+| `tests/test_desktop.py` | **新增** 9 项（单元 5 + 集成 4） |
+| `pyproject.toml` / `uv.lock` | 新增 `pywinauto` 依赖与 `desktop` marker |
+| `docs/DESIGN.md` | 新增 §11（path 契约、性能、已知限制） |
+| `.github/workflows/ci.yml` / `scripts/ci.sh` | 测试命令排除 `desktop` marker |
+
 ## v0.2.1 · 2026-11-30 — 选择器体验补齐 + 工程化收尾
 
 **范围**：路线图 P4 的 4 项体验优化（UX-02 / UX-03 / UX-04 / UX-05）+ 三项工程化收尾
