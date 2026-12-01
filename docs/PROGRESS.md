@@ -131,6 +131,9 @@
 | 2026-12-01 | 拾取超时预算 = 页面计时器 + 5s slack | 两边同时到点会先报"桥超时"，误导排障；让页面先决定 cancelled |
 | 2026-12-01 | 扩展高亮用**页内绿框**，不复刻 Playwright outline | 视觉等价（2 秒自消失），且不依赖 CDP API |
 | 2026-12-01 | picker 抓取在**工作线程另建同通道驱动** | Playwright 同步对象绑定创建线程，不能跨线程复用；两条通道保持同一形态最简单 |
+| 2026-12-01 | `/page/*` 响应加 `Cache-Control: no-store` | 实测踩坑：给测试页加了自动化钩子，Chrome 仍返回缓存旧版，导致「钩子没触发」被误判成钩子坏了，白查半小时 |
+| 2026-12-01 | 真机验证用测试页的 `?autoclick=` 钩子，而不是 `eval` 合成点击 | 测试页 CSP 禁 `unsafe-eval`；且 `el.click()` 的 clientX/Y 为 0，pick 的 `elementFromPoint` 取不到元素，必须派发带坐标的 `MouseEvent` |
+| 2026-12-01 | 扩展版本号必须随 `content.js` 改动同步升（0.4.0→0.5.0） | `extension_status.in_sync` 只比 `version`；这次改了脚本没升版本，部署目录与源"看起来一致"，验证跑到一半才发现浏览器里还是旧原语。已登记为技术债（加文件指纹） |
 
 
 ## 里程碑
@@ -218,7 +221,7 @@
 | 三库定位 | 浏览器（CDP）✅ / 桌面（UIA）✅ / 图片（模板匹配）✅，链尾可跨库兜底 |
 | 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
-| 扩展抓取/高亮（PROD-06） | **T1~T4/T6 已实现**（2026-12-01）：页内 overlay 拾取 + 高亮 + 候选共享推导 + picker 自动回退扩展通道；真机用例 3 条通过。**待人机验证**：在日常 Chrome 里实际点一次 |
+| 扩展抓取/高亮（PROD-06） | **T1~T4/T6/T7 全部完成**（2026-12-01 23:40 真机 **10/10**）：页内 overlay 拾取 + 高亮 + 候选共享推导 + picker 自动回退扩展通道；日常 Chrome（无 9222）实测「抓取→候选」全链路通过。**剩余**：GrabDialog 里「保存到库」那一下（Tk 模态，建议人工抓一次） |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
 | 打包（PROD-03） | **已发布（v0.7.0）**：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器**。升级演练暴露并修掉「残留 dist-info 让 `--version` 读旧版」的缺陷（改用定名 `_version.txt`，DESIGN §21.4） |

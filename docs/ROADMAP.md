@@ -381,7 +381,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [x] T4 | **驱动接通** | T3 | S | `ExtensionBrowserDriver.pick_element()` / `highlight(rect)` 落地，并从 `UNSUPPORTED_HINTS` 移除这两条；门面 `RPA` 无需改动 |
 | [~] T5 | **候选策略生成**（**改为 Python 共享**：`core/candidates.py`，两条通道共用推导；JS 版取消） | T1 | M | 把 `content.js` 的 `byEngine` 反向推导成"候选生成"：role / text / label / placeholder / test_id / css / xpath；每条候选**就地算 count**；按 `ENGINE_RANK` 排序；与 CDP 通道的前 3 条候选一致（对比用例） |
 | [x] T6 | **picker 按通道选驱动** | T4 | S | `_get_driver()` 不再硬编码 `BrowserDriver`：CDP 可用走 CDP，否则走扩展；验证/抓取按驱动的 `transport` 分支；状态栏仍报 匹配数 / 引擎 / 耗时 |
-| [~] T7 | **真机回归 + 文档**（已补 3 条真机用例与文档；**尚未**在真人日常 Chrome 里点一次） | T4,T5,T6 | S | `extension` marker 新用例：日常 Chrome 抓取 → 入库 → 立刻 click 闭环；更新 DESIGN §19.3 矩阵（pick/highlight 由 ❌ 改 ✅）、CHANGELOG 未发布章节、勾选本表 |
+| [x] T7 | **真机回归 + 文档**（2026-12-01 真机 **10/10**，含一次完整「抓取→候选」） | T4,T5,T6 | S | `extension` marker 新用例：日常 Chrome 抓取 → 入库 → 立刻 click 闭环；更新 DESIGN §19.3 矩阵（pick/highlight 由 ❌ 改 ✅）、CHANGELOG 未发布章节、勾选本表 |
 
 **整体验收（Definition of Done）**
 
@@ -412,6 +412,32 @@ tests/test_extension_driver.py         假扩展：两条新原语的协议层�
 tests/test_extension_integration.py    真机：抓取 → 入库 → 执行 闭环
 docs/{DESIGN,CHANGELOG,ROADMAP}.md     契约与勾选
 ```
+
+
+**PROD-06 真机验收证据（2026-12-01 23:40，日常 Chrome 无调试端口）**
+
+| # | 检查 | 结果 |
+|---|------|------|
+| 1 | 通道选择 | `rpa.transport == "extension"` |
+| 2 | `goto` 开新标签页 | 6 → 7 个 tab |
+| 3 | 定位元素 | `#login-btn` · `engine=css` · `matched=1` |
+| 4 | 高亮框出现在页面 | `[data-elementrpa=highlight]` count=1 |
+| 5 | 高亮按时消失 | 1.5s 后 count=0 |
+| 6 | 点击生效 | 计数 0 → 1 |
+| 7 | 中文输入并读回 | `中文用户-42` |
+| 8 | 候选生成排序 | 7 条，`role` 精确名排首、`matched=1` |
+| 9 | **抓取全链路** | pick → `button#login-btn` → 7 条候选（pick 正确拦截页面点击，计数保持 0） |
+| 10 | 拾取可取消 | 600ms 超时 → `None`，耗时 0.8s |
+
+前提：扩展 v0.5.0 已加载（`chrome://extensions` 重新加载后 `native info` 报 0.5.0）。
+**未自动化**：GrabDialog 弹窗内的「保存到库」（Tk 模态框），建议人工抓一次入库。
+
+**顺带修的两个问题**
+
+| 问题 | 修法 |
+|------|------|
+| 静态页被 Chrome 缓存，改了不生效（白查半小时） | `/page/*` 响应加 `Cache-Control: no-store, must-revalidate` |
+| 无人值守无法验证「抓取」（pick 等真人点击） | PoC 测试页加 `?autoclick=<selector>&delay=<ms>` 钩子，派发**带坐标**的 `MouseEvent`（`el.click()` 的 clientX/Y 是 0，`elementFromPoint` 取不到元素） |
 
 **估时**：T1 0.5d · T2 0.25d · T3 0.25d · T4 0.25d · T5 1d · T6 0.25d · T7 0.5d ≈ **3 人日**（含测试）。
 **风险**：T5 是唯一不确定项（候选质量要在真实业务页面上调）；T1~T4、T6~T7 是确定性工作。
@@ -454,6 +480,8 @@ docs/{DESIGN,CHANGELOG,ROADMAP}.md     契约与勾选
 | SAP scripting 外部依赖 | 整条 SAP 线不可用 | SAP-00 前置确认，不通过则不排期 | SAP-00 |
 | 管理员窗口 UIPI | 提权窗口无法操作 | 执行器同等权限运行；明确提示，不做绕过 | PROD-04 |
 | Chrome 136+ 默认 profile 忽略调试端口 | 用户按旧方法启动会连不上 | 已强制独立 profile + 启动脚本；文档与提示均已写明 | B-02 |
+| **native host 陈旧实例抢占唯一管道** | `native info` 时好时坏：超时 + host 日志 `Errno 22` | `PipeServer` 单实例 + 陈旧 host 只在写 Chrome 时才发现端口已死。修法：超时后关闭该客户端重新 accept；host 加端口心跳 | PROD-02 |
+| **扩展漂移只比 `version`** | 改了 `content.js` 没升版本 → `in_sync` 仍报「一致」，实测踩过（白跑一轮验证） | `extension_status` 增加文件指纹（大小+mtime 或 hash），不再只信版本号 | PROD-02 |
 
 ## 10. 版本节奏与发布门禁
 
