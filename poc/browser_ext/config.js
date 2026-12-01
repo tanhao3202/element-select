@@ -10,4 +10,6 @@ self.ELEMENTRPA_BRIDGE = {
   base: "http://127.0.0.1:8765",
   token: "dev-poc",
   poll_ms: 120,
+  // PROD-02：Chrome 原生消息。留空则只用 HTTP 轮询；填了就会同时挂一条 native 通道。
+  native_host: "com.elementrpa.bridge",
 };

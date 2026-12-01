@@ -26,6 +26,7 @@ dev = [
 [project.scripts]
 elementrpa = "elementrpa.cli:app"
 elementrpa-picker = "elementrpa.picker.__main__:main"
+elementrpa-native-host = "elementrpa.native.host:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/elementrpa"]

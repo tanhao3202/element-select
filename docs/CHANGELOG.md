@@ -1,5 +1,32 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — PROD-02 S1：native messaging host 骨架
+
+**范围**：`DESIGN.md §20` 的第一步。让扩展与 Python 之间多一条**不需要端口**的通道：
+Chrome 拉起 host 进程 → host 连驱动的命名管道 → 帧透传。
+**没有**改驱动、没有改指令协议、没有删 HTTP 桥（三通道共存，§20.1）。
+
+| # | 变更 | 说明 |
+|---|------|------|
+| A | `native/frames.py` | 4 字节长度 + JSON 帧；1 MiB 上限；截断/空帧/非对象 → `FrameError` |
+| B | `native/pipe.py` | 驱动 ↔ host 的两条半双工命名管道；`FILE_FLAG_FIRST_PIPE_INSTANCE` 拒绝第二个驱动 |
+| C | `native/host.py` + 入口 `elementrpa-native-host` | 由 Chrome 拉起；stdout 只写帧，日志进 `%LOCALAPPDATA%\elementRPA\native\host.log` |
+| D | `native/install.py` + `elementrpa native install/uninstall/info` | manifest 与注册表都写在 HKCU（**不需要管理员**）；`info` 会真起一次管道与 host 握手 |
+| E | 扩展 **0.4.0** | `key` 固定 ID `mbccbedm…`、新增 `nativeMessaging`、`background.js` 挂 native 通道 |
+
+**验证**：全量 **427 passed / 36 skipped / 39 deselected（502 项）**，`ruff` 0，`ci.sh` 绿。
+新增 23 项：帧 10 / 管道 3 / host 透传 2（真进程）/ 注册 6 / CLI 2。
+
+**两个实测坑**（都写进了代码注释）：pywin32 的阻塞 `ConnectNamedPipe` 不释放 GIL → 改
+`PIPE_NOWAIT` 轮询；同步管道句柄读写互相串行 → 拆成两条半双工管道。
+
+**兼容性（需要动作）**：
+- 扩展加了 `key`，**ID 从路径派生改为 key 派生**（`mbccbedmfmfagdkjkchgndkokmkdcfdf`）——
+  已装的用户要在 `chrome://extensions` **移除后重新加载**，光点「重新加载」不够；
+- 扩展 0.4.0 新增 `nativeMessaging` 权限，重装后 Chrome 会再问一次；
+- HTTP 轮询通道保持不变（`config.js` 的 `native_host` 留空即可只走 HTTP）。
+- Python API 无变化：S1 只加 CLI 与新模块，`RPA(browser="native")` 属 **S2**。
+
 ## 未发布 · 2026-12-01 — 端口归属与提示文案修复
 
 **范围**：修掉三处「按提示操作会走错路」的不一致（不是新功能，都是排障成本）。

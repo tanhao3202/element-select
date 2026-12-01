@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "elementRPA bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "用 content script 提供 find / click / read_text 等 DOM 原语，无需调试端口即可被 elementRPA 驱动",
   "background": {
     "service_worker": "background.js"
@@ -9,7 +9,8 @@
   "permissions": [
     "tabs",
     "scripting",
-    "alarms"
+    "alarms",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "http://*/*",
@@ -27,5 +28,6 @@
       "all_frames": false,
       "match_about_blank": true
     }
-  ]
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvDv0O3T/kMuhGca0IB8cKYKGCAlFDEx48ni07eGeTAXpbpk8YfMnnb7owC9uPU8J5ETRXLzQ8aDXW/JlX63bL5tf90vOAkov01cDzdTdlAbZqfyKTHEkgRSyFeD4SFrEYrnMCgLIFfssAG6m3qyPT5LRZMDpEw84etiU1YQTBCi0wu8t8ri6h5SwrCHorvUHVNH6xjZhWuy5ytxSZ4I3V8DwlazORwrSQFFqwRG5EcD3bIV+W2PHhR5N0B4tv3PWUoiOmiCtsX+vWYd1ZiDg25UpZLpxtYgYDpBjVQxrto4wUqFFuKia9c7RHbUrnrs7XfwJgvNwnN+z2preDT4UrQIDAQAB"
 }

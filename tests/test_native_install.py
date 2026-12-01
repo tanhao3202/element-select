@@ -1,0 +1,135 @@
+"""native host 注册（manifest + 当前用户注册表），不写真实注册表。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Self
+
+import pytest
+
+from elementrpa.native import install as installer
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ROOT / "poc" / "browser_ext"
+
+
+class _FakeKey:
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> bool:
+        return False
+
+
+class _FakeRegistry:
+    """够用的 winreg 替身：只记 CreateKey/SetValueEx，DeleteKey 报"不存在"。"""
+
+    HKEY_CURRENT_USER = "HKCU"
+    REG_SZ = 1
+
+    def __init__(self) -> None:
+        self.entries: dict[str, str] = {}
+
+    def CreateKey(self, root: Any, path: str) -> _FakeKey:
+        return _FakeKey(path)
+
+    def SetValueEx(
+        self, key: _FakeKey, name: str, reserved: int, kind: int, value: str
+    ) -> None:
+        self.entries[key.path] = value
+
+    def DeleteKey(self, root: Any, path: str) -> None:
+        if path in self.entries:
+            del self.entries[path]
+            return
+        raise FileNotFoundError(path)
+
+    def OpenKey(self, root: Any, path: str) -> _FakeKey:
+        if path not in self.entries:
+            raise FileNotFoundError(path)
+        return _FakeKey(path)
+
+    def QueryValueEx(self, key: _FakeKey, name: str) -> tuple[str, int]:
+        return self.entries[key.path], 1
+
+
+def test_extension_id_matches_the_shipped_key() -> None:
+    """扩展装了固定 `key`，ID 就必须等于 host manifest 里允许的那个。"""
+    manifest = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest["key"], "扩展 manifest 缺 key：解压加载的 ID 会随目录变化"
+    assert installer.extension_id_from_key(manifest["key"]) == installer.EXTENSION_ID
+
+
+def test_manifest_shape_is_what_chrome_expects(tmp_path: Path) -> None:
+    manifest = installer.build_manifest(tmp_path / "host.exe")
+
+    assert manifest["name"] == installer.HOST_NAME
+    assert manifest["type"] == "stdio"
+    assert manifest["path"].endswith("host.exe")
+    assert manifest["allowed_origins"] == [f"chrome-extension://{installer.EXTENSION_ID}/"]
+
+
+def test_install_writes_manifest_and_points_the_registry_at_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = _FakeRegistry()
+    monkeypatch.setattr(installer, "winreg", registry)
+    target = tmp_path / "com.elementrpa.bridge.json"
+    host = tmp_path / "elementrpa-native-host.exe"
+    host.write_bytes(b"stub")
+
+    result = installer.install(
+        browsers=("chrome", "edge"),
+        host_path=host,
+        manifest=target,
+    )
+
+    written = json.loads(target.read_text(encoding="utf-8"))
+    assert written["path"] == str(host)
+    assert result["browsers"] == {
+        "chrome": rf"Software\Google\Chrome\NativeMessagingHosts\{installer.HOST_NAME}",
+        "edge": rf"Software\Microsoft\Edge\NativeMessagingHosts\{installer.HOST_NAME}",
+    }
+    assert registry.entries[result["browsers"]["chrome"]] == str(target)
+
+
+def test_install_refuses_unknown_browser(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="不认识的浏览器"):
+        installer.install(browsers=("firefox",), manifest=tmp_path / "x.json")
+
+
+def test_uninstall_removes_manifest_and_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = _FakeRegistry()
+    monkeypatch.setattr(installer, "winreg", registry)
+    monkeypatch.setattr(installer, "manifest_path", lambda: tmp_path / "m.json")
+    target = tmp_path / "m.json"
+    target.write_text("{}", encoding="utf-8")
+    registry.entries[
+        rf"Software\Google\Chrome\NativeMessagingHosts\{installer.HOST_NAME}"
+    ] = str(target)
+
+    removed = installer.uninstall()
+
+    assert not target.exists()
+    assert any("HKCU" in item or "Google" in item for item in removed)
+
+
+def test_status_reports_missing_install_without_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = _FakeRegistry()
+    monkeypatch.setattr(installer, "winreg", registry)
+    monkeypatch.setattr(installer, "manifest_path", lambda: tmp_path / "absent.json")
+
+    state = installer.status()
+
+    assert state["manifest_exists"] is False
+    assert state["registered"] == {}
+    assert state["extension_id"] == installer.EXTENSION_ID

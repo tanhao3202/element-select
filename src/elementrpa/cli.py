@@ -57,7 +57,13 @@ app.add_typer(lib_app, name="lib")
 app.add_typer(desk_app, name="desk")
 app.add_typer(img_app, name="img")
 app.add_typer(cred_app, name="cred")
+native_app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="浏览器原生消息（PROD-02）：注册 host、查看连接状态",
+)
 app.add_typer(bridge_app, name="bridge")
+app.add_typer(native_app, name="native")
 
 
 @dataclass
@@ -810,6 +816,95 @@ def bridge_info(
         "扩展：未连接（桥在，但没有扩展轮询）", fg=typer.colors.YELLOW, err=True
     )
     raise typer.Exit(code=1)
+
+
+# -------------------------------------------------------------------- native
+
+
+@native_app.command("install")
+def native_install(
+    browser: Annotated[
+        list[str],
+        typer.Option("--browser", help="注册到哪个浏览器（chrome / edge，可重复）"),
+    ] = ["chrome"],  # noqa: B006 - typer 需要默认值
+) -> None:
+    """注册 native host（写 manifest + 当前用户注册表，不需要管理员）。"""
+    from elementrpa.native import install as installer
+
+    try:
+        result = installer.install(browsers=tuple(dict.fromkeys(browser)))
+    except (FileNotFoundError, ValueError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.secho(f"manifest：{result['manifest']}", fg=typer.colors.GREEN)
+    for name, key in result["browsers"].items():
+        typer.echo(f"  {name} → HKCU\\{key}")
+    typer.echo(
+        "下一步：chrome://extensions 载入 poc/browser_ext（0.4.0，含固定 key），"
+        "并确认已启用；然后 `elementrpa native info`"
+    )
+
+
+@native_app.command("uninstall")
+def native_uninstall() -> None:
+    """移除 manifest 与注册表项（不动扩展本身）。"""
+    from elementrpa.native import install as installer
+
+    removed = installer.uninstall()
+    if not removed:
+        typer.echo("没有可移除的注册（本来就没装）")
+        return
+    typer.secho(f"已移除 {len(removed)} 项：", fg=typer.colors.GREEN)
+    for item in removed:
+        typer.echo(f"  - {item}")
+
+
+@native_app.command("info")
+def native_info(
+    timeout: Annotated[float, typer.Option("--timeout", help="等 host 连接的秒数")] = 3.0,
+) -> None:
+    """查看注册状态，并尝试与扩展握手（退出码 1 表示不通）。"""
+    from elementrpa.native import install as installer
+    from elementrpa.native.pipe import PipeBusy, PipeServer, PipeTimeout
+
+    state = installer.status()
+    typer.echo(f"宿主：{state['host_name']}   扩展 ID：{state['extension_id']}")
+    if state["manifest_exists"]:
+        typer.echo(f"manifest：{state['manifest']}")
+        typer.echo(f"  启动器：{state['host_path']}（{'存在' if state['host_exists'] else '缺失'}）")
+    else:
+        typer.secho("manifest：缺失 → 先 elementrpa native install", fg=typer.colors.YELLOW)
+    if state["registered"]:
+        for name, path in state["registered"].items():
+            typer.echo(f"注册表[{name}]：{path}")
+    else:
+        typer.secho("注册表：未注册 → 先 elementrpa native install", fg=typer.colors.YELLOW)
+
+    try:
+        server = PipeServer().start()
+    except PipeBusy as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    try:
+        if not server.wait_for_client(timeout=timeout):
+            typer.secho(
+                f"host 未连接（{timeout:.0f}s 等待）：扩展没加载 / 注册后没重启浏览器",
+                fg=typer.colors.YELLOW,
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        try:
+            info = server.request("info", timeout=10.0)
+        except PipeTimeout as exc:
+            typer.secho(f"host 在，但扩展没回应：{exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+        typer.secho(
+            f"扩展：在线，版本 {info.get('version')}（{info.get('name')}）",
+            fg=typer.colors.GREEN,
+        )
+    finally:
+        server.stop()
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry

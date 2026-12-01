@@ -80,3 +80,30 @@ def test_background_wakes_a_reclaimed_service_worker() -> None:
 
     assert "chrome.alarms.create" in background
     assert "chrome.alarms.onAlarm" in background
+
+
+def test_manifest_pins_a_fixed_extension_id() -> None:
+    """解压加载的扩展 ID 随路径变；`key` 把它钉死，host 的 allowed_origins 才对得上。"""
+    from elementrpa.native import install as installer
+
+    manifest = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest.get("key"), "manifest 缺 key → ID 随目录变化，native host 会 forbidden"
+    assert installer.extension_id_from_key(manifest["key"]) == installer.EXTENSION_ID
+
+
+def test_manifest_grants_native_messaging() -> None:
+    manifest = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))
+
+    assert "nativeMessaging" in manifest["permissions"]
+
+
+def test_config_js_points_at_the_registered_host_name() -> None:
+    """config.js 的 native_host 必须与 install.HOST_NAME 一致，否则 Chrome 找不到 host。"""
+    from elementrpa.native.install import HOST_NAME
+
+    config = (EXT / "config.js").read_text(encoding="utf-8")
+    found = re.search(r'native_host:\s*"([^"]+)"', config)
+
+    assert found, "config.js 缺 native_host（native 通道不会启用）"
+    assert found.group(1) == HOST_NAME

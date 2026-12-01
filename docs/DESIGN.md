@@ -1899,7 +1899,7 @@ drivers/extension.py
 | `is_alive()` | 同上，超时 1s |
 | `send(cmd, args, timeout_ms)` | 写一帧、读一帧，`id` 由 host 透传给扩展 |
 
-### 20.3 host 注册与扩展 ID（**两个待拍板点之一**）
+### 20.3 host 注册与扩展 ID（**2026-12-01 定案：固定 `key`**）
 
 ```
 HKCU\Software\Google\Chrome\NativeMessagingHosts\com.elementrpa.bridge
@@ -1922,6 +1922,17 @@ manifest: {"name": "com.elementrpa.bridge",
 **建议 A**：一次固定，之后所有安装包/机器一致；`key` 与签名无关（只是身份），
 不涉及证书采购。
 
+**定案（2026-12-01）**：用 **A·固定 `key`**。扩展 manifest 写死
+`"key": "<SubjectPublicKeyInfo, base64>"`，ID 因此稳定为
+**`mbccbedmfmfagdkjkchgndkokmkdcfdf`**（= SHA256(公钥 DER) 前 16 字节，0-9a-f 映射到 a-p）。
+`allowed_origins` 就写这一条。代价与操作：
+
+- **已装的用户要"移除 + 重新加载"一次**（ID 从路径派生改为 key 派生，Chrome 会当成另一个扩展）；
+- 私钥不进仓库（`key` 只需要公钥）；本机留在 `.cache/extkey/extension.pem`（gitignore），
+  将来要打 `.crx` 才会用到，丢了也不影响 ID；
+- 静态守卫：`tests/test_ext_assets.py` 校验 manifest 的 `key` 能推出预期 ID，
+  且 `allowed_origins` 与它一致（两边对不上正是 `forbidden` 的成因）。
+
 ### 20.4 帧格式与限制
 
 - **4 字节小端长度 + UTF-8 JSON**（Chrome 规定），单帧上限 **1 MiB**；
@@ -1931,7 +1942,33 @@ manifest: {"name": "com.elementrpa.bridge",
   不静默丢；
 - **不落盘、不打日志正文**：host 只记 `cmd` 名与耗时；`text` 内容（可能含密码）不写日志。
 
-### 20.5 探测与 `transport` 取值（**第二个待拍板点**）
+### 20.4.1 驱动 ↔ host：命名管道（S1 补的契约缺口）
+
+原草案只说"host 替换桥"，漏了一件事：**host 由 Chrome 拉起，驱动是另一个进程**，
+两者之间仍然需要一条通道。S1 定：用 **Windows 命名管道**，不用 TCP。
+
+```
+驱动（pipe server，\\.\pipe\elementrpa-bridge）
+   ↑↓ 帧（4 字节长度 + JSON，与 stdio 同一套 codec）
+native host（pipe client，由 Chrome 拉起）
+   ↑↓ Chrome native messaging（stdin/stdout，同样是长度前缀帧）
+扩展 service worker → content script → 页面
+```
+
+- **为什么不用 TCP**：PROD-02 的目的就是摆脱"端口 + token 对齐"；管道按用户命名、
+  ACL 由 OS 管（同用户才能连），不占端口、无 token 泄漏面、也不受防火墙影响；
+- **为什么不用 stdin/stdout 直连驱动**：Chrome 只把 stdin/stdout 给它拉起的那个进程，
+  驱动的 stdout 是用户的终端；
+- **管道名固定**：`\\.\pipe\elementrpa-bridge`（每用户一个）。第二个驱动会拿不到管道 →
+  明确报"已有驱动占用管道"（不静默共用，理由同 §18.7 的 10048）；
+- **id 由驱动分配**（与 HTTP 桥一致），host 只做**双向透传**：不认识 `cmd`，
+  也不缓存结果——转发逻辑越薄，两条通道的行为差异越小；
+- **连接语义**：host 连不上管道时每 500ms 重试（最长 120s），Chrome 侧表现为"扩展在等"；
+  驱动首次调用前启动 server 并等 host attach（≤3s），超时报
+  「host 没连上：扩展未装 / ID 与 `allowed_origins` 不符 / 未执行 `elementrpa native install`」；
+- **一请求一响应**，与 HTTP 通道共用 `BridgeTimeout` 语义（超时 504 ↔ `BridgeTimeout`）。
+
+### 20.5 探测与 `transport` 取值（**2026-12-01 定案：native 优先、失败回落 http**）
 
 ```python
 RPA(project, browser="auto" | "cdp" | "native" | "extension")
@@ -1950,6 +1987,14 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
 - native 优先：少一个进程、没有端口冲突；代价是它依赖扩展 ID 与注册表，坏起来更难查；
 - http 优先：与当前已验证路径完全一致（PROD-01 的真机证据都在它上面），native 只作为"不想起桥"的选项。
 - 我的建议：**native 优先，但 `auto` 探测失败要回落到 http**（两条都试，代价 1s 探测）。
+
+**定案（2026-12-01）**：按建议执行——
+
+- `auto` = CDP（300ms）→ **native（1000ms）** → http（1000ms），全不通才抛 `ContextGone`，
+  消息里按序列出三条修复路径；
+- 回落是**显式的**：探测失败要记一条 note（`native 未注册，回落到 http 桥`），
+  并进入报告，避免"为什么这次慢 1s"没人知道；
+- `browser="native"` 是强制值：未注册直接报错，不偷偷降级（与 `cdp` / `extension` 同规矩）。
 
 ### 20.6 一致性验收（不过不算完成）
 
@@ -1973,7 +2018,7 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
 
 | 步 | 内容 | 验收 |
 |----|------|------|
-| S1 | host 骨架：stdio 帧读写 + `info` + 把命令转给扩展；`elementrpa native install / info` | `native info` 返回版本；扩展端口收到 `find` 并回矩形 |
+| S1 | **host 骨架**：stdio 帧 codec + 命名管道透传 + `elementrpa native install / info / uninstall`；扩展加固定 `key`、`nativeMessaging` 权限与 native 通道（可与 HTTP 轮询并存） | `elementrpa native info` 报出 host 注册状态与扩展版本；用假扩展（直接写帧）验证 host 透传；真机：扩展连上 host 后 `find` 能回矩形 |
 | S2 | `NativeMessagingClient` + `browser="native"` + `transport="native"` | 库里的元素在无 HTTP 桥时可用；`ActionResult.transport == "native"` |
 | S3 | 三通道一致性用例 + 故障用例（未注册 / ID 不符 / host 崩溃） | §20.6 全绿；报告三条通道都能跑同一份流程 |
 
@@ -1983,3 +2028,33 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
 - iframe / 集合 / 元素截图 / 抓取器（同 §19.3，不受传输层影响）；
 - 多浏览器实例同时接管（一个 host 一个连接；要并行就起多个 host 进程，另开任务）；
 - 自动安装扩展本身（仍是 §18.6 的手动加载，PROD-03 出安装引导）。
+
+### 20.10 S1 实现落点（2026-12-01）
+
+| 部件 | 位置 | 说明 |
+|------|------|------|
+| 帧 codec | `src/elementrpa/native/frames.py` | 4 字节长度 + JSON；1 MiB 上限；截断/空帧/非对象一律 `FrameError`（不静默清零） |
+| 管道 | `src/elementrpa/native/pipe.py` | 两条半双工管道 `\\.\pipe\elementrpa-bridge-to-host` / `-to-driver`；`FILE_FLAG_FIRST_PIPE_INSTANCE` 拒绝第二个驱动 |
+| host | `src/elementrpa/native/host.py` | Chrome 拉起；stdout 只写帧，日志进 `%LOCALAPPDATA%\elementRPA\native\host.log`；驱动不在时按超时退出 |
+| 注册 | `src/elementrpa/native/install.py` | manifest + `HKCU\...\NativeMessagingHosts`；`extension_id_from_key` 从 `key` 推 ID |
+| CLI | `elementrpa native install / uninstall / info` | `info` 会真起一次管道等 host（退出码 1 = 不通） |
+| 入口 | `elementrpa-native-host`（pyproject scripts） | 用 setuptools 生成的 `.exe` 包装器，`path` 指向它；PROD-03 换成打包后的 exe |
+| 扩展 | `poc/browser_ext` **0.4.0** | `key` 固定 ID `mbccbedm…`、`nativeMessaging` 权限、`background.js` 挂 native 通道（与 HTTP 轮询并存） |
+
+**两个实测出来的坑（写进代码注释，别再踩）**：
+
+1. **pywin32 的阻塞 `ConnectNamedPipe` 不释放 GIL** —— 一个空闲 accept 线程会把整个进程冻住
+   （4 行探针也确实被外部判死）。改为 `PIPE_NOWAIT` + 50ms 轮询连接，连上后切回 `PIPE_WAIT`；
+2. **同步管道句柄的读和写会互相串行** —— 一个线程阻塞在 `ReadFile` 时，同句柄的 `WriteFile`
+   要等它。单管道双向必挂，所以拆成两条单向管道（每句柄只有一个用途），比手写 overlapped 简单。
+
+**S1 验收状态**：
+
+| 判据 | 结果 |
+|------|------|
+| 帧 codec | `test_native_frames.py` 10 项（往返 / 截断 / 空帧 / 超大 / 非对象） |
+| 管道 | `test_native_pipe.py` 3 项（双向往返 / 第二个 server 被拒 / 无 host 时超时） |
+| host 透传 | `test_native_host.py` 2 项（**真进程**：驱动帧 → host stdout → 回帧 → 驱动；驱动不在时退出码 1） |
+| 注册 | `test_native_install.py` 6 + `test_cli_native.py` 2（manifest 形状 / allowed_origins / 假注册表读写 / 未知浏览器） |
+| 扩展静态守卫 | `test_ext_assets.py` 9 项（`key` → 固定 ID、`nativeMessaging` 权限、`config.js` 的 `native_host` 与 `HOST_NAME` 一致） |
+| 真机（真 Chrome + 真扩展） | **待办**：`elementrpa native install` → 移除旧扩展后重装 0.4.0 → `elementrpa native info` |
