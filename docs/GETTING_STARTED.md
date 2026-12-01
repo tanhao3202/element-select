@@ -17,7 +17,7 @@
 
 ```bash
 uv sync
-uv run elementrpa --version      # 应打印 0.7.0 或更高
+uv run elementrpa --version      # 应打印 0.8.0 或更高
 uv run elementrpa-picker         # GUI 选择器
 ```
 
@@ -31,6 +31,21 @@ elementrpa.exe setup
 
 然后按它打印的提示，在 `chrome://extensions` 手动加载一次扩展（详见
 `EXTENSION_INSTALL.md`）。这一步只能在浏览器里点，程序代劳不了。
+
+**打开选择器的第一件事是选项目目录**（v0.8.0 起）：弹框默认停在上次用过的目录，
+回车即进入；选一个新目录则会当场建出空库并加载。库就在你选的那个目录下的 `library\`。
+
+```
+上次的项目（%LOCALAPPDATA%\elementRPA\picker-last.json）
+   ↓ 预填到目录框
+选目录 ──取消──> 用默认目录照常打开
+   ↓
+有 library\ ? ──没有──> 新建空库（状态栏：「新建空元素库」）
+   ↓ 有
+加载（状态栏：「已加载 N 个元素」）
+```
+
+不想每次选：`elementrpa-picker.exe --project "D:\我的项目"` 直接进。
 
 ### 1.3 准备一个"能被抓取"的浏览器 ⚠️
 
@@ -69,11 +84,13 @@ with RPA(browser="auto") as rpa:          # auto = CDP → native → HTTP 依�
 ### 3.1 启动
 
 ```bash
-uv run elementrpa-picker --project .      # 源码
-elementrpa-picker.exe --project .         # 便携版（建议显式给 --project）
+uv run elementrpa-picker                  # 源码：启动时弹目录框
+uv run elementrpa-picker --project .      # 源码：直接开当前目录，不弹框
+elementrpa-picker.exe                     # 便携版：弹目录框，默认上次的目录
 ```
 
-界面左侧是库树，右侧是选中元素的属性、策略链和操作按钮。
+弹框里选中（或新建）一个项目目录后，选择器会自动检查 `<目录>/library`：没有就建空库，
+有就加载。界面左侧是库树，右侧是选中元素的属性、策略链和操作按钮。
 
 ### 3.2 浏览器元素
 
@@ -311,7 +328,7 @@ elementrpa img match image/poc/指令搜索框 --json   # 未命中退出码 1
 | 元素在别的页面上匹配到了 | 给元素补 `context.url_pattern`（错页守卫会抛 `ContextMismatch` 而不是乱点） |
 | 桌面元素报"缺少 window_title" | 元素缺 `app`，重抓一次或手工补 |
 | 图片在 125% 缩放下失效 | 在该缩放比例下再抓一次模板（会生成 `_125` 变体），运行时按 DPI 自动挑 |
-| 便携版 `library root does not exist` | v0.7.1 起选择器会问「现在创建一个空的吗」，选「是」即可。也可以先跑 `elementrpa.exe setup`，它会在 exe 旁建 `library/` |
+| 便携版 `library root does not exist` | v0.8.0 起不会出现了：启动先选目录，缺库就当场建。若仍见到（旧版本），跑 `elementrpa.exe setup` 或在提示里确认建库 |
 | 升级后 `--version` 还是旧的 | v0.7.0 已修（改用定名 `_version.txt`）。更干净的做法：删掉 `_internal\` 再解压，**别删 `library\`** |
 
 ## 9. 下一步

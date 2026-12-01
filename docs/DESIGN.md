@@ -818,6 +818,22 @@ elementrpa lib list / tree / rename / move / new-group
 - 写入：临时文件 + `os.replace()` 原子替换；任何 `OSError` 只返回 `False`，不抛到 GUI。
 - 生命周期：启动时读取 → `after_idle` 应用（此时窗口已 realized）→ 关闭时采集并写盘。
 
+**D. 启动：先选项目，再决定建库还是加载**
+
+选择器启动时**不猜**打开哪个库。顺序固定为：
+
+| 步骤 | 规则 |
+|---|---|
+| 初始目录 | `--project` → 「上次的项目」（`app_dir()/picker-last.json`）→ `data_root()` |
+| 目录框 | 无 `--project` 时弹出，`initialdir` 为初始目录；**取消 = 用初始目录照常打开**（不能"点了没反应"） |
+| 库判定 | `<目录>/library` 不存在 → `create_skeleton()` 建四组空目录；存在 → 加载 |
+| 失败 | 只有**项目目录本身不存在**才报错，且不建任何东西（路径打错的信号） |
+| 记忆 | 每次成功打开写回 `picker-last.json`（失败静默，只读介质不能挡住启动） |
+
+- `app_dir()` 与 `data_root()` **必须分开**：`data_root()` 跟着 exe 走（便携包可被复制/移动），
+  而"上次的项目"是**这台机器**的偏好；折叠成一个根会让记忆随包复制而错位。
+- 选到 `library` 自己也算（不再拼出 `library/library`）。
+
 ## 11. 桌面驱动实现（UIA，DESK-01）
 
 **范围**：只读探索——窗口枚举、控件树 dump、句柄缓存。定位与动作（click / input /

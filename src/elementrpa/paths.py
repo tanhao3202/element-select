@@ -68,6 +68,27 @@ def data_root() -> Path:
     return Path.cwd()
 
 
+def app_dir() -> Path:
+    """Per-user directory for tool state that belongs to **no** project.
+
+    Only one thing lives here today: which project the picker opened last
+    (``picker-last.json``). It cannot go into the project tree, because the
+    whole point is to remember a directory *before* a project is known.
+
+    Resolution: ``ELEMENTRPA_HOME`` (tests) → ``%LOCALAPPDATA%\\elementRPA`` →
+    ``~/.elementrpa``. It deliberately does **not** follow :func:`data_root`:
+    a portable package that is moved or copied should still remember the user's
+    last project.
+    """
+    override = os.environ.get(HOME_ENV)
+    if override:
+        return Path(override).expanduser()
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "elementRPA"
+    return Path.home() / ".elementrpa"
+
+
 def resolve_library_root(base: str | Path | None = None) -> Path:
     """Resolve the ``library/`` directory from a project root (or from itself).
 

@@ -45,7 +45,9 @@ def _clean() -> None:
     for path in (ROOT / "build", ROOT / "dist"):
         if not path.exists():
             continue
-        result = subprocess.run(["rm", "-rf", str(path)], capture_output=True, text=True)
+        result = subprocess.run(
+            ["rm", "-rf", str(path)], check=False, capture_output=True, text=True
+        )
         if result.returncode != 0:
             print(f"  [警告] {path.name}/ 未能清理：{result.stderr.strip()}")
 
@@ -77,6 +79,7 @@ def _verify() -> None:
     # structurally correct bundle can still get wrong (the name-shadowing trap).
     result = subprocess.run(
         [str(DIST / "elementrpa.exe"), "--version"],
+        check=False,
         capture_output=True,
         text=True,
         timeout=120,
@@ -106,7 +109,9 @@ _README = """elementRPA {version} 便携版
    （在 %LOCALAPPDATA%\\elementRPA\\extension）。
    最后跑 .\\elementrpa.exe native info，看到「扩展：在线」就成了。
 
-3. 双击 elementrpa-picker.exe 打开元素选择器，开始抓元素。
+3. 双击 elementrpa-picker.exe 打开元素选择器。
+   启动时会先让你选项目目录（默认上次那个）：目录下没有 library\\ 就当场建空库，
+   有就加载。想跳过选择：elementrpa-picker.exe --project "D:\\你的项目"。
 
 要连一个能自动化的 Chrome（CDP 通道）
 --------------------------------------

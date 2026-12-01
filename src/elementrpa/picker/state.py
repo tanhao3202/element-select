@@ -4,6 +4,10 @@ This is disposable UI state, not element data, so it lives in
 ``<project>/.cache/picker-ui.json`` instead of the library tree. Every field is
 validated on load: a corrupt or hand-edited file must never keep the GUI from
 starting (ROADMAP UX-05).
+
+The one exception is **which project to open next**: that cannot live inside a
+project (it has to be known before any project is chosen), so it goes to
+:func:`elementrpa.paths.app_dir` — see :func:`load_last_project`.
 """
 
 from __future__ import annotations
@@ -14,6 +18,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from elementrpa.paths import app_dir
 
 STATE_VERSION = 1
 
@@ -126,3 +132,62 @@ class PickerState:
         except OSError:
             return False
         return True
+
+
+# --------------------------------------------------------------- last project
+
+#: File name for "which project did the picker open last", inside
+#: :func:`elementrpa.paths.app_dir`.
+LAST_PROJECT_FILE = "picker-last.json"
+
+
+def last_project_path() -> Path:
+    """Location of the remembered-project file (does not have to exist)."""
+    return app_dir() / LAST_PROJECT_FILE
+
+
+def load_last_project() -> Path | None:
+    """Read the remembered project directory.
+
+    Returns:
+        The directory, or ``None`` when nothing was stored, the file is
+        unreadable/corrupt, or the directory has since been deleted — the
+        picker then simply falls back to the default root instead of starting
+        with a directory that cannot be opened.
+    """
+    try:
+        raw = json.loads(last_project_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = raw.get("project") if isinstance(raw, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    path = Path(value)
+    return path if path.is_dir() else None
+
+
+def save_last_project(path: str | Path) -> bool:
+    """Persist ``path`` as the project to pre-select next launch.
+
+    Best effort: a read-only profile directory must not stop the GUI from
+    working, so every failure is swallowed.
+
+    Returns:
+        ``True`` when the file was written.
+    """
+    target = last_project_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(
+                {"version": STATE_VERSION, "project": str(Path(path))},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp, target)
+    except OSError:
+        return False
+    return True

@@ -1,5 +1,40 @@
 # 变更说明
 
+## v0.8.0 · 2026-12-01 — 选择器启动先选项目目录，没库就建
+
+**主题**：把「打开哪个库」从隐式改成显式。以前靠 `--project` 或"程序所在目录"猜，
+现在启动就问，并且默认停在上次用过的项目上。
+
+启动流程（`elementrpa-picker`）：
+
+```
+上次的项目（<app_dir>\picker-last.json）
+    ↓  作为目录框的初始位置
+选择项目目录   ──取消──>  用默认目录照常打开
+    ↓  确认
+<目录>\library 存在？
+    ├─ 没有 → 新建空库（browser / desktop / image / flows）→ 状态栏提示「新建空元素库」
+    └─ 有   → 加载，状态栏显示「已加载 N 个元素」
+```
+
+| 变更 | 说明 |
+|---|---|
+| 启动即选目录 | 双开时先弹目录框，`--project` 给了就跳过（脚本/测试用） |
+| 默认上次的项目 | 新增 `<app_dir>\picker-last.json`：`%LOCALAPPDATA%\elementRPA\` 下，**不在项目里**——"上次是哪个项目"必须在知道项目之前读出来 |
+| 没库就建 | 目录是用户自己选的，"没有库"等价于"新项目"，直接建库，不再像 v0.7.1 那样多问一句 |
+| 取消不报错 | 取消目录框 = 用默认目录打开，避免"点了取消什么都没发生" |
+| 选到 `library` 本身也认 | 少一层 `library/library` 的常见误操作 |
+| 路径真的错才报错 | 父目录不存在 → 报「项目目录不存在」，不建任何东西（那是打错路径的信号） |
+| 状态栏区分两种结果 | 「新建空元素库（browser, …）」vs「已加载 N 个元素」，空树不再让人怀疑库丢了 |
+
+- `paths.app_dir()`：用户级状态目录（`ELEMENTRPA_HOME` → `%LOCALAPPDATA%\elementRPA` → `~/.elementrpa`），**故意不跟随** `data_root()`——便携包被移动或复制后仍记得上次的项目
+- `picker/state.py`：`load_last_project` / `save_last_project`（损坏、被删、不可写一律静默降级）
+- `picker/__main__.py`：`initial_project()`（`--project` → 上次 → 数据根）与 `ask_project()`（取消回落到默认）
+- `picker/app.py`：`_open_project` 自动建库并记住项目；`_offer_create_library`（v0.7.1 的询问框）随之删除
+- 测试：`tests/test_picker_startup.py`（8 项，无 Tk）+ `tests/test_picker_first_run.py`（5 项，gui）
+
+**真机验证**（`.cache/picker_flow_probe.py`，驱动真实窗口）：A 首次启动 → 目录框出现 → ESC → 回落到数据根并建库、记住该目录；B 已有上次项目 P → ESC → 打开 P（数据根未被建库），并再次记住 P。
+
 ## v0.7.1 · 2026-12-01 — 修：便携版首次双击选择器报「元素库不存在」
 
 **真实反馈**（v0.7.0 用户操作）：解压后再双击 `elementrpa-picker.exe`，弹出

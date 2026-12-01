@@ -30,7 +30,7 @@ from elementrpa.core.render import (
     slice_to_placeholder,
 )
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
-from elementrpa.library.library import SKELETON_DIRS, ElementLibrary, create_skeleton
+from elementrpa.library.library import ElementLibrary, create_skeleton
 from elementrpa.picker.grab import (
     FLAT_TEMPLATE_STD,
     TEMPLATE_DIR,
@@ -47,7 +47,7 @@ from elementrpa.picker.grab import (
 )
 from elementrpa.picker.highlight import MISS_COLOR, ScreenHighlighter
 from elementrpa.picker.screen_pick import pick_rect
-from elementrpa.picker.state import PickerState
+from elementrpa.picker.state import PickerState, save_last_project
 
 FONT_UI = ("Microsoft YaHei UI", 9)
 FONT_SMALL = ("Consolas", 8)
@@ -463,18 +463,37 @@ class ElementPickerApp:
     # ---------------------------------------------------------- project & tree
 
     def _choose_project(self) -> None:
-        folder = filedialog.askdirectory(initialdir=str(self.project_root))
+        folder = filedialog.askdirectory(
+            title="选择项目目录（元素库 library/ 所在目录）",
+            initialdir=str(self.project_root),
+            parent=self.root,
+        )
         if folder:
-            self.project_var.set(folder)
             self._open_project(Path(folder))
 
     def _open_project(self, path: Path) -> None:
-        """Load ``<path>/library`` (or ``path`` itself when it is a library)."""
+        """Load ``<path>/library``, creating an empty library when there is none.
+
+        The directory is chosen by the user (startup dialog or the toolbar
+        button), so "没有库" is not an error state — it is a new project. The
+        skeleton is created silently and reported in the status bar; only a
+        missing *project* directory is treated as a mistake, because that means
+        the path itself is wrong.
+        """
         try:
             root = path.resolve()
             lib_root = root if root.name == "library" else root / "library"
-            if not lib_root.is_dir() and not self._offer_create_library(lib_root):
+            if not lib_root.parent.is_dir():
+                messagebox.showerror(
+                    "项目目录不存在",
+                    f"{lib_root.parent}\n\n这个目录不存在，所以无法在其中创建元素库。\n"
+                    "请用「选择项目目录」指向一个存在的目录。",
+                    parent=self.root,
+                )
                 return
+            created = (
+                create_skeleton(lib_root) if not lib_root.is_dir() else []
+            )
             self.library = ElementLibrary(lib_root)
         except (ElementRPAError, OSError) as exc:
             messagebox.showerror("打开元素库失败", str(exc), parent=self.root)
@@ -485,47 +504,15 @@ class ElementPickerApp:
         self.current_ref = None
         self._clear_detail()
         self._refresh_tree()
-        self._set_status(
-            f"已加载 {len(self.library.names())} 个元素 · {self.library.root}", "idle"
-        )
-
-    def _offer_create_library(self, lib_root: Path) -> bool:
-        """Offer to build the empty library instead of just reporting it missing.
-
-        This is the first run of the portable package: the user double-clicks
-        ``elementrpa-picker.exe`` before ever calling ``elementrpa setup``, so a
-        bare "library root does not exist" dialog is the worst possible
-        welcome — and the fix (create four directories) is something the GUI can
-        do itself without pretending to know more than it does.
-
-        Returns:
-            True when a usable library now exists and loading may continue.
-        """
-        if not lib_root.parent.is_dir():
-            messagebox.showerror(
-                "项目目录不存在",
-                f"{lib_root.parent}\n\n这个目录不存在，所以无法在其中创建元素库。\n"
-                "请先用「选择项目目录」指向一个存在的目录。",
-                parent=self.root,
+        save_last_project(root)
+        if created:
+            self._set_status(
+                f"新建空元素库（{', '.join(created)}）· {lib_root}", "idle"
             )
-            return False
-
-        answer = messagebox.askyesno(
-            "还没有元素库",
-            f"{lib_root}\n\n这个目录下还没有元素库。现在创建一个空的吗？\n\n"
-            f"会建出 {' / '.join(SKELETON_DIRS)} 四个分组目录，"
-            "然后就可以直接抓取元素了。\n"
-            "（等价于命令行执行 `elementrpa setup`；浏览器扩展仍需手动加载一次）",
-            parent=self.root,
-        )
-        if not answer:
-            return False
-        try:
-            create_skeleton(lib_root)
-        except OSError as exc:
-            messagebox.showerror("创建元素库失败", str(exc), parent=self.root)
-            return False
-        return True
+        else:
+            self._set_status(
+                f"已加载 {len(self.library.names())} 个元素 · {self.library.root}", "idle"
+            )
 
     def _refresh_all(self) -> None:
         if self.library is None:

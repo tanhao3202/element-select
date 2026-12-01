@@ -3,7 +3,7 @@
 > 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
 > 用同一套 API 完成点击、录入、读取与断言。
 
-当前版本 **v0.7.1**：三库（浏览器 / 桌面 / 图片）+ 流程执行器 + **便携包** —— 打包成解压
+当前版本 **v0.8.0**：三库（浏览器 / 桌面 / 图片）+ 流程执行器 + **便携包** —— 打包成解压
 即用的目录（`elementrpa.exe` / `elementrpa-picker.exe` / `elementrpa-native-host.exe`，
 自带 Python 运行时）。浏览器支持 CDP / 扩展桥 / 原生消息三条通道。
 SAP 线暂缓（等外部开关确认）。
@@ -91,8 +91,11 @@ elementrpa.exe chrome       # 起可调试的 Chrome
 elementrpa-picker.exe       # 打开选择器
 ```
 
-不需要装 Python。库在 `library/`（exe 旁边），升级覆盖程序文件不影响它。
-直接双击选择器也不会报错：v0.7.1 起它会问一句「现在创建一个空的元素库吗」。
+不需要装 Python。升级时只覆盖程序文件，`library/` 原地保留。
+
+选择器启动时先让你**选项目目录**（默认停在上次用过的目录，记在
+`%LOCALAPPDATA%\elementRPA\picker-last.json`）：该目录下没有 `library/` 就当场建一个空库，
+有就加载。`--project "路径"` 可以跳过弹框直接进。
 
 
 ## 最小示例
