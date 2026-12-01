@@ -1782,7 +1782,9 @@ RPA
 | `texts(scroll_collect=True)` | ✅ | ❌ v1 | 同上 |
 | iframe 内元素 | ✅ | ❌ v1 | content script 只注顶层帧；后续加 `all_frames` + frame 路由 |
 | `screenshot(target)` | ✅ | ❌ v1 | 需 `captureVisibleTab` 与额外权限；失败截图在扩展通道下退化为"无截图" |
-| 抓取 `pick_element` / `build_candidates` | ✅ | ❌ v1 | **抓取仍只能走 CDP**（写进 §19.9） |
+| 抓取 `pick_element` | ✅ | ✅（PROD-06） | 页内 overlay + 捕获阶段点击；返回与 CDP 完全相同的 info 形状 |
+| 候选 `build_candidates` | ✅ | ✅（PROD-06） | 推导共用 `core/candidates.py`，**只有"数匹配"由各通道自己算** |
+| 元素高亮 `highlight` | ✅ `locator.highlight()` | ✅（PROD-06） | 页内 div 描边，2 秒自消失；坐标是视口坐标 |
 
 ### 19.4 Handle 与坐标语义
 
@@ -1838,7 +1840,7 @@ RPA(project, browser="auto" | "cdp" | "extension")
 
 - **Native Messaging**（PROD-02 才换传输层，协议与 content script 不动）；
 - **`navigate`（复用当前 tab）**：v1 `goto` 用 `open_tab`，会新开标签页；"同 tab 跳转"留给 PROD-02；
-- **iframe**、**坐标点击**、**元素高亮**、**抓取器**、**`query` 集合**、**元素截图**；
+- **iframe**、**坐标点击**、**`query` 集合**、**元素截图**；~~元素高亮 / 抓取器~~ 已于 PROD-06 实现（页内 overlay，见 §19.12）；
 - **`button`/`double`/`modifiers`** 等点击修饰键。
 
 ### 19.10 可观测：报告里要能看出走的哪条通道
@@ -2267,3 +2269,28 @@ hook 全没了 —— GUI 因此拿不到 `TCL_LIBRARY`，报
 原生文件对话框，也不在浏览器进程里。所以"一键装扩展"的天花板是**引导**：程序
 能打开该页面、把目录路径放进剪贴板、轮询到通道连通后自动收尾，中间两次点击
 必须由人完成。
+
+### 19.12 扩展抓取与页内高亮（PROD-06，2026-12-01）
+
+**为什么现在做**：Chrome 136+ 禁止默认 profile 开调试端口，而 picker 的抓取/高亮原本硬编码
+`BrowserDriver`（`picker/app.py` 的 `locator.highlight()` / `page.evaluate(PICK_SCRIPT)`），
+导致"日常窗口只能执行、不能拾取"。补齐后同一窗口既能日常用，也能现场教机器人。
+
+**实现要点**
+
+| 部件 | 位置 | 关键决策 |
+|------|------|----------|
+| 拾取会话 | `extension/content.js` `startPick()` | 页内 `position:fixed` overlay + `mousemove` 描边 + `click` **捕获阶段**拦截（`stopImmediatePropagation`，避免页面自己的点击生效）+ `Esc` / 超时取消；同一时刻只允许一个会话 |
+| 高亮 | `extension/content.js` `highlight()` | 视口坐标画 2 秒绿框后自删；接受 `{x,y}` 或 `{left,top}` 两种矩形形状 |
+| 路由 | `extension/background.js` | **无需改动**：未知命令本来就透传给 content script；`pick_element` / `highlight` 走同一条路 |
+| 驱动 | `drivers/extension.py` | `pick_element()`（超时 = 会话预算 + 5s slack，避免页面计时器还没到就先超时）、`highlight(rect, duration_ms)`、`current_url` |
+| 候选推导 | `core/candidates.py` | **抽成两通道共用**：`propose_candidates(info)` 只产出 `{engine,value,note}`，`rank_candidates()` 统一排序；CDP 用 locator、扩展用 `find` 各自补 `matched` |
+| picker | `picker/app.py` | `_open_browser_driver()`：先试 CDP，失败落扩展（与 `RPA(auto)` 同序）；`_validate` 按句柄类型分支；抓取在工作线程**另建同通道驱动**（Playwright 对象绑线程） |
+
+**为什么候选推导不放 JS（与原计划的差异）**：原计划把 `byEngine` 反向推导搬到 JS。实现时发现
+两条通道都会产出**同一个 info 字典**，把推导抽成 Python 模块后两条通道天然一致、只测一遍；
+JS 版反而会有"两份推导逻辑"的漂移风险。代价是候选计数要过一次桥（每条候选一次 `find`，
+典型 5~8 条，实测 < 100ms）。若以后候选数量涨到几十条，再考虑合并成一次批量命令。
+
+**边界**：iframe（只注顶层帧）、元素截图（`captureVisibleTab` 仅可见区）、集合一律不做；
+抓取时若元素在 iframe 内，`find` 返回 0 匹配 → 候选为空，pick 会提示"未生成可用候选"。

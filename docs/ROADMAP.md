@@ -28,7 +28,7 @@
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
-| P3 产品化 | 5 | 4（PROD-01 / PROD-02 / PROD-03 / PROD-04；PROD-05 配置就绪未勾） | v1.0.0 |
+| P3 产品化 | 6 | 4（PROD-01 / 02 / 03 / 04；PROD-05 配置就绪未勾、PROD-06 待开工） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
@@ -314,6 +314,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [x] | PROD-03 | **打包分发**：PyInstaller onedir 便携包（**已完成 2026-12-01**，契约 DESIGN §21，构建 `packaging/build.py`） | LIB-01 | L | ✅ 解压即用（自带 Python 运行时，三入口 exe）；✅ `elementrpa chrome` 一键起可调试 Chrome —— 原「改写桌面快捷方式指向调试 profile」**已判定不可行**（Chrome 136+ 拒绝默认 profile 开调试端口，只能独立 profile）；✅ 升级不丢 `library/`（库在 exe 旁、不进 `_internal/`）。**未做**：自动更新（便携包形态下由用户覆盖，见 §21.5） |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
 | [ ] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**配置已就绪**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
+| [~] | PROD-06 | **扩展抓取 + 页内高亮**（日常浏览器里拾取元素，见 §7.1；T1~T4/T6 已实现，待人机验证） | PROD-01, PROD-02 | M | 无调试端口的日常 Chrome 里：picker 能抓元素、能画高亮验证；候选策略与 CDP 通道一致；CDP 通道行为不变 |
 
 > **PROD-05 现状（2026-11-30）**：已提交 `.github/workflows/ci.yml`（ruff 固定 0.17.6 +
 > pytest，py3.12/3.13 × ubuntu/windows，`--frozen` 装依赖，失败上传 junit）与本地闸门
@@ -363,6 +364,57 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | CLI | `elementrpa bridge serve` / `elementrpa bridge info`（退出码 1 = 桥或扩展不在线） |
 | 端口与文案（2026-12-01 修） | `serve.py` 复用生产桥（不再自带 PoC 桥）；`allow_reuse_address = False` 严格绑定（Windows 双绑实测存在）；`/info` 404 单独诊断为「端口上有别的服务」，不再误报「桥没起」；提示文案统一指向扩展本体目录（当时 `poc/browser_ext`，现为 `extension/`），见 DESIGN §18.7 |
 | 未覆盖 | 真机双通道一致性（PROD-02 的"同一套用例跑两遍"）；`file://` 页面需手动开"允许访问文件网址" |
+
+## 7.1 PROD-06 任务拆解：扩展抓取 + 页内高亮（2026-12-01 立项）
+
+> **为什么做**：Chrome 136+ 禁止默认 profile 开调试端口，日常浏览器只能走扩展；而 picker 的
+> 「抓取」与「验证高亮」目前硬编码 `BrowserDriver`（`picker/app.py:1063` 用 `locator.highlight()`、
+> `1370` 用 `pick_element()` → `page.evaluate(PICK_SCRIPT)`），所以日常窗口里**只能执行、不能拾取**。
+> 补齐这层后，"同一个窗口日常用 + 现场教机器人"才成立。契约沿用 DESIGN §19，本任务只**扩能力**，
+> 不改通道选择逻辑。
+
+| # | 任务 | 依赖 | 规模 | 产出与验收 |
+|---|------|------|------|-----------|
+| [x] T1 | **页内拾取脚本**（实现落在 `extension/content.js` 的 `startPick()`，未单开文件） | PROD-01 | S | 页内 `position:fixed` overlay 描边 + `mousemove` 跟随 + `click` 捕获阶段拦截 + `Esc` 取消 + 30s 超时；返回 `{rect, tag, id, name, attrs, candidates[]}`。**只做顶层帧**（iframe 二期） |
+| [x] T2 | **高亮原语 `highlight`** | T1 | S | 给指定 rect 画 2 秒框后自动移除，视觉与 CDP `locator.highlight()` 等价；不阻塞调用方 |
+| [x] T3 | **协议与 SW 路由**（无需改 `background.js`：未知命令本就透传） | T1,T2 | S | `extension/background.js` 把 `pick_element` / `highlight` 路由到目标 tab 的 content script；`/command`（HTTP）与 native 两条传输**不改**（命令透传） |
+| [x] T4 | **驱动接通** | T3 | S | `ExtensionBrowserDriver.pick_element()` / `highlight(rect)` 落地，并从 `UNSUPPORTED_HINTS` 移除这两条；门面 `RPA` 无需改动 |
+| [~] T5 | **候选策略生成**（**改为 Python 共享**：`core/candidates.py`，两条通道共用推导；JS 版取消） | T1 | M | 把 `content.js` 的 `byEngine` 反向推导成"候选生成"：role / text / label / placeholder / test_id / css / xpath；每条候选**就地算 count**；按 `ENGINE_RANK` 排序；与 CDP 通道的前 3 条候选一致（对比用例） |
+| [x] T6 | **picker 按通道选驱动** | T4 | S | `_get_driver()` 不再硬编码 `BrowserDriver`：CDP 可用走 CDP，否则走扩展；验证/抓取按驱动的 `transport` 分支；状态栏仍报 匹配数 / 引擎 / 耗时 |
+| [~] T7 | **真机回归 + 文档**（已补 3 条真机用例与文档；**尚未**在真人日常 Chrome 里点一次） | T4,T5,T6 | S | `extension` marker 新用例：日常 Chrome 抓取 → 入库 → 立刻 click 闭环；更新 DESIGN §19.3 矩阵（pick/highlight 由 ❌ 改 ✅）、CHANGELOG 未发布章节、勾选本表 |
+
+**整体验收（Definition of Done）**
+
+1. 无 9222 的日常 Chrome 里：picker「抓取: 浏览器」→ 元素被描边 → 点选 → 得到候选
+   （前 3 条与 CDP 通道一致）→ 入库 → 立刻 `rpa.click()` 成功；
+2. picker「验证（编辑稿）」在扩展通道也画框（2 秒消失），状态栏数字与 CDP 通道一致；
+3. 不回归：CDP 通道既有用例、`run_poc.py` 17/17、三通道一致性 8 项、`native info` 全部保持通过；
+4. `ruff` 0；新增用例进 `bash scripts/ci.sh` 闸门。
+
+**明确不做（写死边界，避免验收扯皮）**
+
+| 项 | 原因 | 替代路径 |
+|---|---|---|
+| iframe 内元素抓取 | content script 只注顶层帧（`all_frames:false`） | 抓取时明确报「元素在 iframe 内，请用 CDP 通道」 |
+| 元素截图 | `captureVisibleTab` 只能截可见区且有频率限制 | 二期评估；当前仍用 CDP 截图 |
+| `query()` 集合 / 文本收集 | 扩展 v1 已拒收（§19.3），本次不扩 | 用 `count` + 索引 |
+| closed Shadow DOM / `chrome://` / 商店页 | 物理上注不进 | CDP 或桌面通道 |
+
+**涉及文件**
+
+```
+extension/pick.js                      新增：拾取 + 高亮 + 候选生成（页内）
+extension/background.js                路由两条新命令
+extension/manifest.json                若 overlay 需资源则加 web_accessible_resources
+src/elementrpa/drivers/extension.py    pick_element / highlight / 提示表
+src/elementrpa/picker/app.py           按通道选驱动
+tests/test_extension_driver.py         假扩展：两条新原语的协议层断言
+tests/test_extension_integration.py    真机：抓取 → 入库 → 执行 闭环
+docs/{DESIGN,CHANGELOG,ROADMAP}.md     契约与勾选
+```
+
+**估时**：T1 0.5d · T2 0.25d · T3 0.25d · T4 0.25d · T5 1d · T6 0.25d · T7 0.5d ≈ **3 人日**（含测试）。
+**风险**：T5 是唯一不确定项（候选质量要在真实业务页面上调）；T1~T4、T6~T7 是确定性工作。
 
 ## 8. P4 · 体验项（可随时插队）
 

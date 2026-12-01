@@ -125,6 +125,12 @@
 | 2026-12-01 | 启动改为**先选项目目录**（默认上次），缺库直接建、不再多问一次；"上次的项目"存 `app_dir()` 而非项目内 | 上一条的"询问"是补丁：真正的缺口是**打开哪个库**从来没被显式问过（靠 `--project` 或 exe 所在目录猜），所以先撞墙再补救。改成先问再定，"没有库"就自然等价于"新项目"，建库也无需再确认。记忆文件必须放在用户级目录：要知道"上次是哪个项目"，恰恰是在知道项目之前 |
 | 2026-12-01 | `app_dir()` **不跟随** `data_root()` | 便携包会被复制/移动到别的机器，`data_root()` 跟着 exe 走，把它当用户状态目录会让"上次的项目"随包复制而丢失；用户级目录才符合"这台机器上我上次用的是哪个库"的语义 |
 | 2026-12-01 | PROD-03 原验收项「改写桌面快捷方式指向调试 profile」**判定不可行**，改为 `elementrpa chrome` 一键起独立 profile | Chrome 136+ 拒绝在默认 profile 上开 `--remote-debugging-port`（`DevTools remote debugging requires a non-default data directory`），所以"用户日常 Chrome 静默带调试端口"这条路已经不存在；能做的只有独立 profile 的显式启动。junction 骗过路径检查的方案**不采用**——有实测报告称会触发 App-Bound Encryption 销毁逻辑导致 Cookie 清零，风险不对称 |
+| 2026-12-01 | **立项 PROD-06：扩展抓取 + 页内高亮**（含任务拆解，见 `ROADMAP.md §7.1`） | Chrome 136+ 禁止默认 profile 开调试端口，日常浏览器只能走扩展；而 picker 的抓取/高亮硬编码 CDP，导致"能执行不能拾取"。影刀/实在同为 native host + crx，路线已验证 |
+| 2026-12-01 | PROD-06 **边界写死**：iframe / 元素截图 / 集合 / closed shadow DOM 本次不做 | 不写死会验收扯皮；iframe 内元素必须明确报"用 CDP 通道"，不能静默 0 匹配 |
+| 2026-12-01 | PROD-06 **T5 改道**：候选推导抽成 `core/candidates.py`，两条通道共用；取消 JS 版 | 两条通道产出同一个 info 字典，Python 一份实现天然一致、只测一遍；JS 版会产生两份推导逻辑漂移。代价是候选计数过一次桥（5~8 条，实测 <100ms） |
+| 2026-12-01 | 拾取超时预算 = 页面计时器 + 5s slack | 两边同时到点会先报"桥超时"，误导排障；让页面先决定 cancelled |
+| 2026-12-01 | 扩展高亮用**页内绿框**，不复刻 Playwright outline | 视觉等价（2 秒自消失），且不依赖 CDP API |
+| 2026-12-01 | picker 抓取在**工作线程另建同通道驱动** | Playwright 同步对象绑定创建线程，不能跨线程复用；两条通道保持同一形态最简单 |
 
 
 ## 里程碑
@@ -212,6 +218,7 @@
 | 三库定位 | 浏览器（CDP）✅ / 桌面（UIA）✅ / 图片（模板匹配）✅，链尾可跨库兜底 |
 | 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
+| 扩展抓取/高亮（PROD-06） | **T1~T4/T6 已实现**（2026-12-01）：页内 overlay 拾取 + 高亮 + 候选共享推导 + picker 自动回退扩展通道；真机用例 3 条通过。**待人机验证**：在日常 Chrome 里实际点一次 |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
 | 打包（PROD-03） | **已发布（v0.7.0）**：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器**。升级演练暴露并修掉「残留 dist-info 让 `--version` 读旧版」的缺陷（改用定名 `_version.txt`，DESIGN §21.4） |
@@ -357,22 +364,19 @@
 
 > **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期）；P2 已全部完成；P3 进行中。
 
-1. ~~**PROD-01 收尾**~~ ✅（2026-11-30 完成，未发版）：`ExtensionBrowserDriver` 12 方法 +
-   生产桥 `/command` `/info` + `RPA(browser=...)` 路由 + `ActionResult.transport`；
-   两个待拍点按 DESIGN §19.9/§19.3 定案（v1 不加 `navigate`；`visible` 接受近似并标注）。
-   **剩余真机动作**：手动加载扩展后，用 `elementrpa bridge info` + 一次真实点击确认通道可用。
-2. **PROD-02（当前）**：契约见 **DESIGN §20**；两处已定案（固定 `key`、`auto` = native 优先失败回落 http）。
-   - ~~S1 host 骨架~~ ✅（2026-12-01）：帧 codec + 两条半双工管道 + host + `native install/info` + 扩展 0.4.0
-   - **S2**：`NativeMessagingClient` + `browser="native"` + `transport="native"`（驱动侧只换 client 一个类）
-   - **S3**：`cdp` / `native` / `extension` 三通道跑同一套 integration 用例 + 三种故障用例
-   - **真机待办（S1 未验证）**：`elementrpa native install` → 移除并重装扩展 0.4.0 → `elementrpa native info`
-3. **PROD-03**：打包（PyInstaller onedir）+ 带上 `extension/` 目录与 `docs/EXTENSION_INSTALL.md` 引导；
-   升级不丢 `library/`。
-4. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发。
-5. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3。
+1. **PROD-06（当前，可插队）**：扩展抓取 + 页内高亮——任务拆解见 `ROADMAP.md §7.1`
+   （T1 拾取脚本 / T2 高亮原语 / T3 SW 路由 / T4 驱动接通 / T5 候选生成 / T6 picker 选驱动 / T7 回归，
+   约 3 人日）。目标：**无 9222 的日常 Chrome 里能抓元素并验证**。
+2. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发（配置已就绪，卡平台）。
+3. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3。
 
 **倒计时点选仍需人工验证一次**：DESK-03 的取点内核（`GetAsyncKeyState` + `interpret_click`）
 已由 `gui` 测试与单测覆盖，但「真人点一下能被捕获」这一环尚未验证；首个桌面元素是用控件中心
 坐标程序化写入的（见 `capture.note`）。建议在影刀上点一次「抓取: 桌面」走完整链路。
 
 **未覆盖的真机项**：浏览器 3 步流程（需 CDP 9222 会话）、125%/150% 缩放下的桌面高亮与图片点击。
+
+**扩展通道待人工确认（2026-12-01）**：`elementrpa setup` 已把扩展部署到
+`%LOCALAPPDATA%\elementRPA\extension` 并注册 `com.elementrpa.bridge`；但 Chrome 里现存的旧加载记录
+指向 `poc/browser_ext`（该目录已无 `manifest.json`）。需在 chrome://extensions 删除旧条目、
+重新加载安装目录，然后 `elementrpa native info` 应报「扩展：在线」。

@@ -1,5 +1,47 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — 扩展抓取 + 页内高亮（PROD-06）
+
+**范围**：路线图 PROD-06 的 T1~T4 + T6（T5 改为 Python 共享实现，T7 剩真机验收）。
+**主题**：让 picker 在**没有调试端口的日常 Chrome** 里也能抓元素、画高亮验证。
+**契约**：`DESIGN.md §19.12`（实现要点、为什么不放 JS）。
+
+**验证**：`536 passed / 49 skipped`（共 585 项），`ruff` 0 告警；新增 10 项用例，
+其中 3 项是**真 Chromium + 真扩展**（overlay 真的出现在 DOM、pick 超时可取消、候选计数正确）。
+
+### 1. 概览
+
+| # | 变更 | 类型 | 是否破坏兼容 |
+|---|------|------|--------------|
+| A | `content.js` 新增 `pick_element`（页内 overlay + 捕获阶段点击 + Esc/超时） | 新功能 | 否 |
+| B | `content.js` 新增 `highlight`（视口坐标画 2 秒框） | 新功能 | 否 |
+| C | `ExtensionBrowserDriver.pick_element() / highlight() / current_url` 落地，两条拒收提示下架 | 新功能 | 否 |
+| D | 候选推导抽成 `core/candidates.py`，CDP 与扩展共用一份 | 重构 | 否（对外行为一致） |
+| E | picker：CDP 不通时自动改用扩展通道；验证/抓取按通道分支 | 新功能 | 否 |
+| F | `BrowserDriver.current_url` 属性（与扩展驱动同名，picker 不再摸 `page`） | 新功能 | 否 |
+
+### 2. 行为说明
+
+- **抓取**：日常 Chrome（无 9222）里点「抓取: 浏览器」→ 页面出现红框跟随鼠标 →
+  点击目标元素 → 生成候选 → 入库并可立即执行。Esc 取消，60 秒超时。
+- **高亮验证**：扩展通道用页内绿框代替 Playwright 的 `locator.highlight()`，
+  2 秒后自消失；状态栏仍报「匹配 N 个 · 命中策略 #i (engine) · Xms」。
+- **候选一致性**：两条通道的候选**推导完全相同**（同一份 Python 代码），差异只在计数引擎。
+- **仍未支持**（扩展通道）：iframe 内元素、元素截图、`query()` 集合、右键/双击、文本断言。
+
+### 3. 变更文件
+
+| 文件 | 说明 |
+|------|------|
+| `extension/content.js` | `startPick()` / `pickDescribe()` / `highlight()` + 两个命令分支 |
+| `src/elementrpa/core/candidates.py` | **新增**：`propose_candidates` / `rank_candidates` / 三张角色表 |
+| `src/elementrpa/drivers/browser.py` | `build_candidates` 改为调用共享推导；新增 `current_url` |
+| `src/elementrpa/drivers/extension.py` | `pick_element` / `highlight` / `build_candidates` / `current_url`；版本读取容错 |
+| `src/elementrpa/picker/app.py` | `_open_browser_driver` 通道选择、`_validate` 分支、抓取线程另建驱动、来源标注 |
+| `tests/test_extension_driver.py` | +6：pick 返回/取消、highlight、候选计数与排序 |
+| `tests/test_extension_integration.py` | +3：真机 overlay、pick 超时、真页候选 |
+| `tests/test_picker_gui_integration.py` | +1：CDP 不通自动回退扩展通道 |
+
 ## v0.8.0 · 2026-12-01 — 选择器启动先选项目目录，没库就建
 
 **主题**：把「打开哪个库」从隐式改成显式。以前靠 `--project` 或"程序所在目录"猜，

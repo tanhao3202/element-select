@@ -28,7 +28,7 @@ SAP 线暂缓（等外部开关确认）。
 - **对象式调用**：`rpa.elements.browser.poc.login.登录按钮.click()`
 - **GUI 选择器**：库树浏览（显示分组中文标题）、属性与策略链编辑、页面高亮验证（2 秒自动消失）、
   浏览器 / 桌面抓取（候选策略自动勾选 + 选中片段设为参数 + 元素截图入库）、搜索过滤、
-  库体检面板、窗口/列宽记忆
+  库体检面板、窗口/列宽记忆；**无调试端口时自动改用扩展通道抓取/高亮**（PROD-06）
 - **桌面 UIA 驱动**（v0.3.0）：`elementrpa desk windows / dump` 枚举窗口、导出控件树
   （`control_type / name / automation_id / rect`）；元素库里的桌面元素可 `rpa.click / input / read / count`，
   由 `target.kind` 自动路由。**桌面抓取**：3 秒倒计时点选 → Win32 定窗口 + 「rect 包含点、面积最小」
