@@ -54,5 +54,26 @@
       });
     });
   </script>
+  <!-- 自动化验证钩子：?autoclick=<selector>&delay=<ms> 时延时点击一次。
+       仅用于在无人值守环境里验证浏览器抓取（pick 需要一次真实 click），
+       不带参数时完全不生效，不影响其他用例。 -->
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const selector = params.get('autoclick');
+      if (!selector) return;
+      const delay = Number(params.get('delay') || 800);
+      setTimeout(function () {
+        const el = document.querySelector(selector);
+        if (!el) return;
+        // 必须带坐标：pick 用 elementFromPoint 取元素，el.click() 的 clientX/Y 是 0
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent('click', {
+          bubbles: true, cancelable: true,
+          clientX: r.left + r.width / 2, clientY: r.top + r.height / 2
+        }));
+      }, delay);
+    })();
+  </script>
 </body>
 </html>

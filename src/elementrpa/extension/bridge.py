@@ -289,6 +289,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            # 不缓存：改完测试页/演示页立刻生效，否则 Chrome 会给旧版本
+            # （实测踩过：加了自动化钩子仍跑旧页面，白查半小时）
+            self.send_header("Cache-Control", "no-store, must-revalidate")
             self.end_headers()
             self.wfile.write(body)
             return

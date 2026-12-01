@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "elementRPA bridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "用 content script 提供 find / click / read_text 等 DOM 原语，无需调试端口即可被 elementRPA 驱动",
   "background": {
     "service_worker": "background.js"
