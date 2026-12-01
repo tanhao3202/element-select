@@ -61,6 +61,10 @@ class FakeDom:
         ]
         self.pinned: int | None = None
         self.opened: list[str] = []
+        #: ``pick_element`` 的返回值；``None`` 表示用户按了 Esc / 超时
+        self.pick_result: dict[str, Any] | None = None
+        self.picks: list[dict[str, Any]] = []
+        self.highlights: list[dict[str, Any]] = []
 
     def register(self, value: Any, **spec: Any) -> None:
         """Register what ``find``/``click``/``read_text`` should report."""
@@ -74,6 +78,14 @@ class FakeDom:
         if cmd == "use_tab":
             self.pinned = int(args["tab_id"])
             return {"ok": True, "count": 1, "text": str(self.pinned)}
+        if cmd == "pick_element":
+            self.picks.append(args)
+            if self.pick_result is None:
+                return {"ok": True, "count": 0, "cancelled": True}
+            return {"ok": True, "count": 1, "info": self.pick_result}
+        if cmd == "highlight":
+            self.highlights.append(args)
+            return {"ok": True, "count": 1}
         if cmd == "open_tab":
             url = str(args.get("url"))
             self.opened.append(url)
@@ -401,18 +413,16 @@ def test_goto_opens_and_pins_a_tab(
 # ------------------------------------------------------- refused features
 
 
-@pytest.mark.parametrize("method", ["query", "screenshot", "pick_element"])
+@pytest.mark.parametrize("method", ["query", "screenshot"])
 def test_collection_style_features_are_refused(
     env: tuple[ExtensionBrowserDriver, FakeDom], method: str
 ) -> None:
+    """pick/highlight 已在 PROD-06 实现；集合与元素截图仍然只走 CDP。"""
     driver, _dom = env
     target = _target(Strategy(engine=Engine.CSS, value="#x"))
 
     with pytest.raises(UnsupportedAction):
-        if method == "pick_element":
-            driver.pick_element()
-        else:
-            getattr(driver, method)(target)
+        getattr(driver, method)(target)
 
 
 def test_version_comes_from_the_extension(
@@ -505,3 +515,82 @@ def test_connect_reuses_an_existing_bridge(
         assert probe._owns_bridge is False
     finally:
         probe.close()
+
+# ------------------------------------------------------- picker（PROD-06）
+
+_INFO = {
+    "tag": "button",
+    "id": "login-btn",
+    "classes": "primary",
+    "text": "登录",
+    "ariaLabel": "",
+    "labelText": "",
+    "placeholder": "",
+    "testId": "",
+    "inputType": "",
+    "nthOfType": 1,
+    "role": "",
+    "rect": {"x": 10, "y": 20, "width": 30, "height": 40},
+}
+
+
+def test_pick_returns_the_page_description(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    driver, dom = env
+    dom.pick_result = _INFO
+
+    info = driver.pick_element(timeout_ms=1500)
+    assert info == _INFO
+    assert dom.picks[0]["timeout_ms"] == 1500
+
+
+def test_pick_cancel_returns_none(env: tuple[ExtensionBrowserDriver, FakeDom]) -> None:
+    driver, dom = env
+    dom.pick_result = None
+
+    assert driver.pick_element(timeout_ms=1000) is None
+
+
+def test_highlight_sends_the_rect_and_duration(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    driver, dom = env
+    driver.highlight({"left": 5, "top": 6, "width": 7, "height": 8}, duration_ms=1200)
+    assert dom.highlights[-1] == {
+        "rect": {"left": 5, "top": 6, "width": 7, "height": 8},
+        "duration_ms": 1200,
+    }
+
+
+def test_highlight_without_rect_is_a_noop(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    driver, dom = env
+    driver.highlight(None)
+    assert dom.highlights == []
+
+
+def test_build_candidates_counts_through_find(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    """候选推导与 CDP 共用 core.candidates，这里只验证"数"由 find 提供。"""
+    driver, dom = env
+    dom.register("#login-btn", count=1)
+    dom.register("登录", count=2)
+
+    candidates = driver.build_candidates(_INFO)
+    by_engine = {(item["engine"], str(item["value"])): item["matched"] for item in candidates}
+
+    assert any(engine == "css" and matched == 1 for (engine, _), matched in by_engine.items())
+    assert any(engine == "text" and matched == 2 for (engine, _), matched in by_engine.items())
+    # 唯一匹配必须排在多匹配前面
+    assert candidates[0]["matched"] == 1
+
+
+def test_build_candidates_skips_unusable_proposals(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    driver, _dom = env
+    # 页面里什么都没有：每条候选都 0 匹配，但仍然返回（0 也是信息）
+    assert driver.build_candidates({"tag": "div"})

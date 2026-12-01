@@ -394,3 +394,39 @@ def test_column_widths_and_state_persist(project_root: Path, tmp_path: Path) -> 
             again.shutdown()
     finally:
         root2.destroy()
+
+
+# --------------------------------------------------- PROD-06 通道回退
+
+
+@pytest.mark.gui
+def test_picker_falls_back_to_the_extension_channel(
+    project_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CDP 连不上时，选择器应自动改用扩展通道，而不是直接报错（DESIGN §19.5）。"""
+    from elementrpa.core.errors import ContextGone
+    from elementrpa.picker import app as app_module
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display available for Tkinter")
+
+    def no_cdp(self: object) -> None:
+        raise ContextGone("CDP 9222 not running (test)")
+
+    try:
+        root.withdraw()
+        app = _open_app(root, project_root, tmp_path / "ui.json")
+        try:
+            monkeypatch.setattr(app_module.BrowserDriver, "connect", no_cdp)
+            monkeypatch.setattr(
+                app_module.ExtensionBrowserDriver, "connect", lambda self: None
+            )
+            driver = app._get_driver()
+            assert isinstance(driver, app_module.ExtensionBrowserDriver)
+            assert app._channel_label().startswith("扩展通道")
+        finally:
+            app.shutdown()
+    finally:
+        root.destroy()

@@ -7,7 +7,6 @@ and falling back only when a strategy matches nothing.
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from collections.abc import Iterator, Mapping
@@ -24,6 +23,7 @@ from playwright.sync_api import (
     Error as PlaywrightError,
 )
 
+from elementrpa.core.candidates import propose_candidates, rank_candidates
 from elementrpa.core.errors import (
     ActionFailed,
     AssertionFailed,
@@ -41,52 +41,6 @@ from elementrpa.drivers.pick_script import PICK_SCRIPT
 DEFAULT_CDP_URL = "http://127.0.0.1:9222"
 DEFAULT_TIMEOUT_MS = 10_000
 POLL_INTERVAL_S = 0.25
-
-# Implicit ARIA roles used when the element has no explicit role attribute.
-IMPLICIT_ROLES: dict[str, str] = {
-    "button": "button",
-    "a": "link",
-    "select": "combobox",
-    "textarea": "textbox",
-    "img": "img",
-    "h1": "heading",
-    "h2": "heading",
-    "h3": "heading",
-    "h4": "heading",
-    "h5": "heading",
-    "h6": "heading",
-    "ul": "list",
-    "ol": "list",
-    "li": "listitem",
-    "table": "table",
-    "tr": "row",
-    "td": "cell",
-    "th": "columnheader",
-}
-
-INPUT_TYPE_ROLES: dict[str, str] = {
-    "button": "button",
-    "submit": "button",
-    "reset": "button",
-    "checkbox": "checkbox",
-    "radio": "radio",
-    "text": "textbox",
-    "search": "textbox",
-    "email": "textbox",
-    "tel": "textbox",
-    "url": "textbox",
-}
-
-# Engine preference for candidate ordering (lower = tried earlier).
-ENGINE_RANK: dict[str, int] = {
-    "role": 0,
-    "label": 1,
-    "placeholder": 2,
-    "test_id": 3,
-    "text": 4,
-    "css": 5,
-    "xpath": 6,
-}
 
 
 def _is_context_gone(exc: Exception) -> bool:
@@ -1135,6 +1089,15 @@ class BrowserDriver:
     # --------------------------------------------------------------- picking
 
     @property
+    @property
+    def current_url(self) -> str:
+        """URL of the active tab (channel-agnostic accessor for the picker)."""
+        try:
+            return self.page.url
+        except PlaywrightError:  # pragma: no cover - page closed mid-read
+            return ""
+
+    @property
     def version(self) -> str:
         """Connected browser version string (empty when not connected)."""
         if self._browser is None:
@@ -1169,6 +1132,10 @@ class BrowserDriver:
     def build_candidates(self, info: dict[str, Any]) -> list[dict[str, Any]]:
         """Generate candidate strategies from a pick result, with match counts.
 
+        Derivation lives in :mod:`elementrpa.core.candidates` so the CDP and
+        extension channels propose exactly the same selectors; this method only
+        counts each proposal with a Playwright locator (DESIGN §19.3).
+
         Args:
             info: Element description produced by :meth:`pick_element`.
 
@@ -1177,92 +1144,13 @@ class BrowserDriver:
             Each entry is ``{"engine", "value", "matched", "note"}``.
         """
         candidates: list[dict[str, Any]] = []
-        seen: set[str] = set()
-
-        def add(engine: str, value: Any, note: str = "") -> None:
+        for proposal in propose_candidates(info):
             try:
-                strategy = Strategy(engine=Engine(engine), value=value)
-                locator = self._build_locator(strategy)
-                matched = locator.count()
+                strategy = Strategy(
+                    engine=Engine(proposal["engine"]), value=proposal["value"]
+                )
+                matched = self._build_locator(strategy).count()
             except (ValueError, PlaywrightError, ActionFailed):
-                return
-            fingerprint = json.dumps(
-                {"engine": engine, "value": value}, ensure_ascii=False, sort_keys=True
-            )
-            if fingerprint in seen:
-                return
-            seen.add(fingerprint)
-            candidates.append(
-                {"engine": engine, "value": value, "matched": matched, "note": note}
-            )
-
-        tag = str(info.get("tag") or "").lower()
-        text = str(info.get("text") or "").strip()
-        aria = str(info.get("ariaLabel") or "").strip()
-        label_text = str(info.get("labelText") or "").strip()
-        placeholder = str(info.get("placeholder") or "").strip()
-        test_id = str(info.get("testId") or "").strip()
-        element_id = str(info.get("id") or "").strip()
-        input_type = str(info.get("inputType") or "").lower()
-        classes = [
-            item
-            for item in str(info.get("classes") or "").split()
-            if re.fullmatch(r"[A-Za-z_][\w-]*", item)
-        ]
-        accessible_name = (aria or text or placeholder or label_text)[:40]
-
-        roles: list[str] = []
-        explicit = str(info.get("role") or "").strip()
-        if explicit:
-            roles.append(explicit)
-        if tag == "input":
-            implicit = INPUT_TYPE_ROLES.get(input_type, "")
-        else:
-            implicit = IMPLICIT_ROLES.get(tag, "")
-        if implicit and implicit not in roles:
-            roles.append(implicit)
-
-        for role_value in roles:
-            if accessible_name:
-                add(
-                    "role",
-                    {"role": role_value, "name": accessible_name, "exact": True},
-                    "role + 精确名",
-                )
-                add(
-                    "role",
-                    {"role": role_value, "name": accessible_name},
-                    "role + 子串名",
-                )
-            else:
-                add("role", {"role": role_value}, "仅 role")
-
-        if label_text:
-            add("label", label_text)
-        if placeholder:
-            add("placeholder", placeholder)
-        if test_id:
-            add("test_id", test_id)
-        if text and len(text) <= 40:
-            add("text", text)
-
-        if element_id and re.fullmatch(r"[A-Za-z][\w-]*", element_id):
-            add("css", f"#{element_id}", "id 选择器")
-            add("xpath", f'//*[@id="{element_id}"]')
-
-        nth = int(info.get("nthOfType") or 1)
-        if classes:
-            add("css", f"{tag}.{classes[0]}:nth-of-type({nth})", "类名 + 序号")
-        add("css", f"{tag}:nth-of-type({nth})", "结构路径")
-
-        if text and len(text) <= 40 and "'" not in text:
-            add("xpath", f"//{tag}[normalize-space()='{text}']", "文本 xpath")
-
-        candidates.sort(
-            key=lambda item: (
-                item["matched"] != 1,
-                ENGINE_RANK.get(item["engine"], 99),
-                item["matched"],
-            )
-        )
-        return candidates
+                continue
+            candidates.append({**proposal, "matched": matched})
+        return rank_candidates(candidates)

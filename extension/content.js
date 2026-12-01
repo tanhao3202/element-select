@@ -307,6 +307,143 @@
     };
   }
 
+  // ------------------------------------------------------- 拾取 / 高亮（PROD-06）
+  // 与 CDP 的 pick_script.py 产出同一个 info 形状，所以候选推导（Python 侧
+  // core/candidates.py）两条通道共用一份，只有"数匹配"的引擎不同。
+
+  function pickDescribe(el) {
+    const text = (el.innerText || el.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80);
+    let nth = 1;
+    let sib = el;
+    while ((sib = sib.previousElementSibling)) {
+      if (sib.tagName === el.tagName) nth += 1;
+    }
+    const rect = el.getBoundingClientRect();
+    return {
+      tag: el.tagName.toLowerCase(),
+      id: el.id || "",
+      classes: typeof el.className === "string" ? el.className : "",
+      text: text,
+      role: el.getAttribute("role") || "",
+      ariaLabel: el.getAttribute("aria-label") || "",
+      nameAttr: el.getAttribute("name") || "",
+      placeholder: el.getAttribute("placeholder") || "",
+      testId: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || "",
+      inputType: el.getAttribute("type") || "",
+      labelText:
+        el.labels && el.labels.length ? String(el.labels[0].innerText || "").trim() : "",
+      nthOfType: nth,
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      outer: (el.outerHTML || "").slice(0, 300),
+    };
+  }
+
+  // 同一时刻只允许一个拾取会话：重复调用会让上一个立刻取消（避免两个 overlay 叠着）
+  let pickSession = null;
+
+  function startPick(args) {
+    return new Promise((resolve) => {
+      if (pickSession) pickSession.finish(null);
+
+      const overlay = document.createElement("div");
+      overlay.setAttribute("data-elementrpa", "pick-overlay");
+      overlay.style.cssText = [
+        "position:fixed",
+        "left:0",
+        "top:0",
+        "width:0",
+        "height:0",
+        "pointer-events:none",
+        "z-index:2147483647",
+        "border:2px solid #ff3b30",
+        "background:rgba(255,59,48,0.12)",
+        "border-radius:2px",
+      ].join(";");
+      document.documentElement.appendChild(overlay);
+
+      let done = false;
+      const timeoutMs = Number((args && args.timeout_ms) || 60000);
+      const timer = setTimeout(() => finish(null), timeoutMs);
+
+      function finish(value) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("click", onClick, true);
+        document.removeEventListener("keydown", onKey, true);
+        overlay.remove();
+        pickSession = null;
+        // info 为 null 表示用户按了 Esc 或超时——驱动据此返回 None（与 CDP 一致）
+        resolve(
+          value
+            ? { ok: true, count: 1, info: value }
+            : { ok: true, count: 0, cancelled: true }
+        );
+      }
+
+      function onMove(event) {
+        const el = document.elementFromPoint(event.clientX, event.clientY);
+        if (!el || el === overlay) return;
+        const r = el.getBoundingClientRect();
+        overlay.style.left = r.left + "px";
+        overlay.style.top = r.top + "px";
+        overlay.style.width = r.width + "px";
+        overlay.style.height = r.height + "px";
+      }
+
+      function onClick(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        const el = document.elementFromPoint(event.clientX, event.clientY);
+        finish(el ? pickDescribe(el) : null);
+      }
+
+      function onKey(event) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          finish(null);
+        }
+      }
+
+      document.addEventListener("mousemove", onMove, true);
+      document.addEventListener("click", onClick, true);
+      document.addEventListener("keydown", onKey, true);
+      pickSession = { finish };
+    });
+  }
+
+  function highlight(args) {
+    const rect = (args && args.rect) || {};
+    const x = Number(rect.x != null ? rect.x : rect.left || 0);
+    const y = Number(rect.y != null ? rect.y : rect.top || 0);
+    const width = Number(rect.width || 0);
+    const height = Number(rect.height || 0);
+    if (!width || !height) return { ok: false, count: 0, error: "rect 为空" };
+
+    const box = document.createElement("div");
+    box.setAttribute("data-elementrpa", "highlight");
+    box.style.cssText = [
+      "position:fixed",
+      `left:${x}px`,
+      `top:${y}px`,
+      `width:${width}px`,
+      `height:${height}px`,
+      "pointer-events:none",
+      "z-index:2147483647",
+      "border:2px solid #2e9e5b",
+      "background:rgba(46,158,91,0.12)",
+      "border-radius:2px",
+    ].join(";");
+    document.documentElement.appendChild(box);
+    setTimeout(() => box.remove(), Number((args && args.duration_ms) || 2000));
+    return { ok: true, count: 1 };
+  }
+
   function handle(message) {
     const args = message.args || {};
     switch (message.cmd) {
@@ -329,6 +466,10 @@
         return scroll(args);
       case "wait_for":
         return waitFor(args);
+      case "pick_element":
+        return startPick(args);
+      case "highlight":
+        return highlight(args);
       case "eval":
         return { ok: true, text: String(window.eval(args.script)), count: 1 };
       default:

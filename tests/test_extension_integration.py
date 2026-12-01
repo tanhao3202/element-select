@@ -217,3 +217,52 @@ def test_cli_info_reports_the_live_bridge(live: ExtensionBrowserDriver) -> None:
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "在线" in completed.stdout
+
+# ------------------------------------------------- picker 原语（PROD-06）
+
+
+def test_highlight_draws_a_short_lived_overlay(live: ExtensionBrowserDriver) -> None:
+    """页内 overlay 真的出现在 DOM 里，并按时自己消失（不依赖 Playwright）。
+
+    用 ``find`` 数 ``[data-elementrpa=highlight]``，而不是 ``eval``：
+    MV3 下页面上下文求值可能被 CSP 挡掉，而 find 走的是同一套 DOM 原语。
+    """
+    handle = live.locate(_css("#login-btn"))
+    live.highlight(handle.rect, duration_ms=300)
+
+    probe = {"engine": "css", "value": '[data-elementrpa="highlight"]'}
+    assert live._command("find", {"strategy": probe}, 2000)["count"] == 1
+
+    time.sleep(0.8)
+    assert live._command("find", {"strategy": probe}, 2000)["count"] == 0
+
+
+def test_pick_can_be_cancelled_by_timeout(live: ExtensionBrowserDriver) -> None:
+    """不点任何东西：页面侧计时器到点应返回 cancelled，而不是挂 60 秒。"""
+    started = time.monotonic()
+    assert live.pick_element(timeout_ms=400) is None
+    assert time.monotonic() - started < 5
+
+
+def test_build_candidates_counts_on_the_live_page(
+    live: ExtensionBrowserDriver,
+) -> None:
+    """候选推导与 CDP 共用一份，唯一命中的 id 选择器必须排在最前。"""
+    info = {
+        "tag": "button",
+        "id": "login-btn",
+        "classes": "",
+        "text": "登录",
+        "ariaLabel": "",
+        "labelText": "",
+        "placeholder": "",
+        "testId": "",
+        "inputType": "",
+        "nthOfType": 2,
+        "role": "",
+        "rect": {"x": 0, "y": 0, "width": 0, "height": 0},
+    }
+    candidates = live.build_candidates(info)
+    assert candidates, "至少应产出 id 选择器与结构路径"
+    assert candidates[0]["matched"] == 1
+    assert any(item["engine"] == "css" and item["value"] == "#login-btn" for item in candidates)

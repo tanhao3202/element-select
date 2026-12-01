@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from elementrpa.core.candidates import propose_candidates, rank_candidates
 from elementrpa.core.errors import (
     ActionFailed,
     AssertionFailed,
@@ -45,6 +46,9 @@ START_TIMEOUT_S = 8.0
 #: Cap for one command inside a locate round (§19.8): a stuck ``find`` must not
 #: burn the whole budget, but a busy page still deserves more than 250ms.
 MIN_COMMAND_MS = 2_000
+
+#: Slack on top of a pick session, so the page-side timer fires first.
+_PICK_TIMEOUT_SLACK_MS = 5_000
 MAX_COMMAND_MS = 30_000
 
 _TRANSPORT = "extension"
@@ -80,8 +84,6 @@ class BridgeClient(Protocol):
 UNSUPPORTED_HINTS: dict[str, str] = {
     "query": "扩展通道 v1 没有集合迭代；用 count() + 逐次 click/read，或切回 CDP（browser=\"cdp\"）",
     "screenshot": "DOM 层拿不到元素位图；需要截图就用 CDP 通道（browser=\"cdp\"）",
-    "pick_element": "抓取器依赖屏幕坐标与 Overlay，扩展通道不支持；抓取请走 CDP",
-    "build_candidates": "抓取器依赖 CDP 注入；候选策略请走 CDP 生成",
     "text_assert": "文本/取值断言 v1 不实现（半成品比对更危险）；改用 count/exists 或走 CDP",
     "wait_state": "DOM 层判不到 enabled/stable；改用 appear / disappear",
     "click_modifier": "DOM click 没有按键与坐标语义；右键/双击只能走 CDP",
@@ -268,10 +270,20 @@ class ExtensionBrowserDriver:
 
     @property
     def version(self) -> str:
-        """Extension version reported by the loaded extension (empty if old)."""
+        """Extension version reported by the loaded extension.
+
+        Returns ``""`` when nothing answers: the GUI asks for this to build a
+        label, and a closed bridge must not blow up a label.
+        """
         if self._extension_version is None:
-            result = self._command("info", {}, self.default_timeout_ms)
-            self._extension_version = str(result.get("version") or "")
+            try:
+                result = self._command("info", {}, self.default_timeout_ms)
+            except ContextGone:
+                return ""
+            version = str(result.get("version") or "")
+            if not version:
+                return ""
+            self._extension_version = version
         return self._extension_version
 
     # ---------------------------------------------------------------- tabs
@@ -832,20 +844,102 @@ class ExtensionBrowserDriver:
             UNSUPPORTED_HINTS["screenshot"],
         )
 
-    def pick_element(self, **_kwargs: Any) -> dict[str, Any] | None:
-        """The picker stays CDP-only (§19.9)."""
-        raise UnsupportedAction(
-            "pick_element",
-            "扩展通道",
-            "v1 不支持页面抓取",
-            UNSUPPORTED_HINTS["pick_element"],
-        )
+    # ------------------------------------------------- picker (PROD-06)
 
-    def build_candidates(self, _info: dict[str, Any]) -> list[dict[str, Any]]:
-        """Candidate generation needs the CDP pick script (§19.9)."""
-        raise UnsupportedAction(
-            "build_candidates",
-            "扩展通道",
-            "v1 不支持候选策略生成",
-            UNSUPPORTED_HINTS["build_candidates"],
-        )
+    @property
+    def current_url(self) -> str:
+        """URL of the tab actions operate on (mirrors ``BrowserDriver.page.url``)."""
+        try:
+            return self._current_tab()["url"]
+        except ContextGone:
+            return ""
+
+    def pick_element(self, *, timeout_ms: int = 60_000) -> dict[str, Any] | None:
+        """Wait for the user to click an element inside the page.
+
+        The content script draws the same hover outline as the CDP picker and
+        returns the **same info shape**, so Python-side candidate derivation is
+        shared between channels (``core/candidates.py``).
+
+        Args:
+            timeout_ms: Hard timeout for the pick session (page side).
+
+        Returns:
+            Element description, or ``None`` when the user pressed Esc / timed out.
+
+        Raises:
+            ActionFailed: The page could not be scripted, or the command hung.
+            ContextGone: The bridge/extension went away.
+        """
+        try:
+            result = self._client.send(
+                "pick_element",
+                {"timeout_ms": timeout_ms},
+                timeout_ms=timeout_ms + _PICK_TIMEOUT_SLACK_MS,
+            )
+        except ContextGone:
+            raise
+        except BridgeTimeout as exc:
+            raise ActionFailed(f"element picking failed: {exc}") from exc
+        if not result.get("ok"):
+            raise ActionFailed(f"element picking failed: {result.get('error')}")
+        if result.get("cancelled"):
+            return None
+        info = result.get("info")
+        return info if isinstance(info, dict) else None
+
+    def highlight(
+        self,
+        rect: Mapping[str, float] | None,
+        *,
+        duration_ms: int = 2_000,
+    ) -> None:
+        """Draw a short-lived page overlay around ``rect`` (viewport coords).
+
+        Args:
+            rect: ``{"x","y","width","height"}`` or ``{"left","top",...}``.
+            duration_ms: How long the box stays (page side removes it itself).
+
+        Raises:
+            ActionFailed: The page refused the overlay.
+        """
+        if not rect:
+            return
+        try:
+            result = self._client.send(
+                "highlight",
+                {"rect": dict(rect), "duration_ms": duration_ms},
+                timeout_ms=MIN_COMMAND_MS,
+            )
+        except ContextGone:
+            raise
+        except BridgeTimeout as exc:
+            raise ActionFailed(f"highlight failed: {exc}") from exc
+        if not result.get("ok"):
+            raise ActionFailed(f"highlight failed: {result.get('error')}")
+
+    def build_candidates(self, info: dict[str, Any]) -> list[dict[str, Any]]:
+        """Count every shared candidate proposal through ``find``.
+
+        Args:
+            info: Element description from :meth:`pick_element`.
+
+        Returns:
+            Candidates ``{"engine", "value", "matched", "note"}`` ranked the same
+            way as the CDP channel.
+        """
+        candidates: list[dict[str, Any]] = []
+        for proposal in propose_candidates(info):
+            try:
+                strategy = Strategy(
+                    engine=Engine(proposal["engine"]), value=proposal["value"]
+                )
+            except ValueError:
+                continue
+            found = self._find(strategy, MIN_COMMAND_MS)
+            if found.get("timed_out"):
+                continue
+            candidates.append(
+                {**proposal, "matched": int(found.get("count") or 0)}
+            )
+        return rank_candidates(candidates)

@@ -22,7 +22,7 @@ from typing import Any
 
 from playwright.sync_api import Error as PlaywrightError
 
-from elementrpa.core.errors import ElementRPAError
+from elementrpa.core.errors import ContextGone, ElementRPAError
 from elementrpa.core.models import Engine, Expect, Kind, ParamSpec, Target
 from elementrpa.core.render import (
     placeholders_in,
@@ -30,6 +30,7 @@ from elementrpa.core.render import (
     slice_to_placeholder,
 )
 from elementrpa.drivers.browser import DEFAULT_CDP_URL, BrowserDriver
+from elementrpa.drivers.extension import ExtensionBrowserDriver, ExtensionHandle
 from elementrpa.library.library import ElementLibrary, create_skeleton
 from elementrpa.picker.grab import (
     FLAT_TEMPLATE_STD,
@@ -99,7 +100,7 @@ class ElementPickerApp:
         self.current_ref: str | None = None
         self._current_target: Target | None = None
         self._draft_strategies: list[dict[str, Any]] = []
-        self._driver: BrowserDriver | None = None
+        self._driver: BrowserDriver | ExtensionBrowserDriver | None = None
         self._desktop_driver: Any | None = None
         self._desktop_key: str | None = None
         self.highlighter = ScreenHighlighter(root)
@@ -1056,12 +1057,17 @@ class ElementPickerApp:
         try:
             driver = self._get_driver()
             handle = driver.locate(target, timeout_ms=5000, params=params)
-            try:
-                handle.locator.scroll_into_view_if_needed(timeout=2000)
-            except PlaywrightError:
-                pass
-            handle.locator.highlight()
-            self._auto_clear_highlight(handle.locator)
+            if isinstance(handle, ExtensionHandle):
+                # 扩展通道没有 Playwright 的 outline，用页内 overlay 画同样的框；
+                # 消失由页面自己负责（HIGHLIGHT_MS），不需要 _auto_clear_highlight
+                driver.highlight(handle.rect, duration_ms=HIGHLIGHT_MS)
+            else:
+                try:
+                    handle.locator.scroll_into_view_if_needed(timeout=2000)
+                except PlaywrightError:
+                    pass
+                handle.locator.highlight()
+                self._auto_clear_highlight(handle.locator)
         except ElementRPAError as exc:
             self._set_status(f"验证失败：{type(exc).__name__}", "error")
             messagebox.showerror("验证失败", str(exc), parent=self.root)
@@ -1348,13 +1354,28 @@ class ElementPickerApp:
     def _grab_browser(self) -> None:
         """Pick an element from the live page, then save it to the library.
 
-        The pick runs on a worker thread with its own CDP connection so the Tk
-        window stays responsive while waiting for the user's click.
+        The pick runs on a worker thread with its **own** driver (same channel as
+        the session) so the Tk window stays responsive while waiting for the
+        user's click — Playwright sync objects are bound to their creating thread,
+        so the connection cannot be shared with the GUI thread.
+
+        Channel choice: CDP when a debugging port answers, otherwise the browser
+        extension (PROD-06), so grabbing works in a normally-launched Chrome.
         """
         if self.library is None:
             return
 
-        cdp_url = self._driver.cdp_url if self._driver is not None else DEFAULT_CDP_URL
+        # 先确定通道（会顺带连接一次），再在 worker 里另建同通道驱动：
+        # Playwright 的同步对象绑定线程，不能拿到工作线程里用。
+        try:
+            active = self._get_driver()
+        except ElementRPAError as exc:
+            messagebox.showerror("抓取失败", str(exc), parent=self.root)
+            self._set_status("抓取失败：浏览器通道不可用", "error")
+            return
+        extension_channel = isinstance(active, ExtensionBrowserDriver)
+        cdp_url = self._cdp_url()
+
         self._set_status(
             "抓取模式：请切到目标页面，点击要抓取的元素（Esc 取消，60 秒超时）", "idle"
         )
@@ -1363,7 +1384,11 @@ class ElementPickerApp:
         results: queue.Queue[tuple[str, Any]] = queue.Queue()
 
         def worker() -> None:
-            driver = BrowserDriver(cdp_url)
+            driver: BrowserDriver | ExtensionBrowserDriver = (
+                ExtensionBrowserDriver(autostart=True)
+                if extension_channel
+                else BrowserDriver(cdp_url)
+            )
             try:
                 driver.connect()
                 try:
@@ -1418,7 +1443,7 @@ class ElementPickerApp:
             self.root,
             kind=Kind.BROWSER,
             summary=_browser_summary(info),
-            source=f"{driver.page.url[:100]}   ·   Chrome {driver.version}",
+            source=f"{driver.current_url[:100]}   ·   {self._channel_label()}",
             candidates=candidates,
             groups=self._browser_groups(),
             default_group=self._suggest_group(),
@@ -1464,10 +1489,14 @@ class ElementPickerApp:
 
         url = ""
         version = ""
+        channel_note = ""
         if self._driver is not None:
             try:
-                url = self._driver.page.url
-                version = self._driver.version
+                url = self._driver.current_url
+                if isinstance(self._driver, ExtensionBrowserDriver):
+                    channel_note = f"扩展通道 v{self._driver.version}"
+                else:
+                    version = self._driver.version
             except ElementRPAError:
                 pass
 
@@ -1479,6 +1508,9 @@ class ElementPickerApp:
             browser_version=version,
             params=params,
         )
+        if channel_note and target.capture is not None:
+            # browser_target 只认识 "Chrome x.y"，扩展通道单独标注，别假装是 Chrome 版本
+            target.capture.note = f"{target.capture.note} · {channel_note}"
 
         # Capture the element itself before writing: the screenshot is what makes
         # a broken selector diagnosable later (roadmap CAP-01).
@@ -1808,11 +1840,44 @@ class ElementPickerApp:
 
     # ------------------------------------------------------- driver lifecycle
 
-    def _get_driver(self) -> BrowserDriver:
+    def _get_driver(self) -> BrowserDriver | ExtensionBrowserDriver:
+        """Return a connected browser driver, choosing the available channel.
+
+        CDP first (full capabilities), then the extension (no debugging port
+        needed). Raises ``ContextGone`` with both fixes when neither answers —
+        the same ordering as ``RPA(browser="auto")`` (DESIGN §19.5).
+        """
         if self._driver is None:
-            self._driver = BrowserDriver()
-            self._driver.connect()
+            self._driver = self._open_browser_driver()
         return self._driver
+
+    def _open_browser_driver(self) -> BrowserDriver | ExtensionBrowserDriver:
+        cdp = BrowserDriver(self._cdp_url())
+        try:
+            cdp.connect()
+            return cdp
+        except ContextGone:
+            cdp.close()
+
+        self._set_status("CDP 不可用，改用浏览器扩展通道…", "idle")
+        self.root.update_idletasks()
+        extension = ExtensionBrowserDriver(autostart=True)
+        extension.connect()
+        return extension
+
+    def _cdp_url(self) -> str:
+        return self._driver.cdp_url if isinstance(self._driver, BrowserDriver) else DEFAULT_CDP_URL
+
+    def _is_extension_channel(self) -> bool:
+        return isinstance(self._driver, ExtensionBrowserDriver)
+
+    def _channel_label(self) -> str:
+        """Human label for the active channel (shown in the grab dialog)."""
+        if isinstance(self._driver, ExtensionBrowserDriver):
+            version = self._driver.version
+            return f"扩展通道 v{version}" if version else "扩展通道"
+        version = self._driver.version if self._driver is not None else ""
+        return f"Chrome {version}" if version else "Chrome"
 
     def _auto_clear_highlight(self, locator: Any) -> None:
         """Remove the page highlight after :data:`HIGHLIGHT_MS` milliseconds.
