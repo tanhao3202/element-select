@@ -14,41 +14,47 @@
 - 浏览器接管：路径 A（CDP，PoC）→ 路径 B（扩展桥，产品化），终态双通道。
 - 元素库：`library/` 固定，分组目录强制 ASCII（中文在 `name` / `_group.yaml` `title`）；
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
-- 版本：git `master`，tag 有 `v0.1.0` / `v0.2.0` / `v0.2.1` / `v0.4.0` / `v0.5.0`；
-  **v0.6.0 已发布（2026-12-01，tag `v0.6.0` = `d3770be`：扩展通道 PROD-01 + 凭据 PROD-04
-  + 原生消息 PROD-02 S1/S2/S3）**。远端 **SSH**：`git@gitee.com:tanhao3202/element-select.git`
-  （2026-12-01 本机实测可推，旧记忆里"本机仍是 HTTPS"已过期）。
+- 版本：git `master`，已发布 `v0.1.0` / `v0.2.0` / `v0.2.1` / `v0.4.0` / `v0.5.0` /
+  **`v0.6.0`（扩展通道 + 凭据 + 原生消息）/ `v0.7.0`（便携包）/ `v0.7.1` / `v0.8.0`（当前）**。
+  远端 **SSH**：`git@gitee.com:tanhao3202/element-select.git`（本机实测可推）；本机 `origin`
+  仍是 HTTPS 也能拉推，两种都行，别为此改配置。
   CLI 有 `--version`（Typer 需 `is_eager=True`，否则无子命令时报 Missing command）。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
-- 当前 **v0.2.1 + DESK-01~04 + IMG-01/02/03 + UX-01（未发布）**：v0.2.0 = 浏览器 P0 全部
-  （CLI / 导入导出 + id 重映射 / 抓取截图 / URL 守卫 / 自愈 / wait·assert·scroll / 集合增强 /
-  多标签 iframe）；v0.2.1 = UX-02~05 + `__version__` 动态化 + CI；DESK-01 = 桌面 UIA 只读 dump；
-  DESK-02 = 5 个 UIA 引擎 + locate/count/read/click/input + **`RPA` 按 kind 路由** + 最小化语义；
-  DESK-03 = 桌面抓取（倒计时点选 → Win32 定窗 → rect 最小面积取控件 → 候选 → 入库）；
-  DESK-04 = 桌面验证高亮（穿透/不抢焦点/DPI）；IMG-01 = 图片定位（`template` 引擎 + mss 抓屏 +
-  OpenCV 匹配 + NMS + `img match` CLI）；IMG-02 = 图片 click + 链尾跨库兜底（`Strategy.timeout`
-  独立预算 + 物理→逻辑坐标换算）；IMG-03 = 图片抓取（全屏框选 → `tpl/<名>_<缩放>.png` +
-  capture 环境 + 同名追加变体，图片库闭环）；UX-01 = 抓取设参数。
-  **280 项测试**（206 passed / 35 skipped / 39 deselected），ruff 0。**P4 已全部完成。**
+- 当前 **v0.8.0**：三库 ✅ + 执行层 ✅ + 产品化 4/5。里程碑：v0.2.0 浏览器 P0；v0.2.1
+  选择器体验 + CI 闸门；v0.4.0 桌面（DESK-01~04）+ 图片（IMG-01~03）；v0.5.0 流程/数据/报告；
+  v0.6.0 扩展通道 PROD-01 + 凭据 PROD-04 + Native Messaging PROD-02（`browser="native"`、
+  `auto` = CDP→native→HTTP、三通道一致性 8 项 + 故障用例）；v0.7.0 PyInstaller **onedir** 便携包
+  （PROD-03，三入口、`_internal/extension` 随包、`bundle_root`/`data_root` 双根、`elementrpa
+  chrome`/`setup`、不带浏览器、336MB）；v0.7.1 / v0.8.0 修首次运行（选择器启动先选目录、
+  缺库即建）。**扩展已迁到仓库 `extension/`（原 `poc/browser_ext/`），manifest 0.4.0**。
 - 环境：**本工作区 `.venv` 实测 CPython 3.13.13**（另一台机器是 3.13.14）。
   **系统 `UV_PYTHON` 已删**；`UV_INDEX_URL`=阿里云 → uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
-- 进度（2026-12-01 08:35 本机实跑复核）：**473 项** = 398 passed / 36 skipped（无 CDP、影刀未开）/
-  39 deselected（gui/desktop/screen）；`ruff` 0；本地闸门 `bash scripts/ci.sh`（`--basetemp=.cache/pt`）。
-  P1 三库 7/10（SAP 暂缓）、P2 执行层 5/5、**P3 产品化 2/5（PROD-01 + PROD-04）**、P4 5/5。
+- 进度（2026-12-01 19:20 本机实跑复核，拉取 v0.8.0 后）：**576 项** = 527 passed / 49 skipped
+  （无 CDP、影刀未开、无交互显示）；`ruff` 0；本地闸门 `bash scripts/ci.sh`（`--basetemp=.cache/pt`）。
+  P1 三库 7/10（SAP 暂缓）、P2 5/5、**P3 4/5（PROD-01/02/03/04，只剩 PROD-05 CI 托管）**、P4 5/5。
   P2 新增：`core/runner.py`（流程）、`core/report.py`（JSON/HTML）、数据驱动（CSV/xlsx）、
   `elementrpa run`、`cred set/list/rm`（DPAPI + `{{creds.name}}` + UIPI）。
-  **PROD-01 已实现**（2026-11-30，未发版）：`extension/bridge.py`（`/poll` `/result` `/page/*`
-  + `/info` + `/command`）、`extension/client.py`、`drivers/extension.py`（799 行，12 方法 + 能力拒收）、
-  `core/urls.py`、`RPA(browser="auto"|"cdp"|"extension")` + `rpa.transport`、`ActionResult.transport`
-  → 报告「通道」列、CLI `bridge serve/info`；扩展 manifest **0.3.0**（`host_permissions` 扩到
-  `http(s)://*/*`，**升级需在 chrome://extensions 重新加载并重新授权**）。
+  **PROD-01 已随 v0.6.0 发布**：`extension/bridge.py`（`/poll` `/result` `/page/*` + `/info`
+  + `/command`）、`extension/client.py`、`drivers/extension.py`、`core/urls.py`、
+  `RPA(browser="auto"|"cdp"|"extension")` + `rpa.transport`、`ActionResult.transport` → 报告
+  「通道」列、CLI `bridge serve/info`；扩展 `host_permissions` 扩到 `http(s)://*/*`
+  （**升级需在 chrome://extensions 重新加载并重新授权**）。
+  **PROD-02 原生消息**：`native/`（帧 codec + 双半双工管道 + host）、`elementrpa native install/info/uninstall`、
+  `NativeMessagingClient`、`browser="native"`；端口/页面归属收敛到唯一桥实现。
+  **PROD-03 打包**：`packaging/` + PyInstaller onedir；升级演练踩过「残留 dist-info 让 `--version`
+  读旧版」→ 改用定名 `_version.txt`（DESIGN §21.4）。
+- **真机现状（2026-12-01 云端记录）**：扩展已加载（ID `mbccbedmfmfagdkjkchgndkokmkdcfdf`，
+  0.4.0，装在 `%LOCALAPPDATA%\elementRPA\extension`），native host 注册指向便携包
+  `D://projects//myrpa01//elementrpa-native-host.exe`；**用户日常 Chrome 没有
+  `--remote-debugging-port` → 9222 不监听 → 执行通道可用、抓取通道不可用**，
+  抓元素必须先 `elementrpa chrome` 起独立调试 profile（抓取器只走 CDP）。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管
   CI，PROD-05 仅「配置就绪」。
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
-- 计划：**SAP 暂缓**（2026-11-30 决定）；DESK/IMG/P2/P4 均完成，PROD-01 + PROD-04 已完成未发版。
-  **下一步 PROD-02**（Native Messaging + 双通道探测；同一套 integration 用例两通道各跑一遍）→
-  PROD-03 打包（PyInstaller onedir + `poc/browser_ext` 迁 `extension/` + 安装引导）→ PROD-05 托管 CI。
+- 计划：**SAP 暂缓**；P1/P2/P4 与 P3 前四项全部完成。**只剩 PROD-05**（CI 托管：配置已在
+  `.github/workflows/ci.yml` + `scripts/ci.sh`，卡在 Gitee 个人仓库无托管 CI，接 GitHub 镜像或
+  Gitee Go 跑通一次即可勾选）。
   已定案不再回头：v1 `goto` **不加** `navigate`（`open_tab` 新开 tab）；`assert_that(visible)`
   用 `getClientRects().length > 0` 近似并标注。
   **端口坑**：PoC `poc/browser_ext/serve.py` 与生产桥默认同为 `127.0.0.1:8765` / `dev-poc`，
