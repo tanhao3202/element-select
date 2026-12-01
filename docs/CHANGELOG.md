@@ -1,6 +1,25 @@
 # 变更说明
 
-## 未发布 · 2026-12-01 — PROD-02 S3：三通道一致性 + 故障用例
+## v0.6.0 · 2026-12-01（发布摘要）
+
+P3 产品化的两块（PROD-01 扩展通道、PROD-04 凭据与权限）加上 PROD-02 Native Messaging 三步
+（S1/S2/S3）一并发布。浏览器侧至此有 **CDP / native / HTTP 三条可互换通道**：
+有调试端口走 Playwright，没端口走扩展，扩展还能选择不要端口的 native 通道。
+**533 项测试**（458 passed / 36 skipped 无 CDP / 39 deselected），`ruff` 0，`scripts/ci.sh` 全绿。
+
+| 范围 | 内容 |
+|------|------|
+| 扩展通道（PROD-01） | `ExtensionBrowserDriver`（12 方法 + 能力拒收，不支持的能力显式 `UnsupportedAction` 而非静默降级）；生产桥 `/info` `/command`；`RPA(browser="auto"\|"cdp"\|"extension")` 路由；`ActionResult.transport` 进报告「通道」列 |
+| 凭据与权限（PROD-04） | DPAPI **整文件加密**的凭据库（名字与值都进密文）+ 流程里 `{{creds.name}}` + `cred set/list/rm` + 操作管理员窗口前的 UIPI 完整性检查 |
+| 原生消息（PROD-02 S1） | 4 字节长度帧 codec + 两条**半双工**命名管道 + host（Chrome 拉起，纯透传）+ `native install/uninstall/info`，注册全在 HKCU 不需要管理员 |
+| 原生消息（PROD-02 S2） | `NativeMessagingClient`（与 HTTP 客户端同接口）+ `browser="native"` + `transport="native"`；`auto` = CDP(0.3s) → native(1s) → HTTP(1s)，回落写 `RPA.notes` |
+| 原生消息（PROD-02 S3） | 三通道一致性（8 项确定性用例 + `scripts/parity_3way.py` 真机逐字段比对）+ 三条故障用例（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
+| 扩展部署 | 加载目录与版本库解耦：`%LOCALAPPDATA%\elementRPA\extension` 由 `native install` 部署，部署时校验 `key`→ID 并报告版本漂移（DESIGN §20.11） |
+| 排障与工程化 | 端口归属契约（§18.7）：第二个桥直接 WinError 10048，不再静默双绑；`ci.sh` 的 basetemp 改为每次唯一目录（固定名会让 pytest 在启动时 rmtree 失败，误报 200 个 setup 错误） |
+| **破坏性变更** | 扩展升到 **0.4.0**：manifest 加了固定 `key`，**ID 从"按路径派生"改为"按 key 派生"**（`mbccbedmfmfagdkjkchgndkokmkdcfdf`）。已装用户必须**移除后重新加载**，只点「重新加载」ID 不会变，host 的 `allowed_origins` 会对不上。加载目录也从 `poc/browser_ext` 改为安装目录 |
+| 未包含 | PROD-03 打包分发、PROD-05 托管 CI、SAP-00~02（需 BASIS 开服务器端 scripting） |
+
+## v0.6.0 · 2026-12-01 — PROD-02 S3：三通道一致性 + 故障用例
 
 **范围**：把 PROD-02 的验收补齐（DESIGN §20.6）。不改传输、不改驱动、不加原语。
 
@@ -32,7 +51,7 @@ content script，所以能确定性断言并进 CI；跨通道则是三种定位
 三者逐字段相同。`native` 比 `extension` 快约 30 倍——没有"桥 + 120ms 轮询"这一层，
 正好印证 §20.1 的动机。
 
-## 未发布 · 2026-12-01 — PROD-02 S2：`NativeMessagingClient` + `browser="native"`
+## v0.6.0 · 2026-12-01 — PROD-02 S2：`NativeMessagingClient` + `browser="native"`
 
 **范围**：把驱动接到 native 通道上（DESIGN.md §20.2 / §20.5）。**没有**改扩展、没有改指令协议、
 没有删 HTTP 桥——三通道并存，`auto` 按契约顺序探测。
@@ -75,7 +94,7 @@ click -> action=click matched=1 transport=native
 
 **兼容性**：CDP 可用时 `auto` 行为不变；CDP 不可用时最多多花 1s 探测 native。Python API 无破坏性变化。
 
-## 未发布 · 2026-12-01 — 扩展部署到固定目录 + `native info` 漂移检测
+## v0.6.0 · 2026-12-01 — 扩展部署到固定目录 + `native info` 漂移检测
 
 **范围**：修掉「重启 Chrome 后扩展消失」的真机故障，并把「手工复制扩展」收进 `native install`。
 **没有**改指令协议、没有改扩展本体（仍是 0.4.0）、没有动 HTTP 桥。
@@ -102,7 +121,7 @@ click -> action=click matched=1 transport=native
 `%LOCALAPPDATA%\elementRPA\extension`（先跑一次 `elementrpa native install` 生成）。
 Python API 无变化。
 
-## 未发布 · 2026-12-01 — PROD-02 S1：native messaging host 骨架
+## v0.6.0 · 2026-12-01 — PROD-02 S1：native messaging host 骨架
 
 **范围**：`DESIGN.md §20` 的第一步。让扩展与 Python 之间多一条**不需要端口**的通道：
 Chrome 拉起 host 进程 → host 连驱动的命名管道 → 帧透传。
@@ -129,7 +148,7 @@ Chrome 拉起 host 进程 → host 连驱动的命名管道 → 帧透传。
 - HTTP 轮询通道保持不变（`config.js` 的 `native_host` 留空即可只走 HTTP）。
 - Python API 无变化：S1 只加 CLI 与新模块，`RPA(browser="native")` 属 **S2**。
 
-## 未发布 · 2026-12-01 — 端口归属与提示文案修复
+## v0.6.0 · 2026-12-01 — 端口归属与提示文案修复
 
 **范围**：修掉三处「按提示操作会走错路」的不一致（不是新功能，都是排障成本）。
 **主题**：让「连不上」的四种原因各自说清楚，并把 8765 收敛到唯一一份桥实现。
@@ -149,7 +168,7 @@ Chrome 拉起 host 进程 → host 连驱动的命名管道 → 帧透传。
 **兼容性**：Python API 无变化。行为变化一处：以前第二个桥能静默绑同一端口，现在报错——
 这正是想要的（两个桥共存时"时好时坏"比直接报错难查得多）。
 
-## 未发布 · 2026-11-30 — 浏览器扩展通道驱动（PROD-01）
+## v0.6.0 · 2026-11-30 — 浏览器扩展通道驱动（PROD-01）
 
 **范围**：路线图 PROD-01 的 Python 侧收尾——`ExtensionBrowserDriver` + 生产桥 + 门面路由 +
 通道可观测。契约见 `DESIGN.md §19`（实现落点 §19.11）。
@@ -216,7 +235,7 @@ elementrpa bridge info           # 退出码 0=桥+扩展都在线，1=不通
 | `poc/browser_ext/{manifest,background,content}.js(on)` | `use_tab`、任意 http(s) 页、`index` 选取、`scroll` 支持 `dx/dy`；manifest 0.3.0 |
 | `tests/test_extension_bridge.py` / `test_extension_driver.py` / `test_extension_integration.py` | **新增** 43 项（协议 / 假扩展 / 真机） |
 
-## 未发布 · 2026-11-30 — 浏览器扩展桥 PoC（PROD-01 前置验证）
+## v0.6.0 · 2026-11-30 — 浏览器扩展桥 PoC（PROD-01 前置验证）
 
 **范围**：MV3 扩展骨架 + **八个原语**（`find / click / read_text / input / scroll / wait_for /
 list_tabs / eval`）+ 本地 HTTP 桥 + 一键运行的 PoC 脚本；
@@ -248,7 +267,7 @@ role / text / css 三条策略在 `#login-btn` 上得到完全相同的矩形；
 - **`match` 在 `Strategy` 上，不在 `value` 里** → 扩展必须读 `strategy.match`；
   `text` 引擎要取**最深命中**才与 Playwright 的 `text=` 一致。
 
-## 未发布 · 2026-11-30 — 凭据与权限（PROD-04）
+## v0.6.0 · 2026-11-30 — 凭据与权限（PROD-04）
 
 **范围**：DPAPI 加密的凭据库 + `{{creds.name}}` 渲染 + `elementrpa cred set/list/rm` +
 `rpa.cred()`；桌面驱动 attach 时检查 UIPI 完整性级别，高于本进程直接拒绝并给提权路径。

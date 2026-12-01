@@ -192,7 +192,7 @@
 
 | 项 | 值 |
 |----|----|
-| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1）；PROD-04 + PROD-01 + PROD-02 在 CHANGELOG「未发布」，下次发 **v0.6.0** |
+| 当前版本 | **v0.6.0**（2026-12-01 CHANGELOG 已收口，tag 待打）；历史 tag：v0.1.0 / v0.2.0 / v0.2.1 / v0.4.0 / v0.5.0。P3 产品化 **3/5** |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
 | 测试 | **533 项** = 458 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 46 项 + 通道一致性 8 项 |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（basetemp 每次唯一目录） |
