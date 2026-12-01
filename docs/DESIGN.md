@@ -2226,6 +2226,12 @@ hook 全没了 —— GUI 因此拿不到 `TCL_LIBRARY`，报
   隐藏，否则扩展每次重连都会闪一个黑窗。
 - **`host_executable()` 取 `sys.executable` 的同级目录**：源码指向
   `.venv/Scripts`，冻结指向 exe 目录。同一规则覆盖两种形态，所以冻结不需要特判。
+- **版本号靠定名文件，不能只靠 dist-info**：`importlib.metadata` 按 dist-info
+  **目录名**定位，而覆盖式升级不删旧文件 —— 0.7.0 叠在 0.6.0 上会同时存在
+  `element_select_rpa-0.6.0.dist-info` 与 `-0.7.0.dist-info`，`version()` 可能仍
+  返回 0.6.0。打包时额外写一个**定名**文件 `_internal/elementrpa/_version.txt`
+  （就地覆盖，永远是最新的），`_resolve_version()` 优先读它、回退 metadata。
+  这个缺陷只有**升级演练**能发现，单元测试和全新安装都不会暴露。
 
 ### 21.5 升级约定
 

@@ -1,6 +1,32 @@
 # 变更说明
 
-## 未发布 · 2026-12-01 — PROD-03：PyInstaller 便携包（onedir）
+## v0.7.0 · 2026-12-01（发布摘要）
+
+**主题**：从"源码可用"到"解压可用"。第一个带便携包的版本。
+
+| 范围 | 内容 |
+|---|---|
+| **便携包（PROD-03）** | PyInstaller onedir 三入口（CLI / 元素选择器 / native host），336 MB（playwright driver 112 MB）。**不带浏览器**——用机器上已有的 Chrome |
+| 路径契约 | `bundle_root()`（`_internal/`，只读资源）与 `data_root()`（exe 目录，用户数据）分开，升级只替换程序文件，`library/` 原地保留 |
+| 新命令 | `elementrpa chrome`（独立 profile 起可调试 Chrome，替代打包后不存在的 bat）；`elementrpa setup`（建库 + 部署扩展 + 注册 host） |
+| 修复 | `RPA` / `run` / picker 三处用 `Path.cwd()` 定位库，打包后双击启动会找错目录 |
+
+**破坏性变更**：无。源码用法完全不变（源码下的数据根仍是 cwd）；已装用户只要不覆盖
+`library/`，升级无感。
+
+**已知限制**（都是浏览器侧的安全设计，不是本项目的缺陷）：
+
+- 扩展仍需在 `chrome://extensions` **手动加载一次**：Chrome 137+ 从品牌版删除了
+  `--load-extension`，而该页面是特权 WebUI，程序无法代劳。
+- 调试端口必须用**独立 profile**：Chrome 136+ 拒绝在默认 profile 上开
+  `--remote-debugging-port`，所以"让你日常用的 Chrome 静默带调试端口"这条路已不存在。
+- **干净机器解压即用未做第三方环境验证**：本机装有 Python，只能证明产物自带运行时可用，
+  不能证明在完全没有开发环境的 Win10/11 上也能跑。
+
+**验收**：560 项测试（485 passed / 36 skipped / 39 deselected）+ ruff 0；三个 exe 真机
+跑通；v0.6.0 → v0.7.0 覆盖升级演练后库文件数量、体积与内容哈希均未变，且版本号正确。
+
+## v0.7.0 · 2026-12-01 — PROD-03：PyInstaller 便携包（onedir）
 
 **范围**：把项目打成可解压直用的目录，**不带浏览器、不带 Chromium**。浏览器用用户
 机器上已有的 Chrome，`elementrpa chrome` 负责以可调试方式启动它。契约见 DESIGN §21。
@@ -13,6 +39,7 @@
 | D | `elementrpa setup` | 首次安装一条命令：建 `library/{browser,desktop,image,flows}` + 部署扩展 + 注册 native host，最后打印"只能在浏览器里手动完成"的那一步 |
 | E | `packaging/` | `elementrpa.spec`（三入口 + playwright driver + 扩展随包）、`build.py`（清理/构建/重命名/自检/生成使用说明）、`entry/` 三个入口脚本 |
 | F | 产物自带 `使用说明.txt` | 三步开始用 + 目录说明 + 升级注意事项，避免用户第一眼看到 `library root does not exist` |
+| G | **升级后版本号读旧版（修复）** | 覆盖式升级会残留旧的 `element_select_rpa-0.6.0.dist-info`，`importlib.metadata` 可能命中它，导致 0.7.0 报成 0.6.0。改为优先读 `_internal/elementrpa/_version.txt`（定名文件，就地覆盖）。**升级演练发现，单元测试覆盖不到** |
 
 **产物**：`elementrpa.exe`（CLI）、`elementrpa-picker.exe`（GUI）、`elementrpa-native-host.exe`
 （native host，隐藏控制台）+ `_internal/` + `使用说明.txt`，共 336 MB（playwright driver 112 MB）。
@@ -23,9 +50,16 @@
 2. `EXE(pyz, a.scripts, ...)` 让三个 EXE 都跑第一个入口（picker 会打印 Typer 的 Missing command）。
 3. 按名筛脚本会丢掉 `pyi_rth_*` runtime hooks → GUI 失去 `TCL_LIBRARY`，报 `Can't find a usable init.tcl`。
 
-**真机验收**：`--version` → 0.6.0；picker 窗口正常打开；杀掉 host 后 Chrome 按新
+**真机验收**：`--version` → 0.7.0；picker 窗口正常打开；杀掉 host 后 Chrome 按新
 manifest 拉起打包的 host，`native info` 报「扩展在线」；`chrome --port 9334` 端口就绪；
-`setup` 建出库骨架并注册。测试 **551 项 = 476 passed / 36 skipped / 39 deselected**，ruff 0。
+`setup` 建出库骨架并注册。
+
+**升级演练**（v0.6.0 → v0.7.0，覆盖式解压）：`library/` 30 个文件 / 23179 字节 / 标记
+元素哈希全部不变。演练**暴露了一个真 bug** —— 残留的旧 dist-info 会让 `--version`
+读成旧版本（见变更 G）；修完后在同一个"新旧 dist-info 并存"的最坏状态下重演，
+版本正确变为 0.7.0，库依旧不变。
+
+测试 **560 项 = 485 passed / 36 skipped / 39 deselected**，ruff 0。
 
 ## v0.6.0 · 2026-12-01 — 扩展本体迁到 `extension/`
 

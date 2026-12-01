@@ -190,15 +190,15 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-12-01 11:45 快照，本机实跑复核）
+## 当前状态（2026-12-01 13:10 快照，本机实跑复核）
 
 **版本与质量**
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v0.6.0**（2026-12-01 已发布，tag `v0.6.0` = `d3770be`）；历史 tag：v0.1.0 / v0.2.0 / v0.2.1 / v0.4.0 / v0.5.0。P3 产品化 **4/5** |
+| 当前版本 | **v0.7.0**（2026-12-01 已发布，tag `v0.7.0`）；历史 tag：v0.1.0 / v0.2.0 / v0.2.1 / v0.4.0 / v0.5.0 / v0.6.0。P3 产品化 **4/5** |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
-| 测试 | **551 项** = 476 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 + native 48 + 通道一致性 8 + 打包路径 20 |
+| 测试 | **560 项** = 485 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 + native 48 + 通道一致性 8 + 打包路径与版本 29 |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（basetemp 每次唯一目录） |
 
 **能力面**
@@ -210,7 +210,7 @@
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
-| 打包（PROD-03） | **已完成**（2026-12-01 11:40，DESIGN §21）：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器** |
+| 打包（PROD-03） | **已发布（v0.7.0）**：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器**。升级演练暴露并修掉「残留 dist-info 让 `--version` 读旧版」的缺陷（改用定名 `_version.txt`，DESIGN §21.4） |
 | 产品化剩余 | 只剩 **PROD-05 CI 托管**（配置就绪，卡在平台：Gitee 个人仓库无托管 CI） |
 
 **已定案（2026-11-30，不再回头）**

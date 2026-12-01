@@ -9,6 +9,7 @@ Public surface (v0, browser support):
 
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
+from pathlib import Path
 
 from elementrpa.actions.api import RPA
 from elementrpa.core.errors import (
@@ -58,7 +59,31 @@ __all__ = [
     "TargetNotFound",
 ]
 
-try:
-    __version__ = _pkg_version("element-select-rpa")
-except PackageNotFoundError:  # 直接跑源码、包未安装时的兜底
-    __version__ = "0.0.0+unknown"
+def _resolve_version(marker: Path | None = None) -> str:
+    """Version string: bundled marker first, then package metadata.
+
+    The marker exists because ``importlib.metadata`` keys off the **directory
+    name** (``element_select_rpa-0.7.0.dist-info``), and a portable upgrade
+    overwrites files without deleting anything — so the old version's directory
+    survives and ``version()`` can keep returning it. A fixed-name file is
+    overwritten in place, so it always holds the running build's version.
+
+    Args:
+        marker: Override for the bundled marker path (tests).
+    """
+    if marker is None:
+        marker = Path(__file__).with_name("_version.txt")
+    try:
+        if marker.is_file():
+            bundled = marker.read_text(encoding="utf-8").strip()
+            if bundled:
+                return bundled
+    except OSError:  # 未打包 / 只读介质 / 编码异常都退回 metadata
+        pass
+    try:
+        return _pkg_version("element-select-rpa")
+    except PackageNotFoundError:  # 直接跑源码、包未安装时的兜底
+        return "0.0.0+unknown"
+
+
+__version__ = _resolve_version()

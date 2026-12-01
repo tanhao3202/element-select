@@ -119,6 +119,7 @@ _internal\\    程序依赖与扩展源，不要手动改。
 ----
 用新版本覆盖 exe 与 _internal\\ 即可，library\\ 与 reports\\ 原地保留。
 覆盖前先关掉 Chrome，否则 _internal 里的 native host 被占用会覆盖失败。
+想更干净：先删掉 _internal\\ 再解压（旧文件不会残留）；library\\ 与 reports\\ 切勿删。
 """
 
 

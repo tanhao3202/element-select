@@ -18,6 +18,7 @@ Resulting layout in ``dist/elementrpa/``::
 library survives it (``paths.data_root`` vs ``paths.bundle_root``).
 """
 
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, copy_metadata
@@ -42,6 +43,17 @@ hiddenimports += pw_hidden
 # ``__version__`` comes from importlib.metadata. A frozen build has no dist-info
 # unless it is copied in, and then ``--version`` reports 0.0.0+unknown.
 datas += copy_metadata("element-select-rpa")
+
+# ...but dist-info keys off a version-bearing **directory name**, and a portable
+# upgrade overwrites files without deleting anything, so a 0.7.0 payload dropped
+# over a 0.6.0 install leaves both directories and metadata may still report
+# 0.6.0. This fixed-name marker is overwritten in place instead, and
+# ``elementrpa._resolve_version`` prefers it. Found by the upgrade rehearsal,
+# not by any unit test.
+_version_marker = ROOT / "build" / "_version.txt"
+_version_marker.parent.mkdir(parents=True, exist_ok=True)
+_version_marker.write_text(_pkg_version("element-select-rpa"), encoding="utf-8")
+datas += [(str(_version_marker), "elementrpa")]
 
 def _extension_datas() -> list[tuple[str, str]]:
     """Collect the extension as ``(src_file, dest_dir)`` pairs for ``datas``.
