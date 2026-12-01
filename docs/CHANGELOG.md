@@ -19,6 +19,8 @@
 | D | 候选推导抽成 `core/candidates.py`，CDP 与扩展共用一份 | 重构 | 否（对外行为一致） |
 | E | picker：CDP 不通时自动改用扩展通道；验证/抓取按通道分支 | 新功能 | 否 |
 | F | `BrowserDriver.current_url` 属性（与扩展驱动同名，picker 不再摸 `page`） | 新功能 | 否 |
+| G | 拾取/验证**跟随活动标签页**（`follow_active_tab`），不再被旧 `goto` 钉住的 tab 劫持 | 修 bug | 否 |
+| G | 拾取/验证**跟随活动标签页**（`follow_active_tab`），不再被旧 `goto` 钉住的 tab 劫持 | 修 bug | 否 |
 
 ### 2. 行为说明
 
