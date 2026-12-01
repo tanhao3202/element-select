@@ -1,6 +1,8 @@
 # 安装浏览器扩展（路径 B）
 
-> 扩展目录：`poc/browser_ext/`（PROD-03 会迁移到 `extension/`）。装一次即可，Chrome 重启后仍在。
+> 扩展源在 `poc/browser_ext/`（PROD-03 会迁到 `extension/`），但**不要在 Chrome 里加载它**：
+> 先跑 `elementrpa native install`，它会把扩展部署到
+> `%LOCALAPPDATA%\elementRPA\extension`，加载**那一份**。原因见 §4 的「为什么不能直接加载项目目录」。
 
 ## 0. 起桥（三选一，都是同一份实现）
 
@@ -25,11 +27,14 @@ python poc/browser_ext/serve.py
 
 ## 1. 在 Chrome 里加载扩展
 
-1. 地址栏输入 `chrome://extensions`
-2. 右上角打开 **开发者模式**
-3. 点 **加载已解压的扩展程序**
-4. 选目录：`<项目根>\poc\browser_ext`（选到含 `manifest.json` 的这一层）
-5. 列表里出现 **elementRPA bridge**（**0.4.0**）即成功；旧版显示 `(PoC)` 或版本更低，需移除后重装
+1. 先部署：`elementrpa native install`（会打印扩展目录，通常是
+   `C:\Users\<你>\AppData\Local\elementRPA\extension`）
+2. 地址栏输入 `chrome://extensions`
+3. 右上角打开 **开发者模式**
+4. 点 **加载已解压的扩展程序**
+5. 选**上一步打印的安装目录**（选到含 `manifest.json` 的这一层），
+   **不要选** `<项目根>\poc\browser_ext`
+6. 列表里出现 **elementRPA bridge**（**0.4.0**）即成功；旧版显示 `(PoC)` 或版本更低，需移除后重装
 
 > 品牌版 Chrome 允许**手动**加载；它禁止的只是命令行 `--load-extension`（DESIGN §18.5）。
 
@@ -74,26 +79,41 @@ quit
 
 ## 4. 升级扩展
 
-本目录内容变了（例如 0.3.0 → 0.4.0）后，一般点卡片上的**重新加载**即可；
-但 **0.4.0 是例外**：它加了固定 `key`，ID 会变，必须移除后重新加载。判断版本看卡片上的版本号：
-
 ```bash
-elementrpa bridge info      # 扩展侧版本见 /command 的 info 响应
+elementrpa native install     # 重新部署到安装目录，打印版本与文件数
+elementrpa native info        # 应显示「扩展目录：…（v0.4.0，与源一致）」
 ```
 
-> 卡片显示的还是旧版本号，说明 Chrome 读的是旧代码——点「重新加载」。
-> 0.3.0 因为改了 `host_permissions`，重载后 Chrome 会要求**重新授权**；
-> 0.4.0 因为加了 `key`（ID 变化）与 `nativeMessaging` 权限，要**移除后重新加载**。
+然后去 `chrome://extensions` 点卡片上的**重新加载**。
+
+**为什么不能直接加载 `poc/browser_ext`**：Chrome 每次启动都会拿磁盘上的 manifest
+重新校验已解压扩展的登记。项目目录会被 `git checkout` / 切分支重写，manifest 一旦变化，
+登记就对不上 → 启动时条目被**静默丢弃**，表现为「重启后扩展就没了」。
+
+更隐蔽的是 manifest 从**无 `key`** 改成**有 `key`** 的那一次：旧 id（按路径派生）与新 id
+（按 `key` 派生）会同时指向同一目录。Chrome 加载第一个时发现登记 id 与 manifest 的 id 不符
+→ 丢弃；轮到第二个时该路径已被占用 → 也丢弃，**两个都没了**。这种幽灵条目在
+`chrome://extensions` 里看不见、也点不到「移除」，只能让那个路径消失（改名或删除），
+让 Chrome 在下次启动时自行清理。
+
+> 例外：**0.3.0 → 0.4.0 必须移除后重新加载**（`key` 让 ID 从路径派生变成固定值）。
+> 之后只要 `key` 不变，点「重新加载」就够；改了 `host_permissions` 会被要求重新授权。
 
 ## 5. 原生消息通道（PROD-02，可选）
 
 装了它就不需要 8765 端口：Chrome 自己拉起 host 进程，host 连驱动的命名管道（DESIGN §20）。
 
 ```bash
-elementrpa native install          # 写 manifest + HKCU 注册表，不需要管理员
-elementrpa native info             # 注册状态 + 与扩展握手（退出码 1 = 不通）
-elementrpa native uninstall        # 只删注册，不动扩展
+elementrpa native install          # 部署扩展 + 写 manifest + HKCU 注册表，不需要管理员
+elementrpa native info             # 注册状态 + 扩展目录/版本一致性 + 与扩展握手（退出码 1 = 不通）
+elementrpa native uninstall        # 只删注册，不动扩展目录
 ```
+
+`install` 会先复制扩展本体（`manifest.json` / `background.js` / `content.js` / `config.js`，
+跳过 `*.py` `*.md`）到安装目录，再校验部署副本的 `key` 派生出的 ID 是否仍等于
+`allowed_origins` 里那个——`key` 一改就会直接报错，而不是让你对着一条连不上的通道排查。
+`info` 会多打一行「扩展目录：…（vX，与源一致 / 源已到 vY → 重新 install）」，用来防止
+「你加载的是旧副本，测试结果不可信」。
 
 **扩展必须是 0.4.0，而且要「移除后重新加载」**：0.4.0 加了固定 `key`，
 ID 从"按目录路径生成"改成"按 key 生成"（`mbccbedm…`）——只点「重新加载」ID 不会变，
@@ -107,10 +127,13 @@ host 的 `allowed_origins` 就对不上。装完最好重启一次 Chrome（它�
 | `Access to the specified native messaging host is forbidden` | 扩展 ID 与 `allowed_origins` 不符 | 确认扩展是 0.4.0 且已**移除重装**；`elementrpa native info` 会打印当前 ID |
 | `host 未连接`（info 超时） | 扩展没加载 / 没启用 / 一直在退避重连 | 看 `chrome://extensions` 卡片状态；host 日志见下 |
 | host 反复退出 | 驱动没起（host 连不上管道就退出，属预期） | 先 `elementrpa native info`（它会建管道）或跑一个 `browser="native"` 的脚本 |
+| **重启 Chrome 后扩展消失** | 加载的是项目目录（`poc/browser_ext`），manifest 被 git 改过导致登记失效；或存在同路径的两个 id | 改从 `%LOCALAPPDATA%\elementRPA\extension` 加载（§4 有完整成因） |
 
 host 日志：`%LOCALAPPDATA%\elementRPA\native\host.log`（**stdout 只写帧**，所以日志只能放文件）。
 
 ## 6. 卸载
 
 `chrome://extensions` → 卡片右下 **移除**；如需清净，再删 `.cache\profiles\ext-*`。
-注册过原生消息的话，再跑一次 `elementrpa native uninstall`。
+注册过原生消息的话，再跑一次 `elementrpa native uninstall`（它只删注册，**不删**
+`%LOCALAPPDATA%\elementRPA\extension`——那个目录是 Chrome 正在加载的，删了会让卡片报错；
+确要清干净就移除扩展后再手工删目录）。

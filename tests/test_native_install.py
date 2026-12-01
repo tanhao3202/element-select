@@ -133,3 +133,99 @@ def test_status_reports_missing_install_without_raising(
     assert state["manifest_exists"] is False
     assert state["registered"] == {}
     assert state["extension_id"] == installer.EXTENSION_ID
+
+
+# ------------------------------------------------------- 扩展部署（离开 git 工作区）
+
+
+@pytest.fixture()
+def fake_source(tmp_path: Path) -> Path:
+    """源目录：只有扩展本体该被复制，``.py`` / ``.md`` 必须跳过。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    key = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))["key"]
+    manifest = {"manifest_version": 3, "name": "t", "version": "1.2.3", "key": key}
+    (src / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (src / "background.js").write_text("// bg", encoding="utf-8")
+    (src / "harness.py").write_text("print(1)", encoding="utf-8")
+    (src / "NOTES.md").write_text("# notes", encoding="utf-8")
+    return src
+
+
+def test_deploy_extension_copies_only_extension_files(
+    tmp_path: Path, fake_source: Path
+) -> None:
+    dest = tmp_path / "installed"
+
+    result = installer.deploy_extension(dest=dest, source=fake_source)
+
+    assert {p.name for p in dest.iterdir()} == {"manifest.json", "background.js"}
+    assert result["version"] == "1.2.3"
+    assert result["extension_id"] == installer.EXTENSION_ID
+    assert result["files"] == ["background.js", "manifest.json"]
+
+
+def test_deploy_extension_overwrites_on_upgrade(tmp_path: Path, fake_source: Path) -> None:
+    dest = tmp_path / "installed"
+    installer.deploy_extension(dest=dest, source=fake_source)
+    manifest_file = fake_source / "manifest.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    manifest["version"] = "1.2.4"
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = installer.deploy_extension(dest=dest, source=fake_source)
+
+    assert result["version"] == "1.2.4"
+    deployed = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+    assert deployed["version"] == "1.2.4"
+
+
+def test_deploy_extension_rejects_key_mismatch(tmp_path: Path, fake_source: Path) -> None:
+    """key 变了还照抄，扩展 ID 就会漂移，host 的 allowed_origins 立刻失效。"""
+    manifest_file = fake_source / "manifest.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    del manifest["key"]
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="key"):
+        installer.deploy_extension(dest=tmp_path / "installed", source=fake_source)
+
+
+def test_extension_status_flags_a_stale_deploy(
+    tmp_path: Path, fake_source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "installed"
+    installer.deploy_extension(dest=dest, source=fake_source)
+    monkeypatch.setattr(installer, "extension_install_dir", lambda: dest)
+    monkeypatch.setattr(installer, "extension_source_dir", lambda: fake_source)
+
+    fresh = installer.extension_status()
+    assert fresh["in_sync"] is True
+    assert fresh["version"] == fresh["source_version"] == "1.2.3"
+
+    manifest_file = fake_source / "manifest.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    manifest["version"] = "1.2.4"
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+
+    stale = installer.extension_status()
+    assert stale["in_sync"] is False
+    assert stale["version"] == "1.2.3"
+    assert stale["source_version"] == "1.2.4"
+
+
+def test_extension_status_without_deploy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(installer, "extension_install_dir", lambda: tmp_path / "absent")
+
+    state = installer.extension_status()
+
+    assert state["installed"] is False
+    assert state["version"] is None
+    assert state["in_sync"] is False
+
+
+def test_extension_source_dir_points_at_a_real_manifest() -> None:
+    assert (installer.extension_source_dir() / "manifest.json").is_file()
+

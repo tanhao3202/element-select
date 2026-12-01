@@ -828,21 +828,26 @@ def native_install(
         typer.Option("--browser", help="注册到哪个浏览器（chrome / edge，可重复）"),
     ] = ["chrome"],  # noqa: B006 - typer 需要默认值
 ) -> None:
-    """注册 native host（写 manifest + 当前用户注册表，不需要管理员）。"""
+    """注册 native host（部署扩展 + 写 manifest + 当前用户注册表，不需要管理员）。"""
     from elementrpa.native import install as installer
 
     try:
+        deployed = installer.deploy_extension()
         result = installer.install(browsers=tuple(dict.fromkeys(browser)))
     except (FileNotFoundError, ValueError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
+    typer.secho(
+        f"扩展：{deployed['dir']}（v{deployed['version']}，{len(deployed['files'])} 个文件）",
+        fg=typer.colors.GREEN,
+    )
     typer.secho(f"manifest：{result['manifest']}", fg=typer.colors.GREEN)
     for name, key in result["browsers"].items():
         typer.echo(f"  {name} → HKCU\\{key}")
     typer.echo(
-        "下一步：chrome://extensions 载入 poc/browser_ext（0.4.0，含固定 key），"
-        "并确认已启用；然后 `elementrpa native info`"
+        "下一步：chrome://extensions → 加载已解压的扩展程序 → 选上面那个扩展目录"
+        "（不要选 poc/browser_ext，那里会被 git 覆盖）；然后 `elementrpa native info`"
     )
 
 
@@ -880,6 +885,16 @@ def native_info(
             typer.echo(f"注册表[{name}]：{path}")
     else:
         typer.secho("注册表：未注册 → 先 elementrpa native install", fg=typer.colors.YELLOW)
+
+    ext = state["extension"]
+    if ext["installed"]:
+        if ext["in_sync"]:
+            tail = "与源一致"
+        else:
+            tail = f"源已到 v{ext['source_version']} → 重新跑 native install 再点「重新加载」"
+        typer.echo(f"扩展目录：{ext['installed_dir']}（v{ext['version']}，{tail}）")
+    else:
+        typer.secho("扩展目录：未部署 → 先 elementrpa native install", fg=typer.colors.YELLOW)
 
     try:
         server = PipeServer().start()

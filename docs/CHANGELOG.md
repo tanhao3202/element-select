@@ -1,5 +1,32 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — 扩展部署到固定目录 + `native info` 漂移检测
+
+**范围**：修掉「重启 Chrome 后扩展消失」的真机故障，并把「手工复制扩展」收进 `native install`。
+**没有**改指令协议、没有改扩展本体（仍是 0.4.0）、没有动 HTTP 桥。
+
+| # | 变更 | 说明 |
+|---|------|------|
+| A | `native/install.py`：`extension_install_dir` / `extension_source_dir` / `deploy_extension` | 部署到 `%LOCALAPPDATA%\elementRPA\extension`；跳过 `*.py` `*.md` `__pycache__` `_metadata`；部署后**重新校验 `key` 派生 ID == `EXTENSION_ID`**，不一致直接报错 |
+| B | `status()` 新增 `extension` 段 | `installed_dir` / `installed` / `version` / `source_version` / `in_sync` |
+| C | `elementrpa native install` | 先部署扩展再写注册；打印扩展目录与文件数；提示改为「加载安装目录（不要选 `poc/browser_ext`）」 |
+| D | `elementrpa native info` | 多打一行「扩展目录：…（v0.4.0，与源一致 / 源已到 vY → 重新 install）」 |
+| E | 测试 +6 | 部署白名单 / 幂等升级 / `key` 不一致报错 / 漂移检测 / 未部署 / 源目录可定位；`test_cli_native` 改为桩掉管道（本机 Chrome 真开着时会被真实 host 抢先连上，退出码从 1 变 0） |
+
+**故障成因（详情见 `DESIGN.md §20.11`）**：用户在 Chrome 里加载的是 `poc/browser_ext`，
+而 manifest 后来从「无 `key`」改成「有 `key`、版本 0.3.0 → 0.4.0」。于是同一 `path` 上留下两条
+`UNPACKED` 记录——`bcmilmfl…`（路径派生 id）与 `mbccbed…`（`key` 派生 id）。Chrome 启动时
+加载前者发现登记 id 与 manifest id 不符 → 丢弃；后者路径已被占用 → 也丢弃。两个都没了，
+而幽灵条目在 `chrome://extensions` 里看不见、点不到「移除」。
+
+**验证**：全量 **433 passed / 36 skipped / 39 deselected（508 项）**，`ruff` 0。
+真机：`native install` → 从安装目录加载 → 重启 Chrome → `native info` 输出
+「扩展目录：…（v0.4.0，与源一致）」+「扩展：在线，版本 0.4.0」。
+
+**兼容性（需要动作）**：之前按旧文档加载 `poc/browser_ext` 的机器，要改成加载
+`%LOCALAPPDATA%\elementRPA\extension`（先跑一次 `elementrpa native install` 生成）。
+Python API 无变化。
+
 ## 未发布 · 2026-12-01 — PROD-02 S1：native messaging host 骨架
 
 **范围**：`DESIGN.md §20` 的第一步。让扩展与 Python 之间多一条**不需要端口**的通道：

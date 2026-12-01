@@ -2057,4 +2057,39 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
 | host 透传 | `test_native_host.py` 2 项（**真进程**：驱动帧 → host stdout → 回帧 → 驱动；驱动不在时退出码 1） |
 | 注册 | `test_native_install.py` 6 + `test_cli_native.py` 2（manifest 形状 / allowed_origins / 假注册表读写 / 未知浏览器） |
 | 扩展静态守卫 | `test_ext_assets.py` 9 项（`key` → 固定 ID、`nativeMessaging` 权限、`config.js` 的 `native_host` 与 `HOST_NAME` 一致） |
-| 真机（真 Chrome + 真扩展） | **待办**：`elementrpa native install` → 移除旧扩展后重装 0.4.0 → `elementrpa native info` |
+| 真机（真 Chrome + 真扩展） | **2026-12-01 09:45 通过**：`native install` → 从 `%LOCALAPPDATA%\elementRPA\extension` 加载 → 重启 Chrome → `native info` 打印「扩展：在线，版本 0.4.0」 |
+
+### 20.11 扩展部署位置（2026-12-01 真机故障后补的契约）
+
+**故障**：手动把 `poc/browser_ext` 装进 Chrome，重启后扩展"消失"。查 `Secure Preferences`
+发现同一 `path` 上挂着**两条** `location=4`(UNPACKED) 记录：
+
+| id | 派生方式 | 对应版本 |
+|---|---|---|
+| `bcmilmfl…` | **路径派生**（manifest 还没有 `key` 时） | `0.3.0` |
+| `mbccbed…` | **`key` 派生** | `0.4.0` |
+
+Chrome 启动时按 id 顺序加载：读 `bcmilmfl` 的 manifest → 里面有 `key`、算出 id 是 `mbccbed`
+→ **登记 id 与 manifest id 不符 → 丢弃**；轮到 `mbccbed` 时该路径已被占用 → 也丢弃。
+两条 `has_started_service_worker` 都是 `true`（都真跑过），所以「manifest 快照为空」
+**不是**加载失败——unpacked 记录的 manifest 字段本来就不缓存，Chrome 每次从磁盘读。
+
+**契约**：
+
+1. **Chrome 加载的目录不得位于版本库内**。已解压扩展每次启动都会被重新校验，而
+   `git checkout` / 切分支会改写 manifest → 登记失效 → 静默丢弃。部署目录固定为
+   `%LOCALAPPDATA%\elementRPA\extension`（`extension_install_dir()`），源目录仍留在仓库
+   （`extension/` 优先，其次 `poc/browser_ext`，`ELEMENTRPA_EXTENSION_SRC` 可覆盖）。
+2. **部署是 `native install` 的职责**，不是文档里让人手工 `cp`：否则源与安装目录必然漂移，
+   用户测的是旧副本。`deploy_extension()` 复制时跳过 `*.py` / `*.md` / `__pycache__` /
+   `_metadata`，并**重新校验部署副本的 `key` 派生 ID == `EXTENSION_ID`**——`key` 一改就报错，
+   而不是留一条连不上的通道让人排查。
+3. **`native info` 必须报告漂移**：打印安装目录与版本，与源不一致时给出「重新跑 native install」，
+   让「你加载的是哪一版」可自证。
+4. **`key` 一旦发布就不许改**（改了 ID 就变，`allowed_origins` 失效，且旧记录会变成幽灵条目）。
+5. **幽灵条目只能靠"路径消失"清理**：`chrome://extensions` 里看不见的条目点不到「移除」。
+   处置：把该目录临时改名/删除 → 启动 Chrome（Chrome 发现 path 不存在 → 删除记录）→ 改回 →
+   从安装目录重新加载。实测 7 条 → 6 条，`bcmilmfl` 被清掉。
+6. **`native install` 后必须重启一次 Chrome**；`native info` 的等待窗口（默认 3s / 10s）
+   小于扩展的退避重连上限（30s），超时**不能**当作"通道坏了"的判据——先确认 Chrome 在运行
+   （Chrome 不在时 SW 不启动，没人 `connectNative`，必然超时）。

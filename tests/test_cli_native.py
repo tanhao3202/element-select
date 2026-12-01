@@ -12,6 +12,8 @@ from typer.testing import CliRunner
 from elementrpa.cli import app
 from elementrpa.native import install as installer
 
+EXT = Path(__file__).resolve().parents[1] / "poc" / "browser_ext"
+
 
 class _FakeKey:
     def __init__(self, path: str) -> None:
@@ -43,6 +45,19 @@ class _FakeRegistry:
         raise FileNotFoundError(path)
 
 
+class _NoClientServer:
+    """桩掉管道：本机 Chrome 真开着时，真实 host 会抢先连上来，把退出码变成 0。"""
+
+    def start(self) -> Self:
+        return self
+
+    def wait_for_client(self, timeout: float = 3.0) -> bool:
+        return False
+
+    def stop(self) -> None:
+        return None
+
+
 @pytest.fixture()
 def runner() -> CliRunner:
     return CliRunner()
@@ -53,12 +68,15 @@ def test_native_info_without_install_exits_1(
 ) -> None:
     monkeypatch.setattr(installer, "manifest_path", lambda: tmp_path / "absent.json")
     monkeypatch.setattr(installer, "winreg", _FakeRegistry())
+    monkeypatch.setattr(installer, "extension_install_dir", lambda: tmp_path / "ext")
+    monkeypatch.setattr("elementrpa.native.pipe.PipeServer", _NoClientServer)
 
     result = runner.invoke(app, ["native", "info", "--timeout", "0.2"])
 
     assert result.exit_code == 1
     combined = result.stdout + str(result.exception or "")
     assert "缺失" in combined or "未注册" in combined
+    assert "未部署" in combined
 
 
 def test_native_install_writes_manifest_and_reports_registry(
@@ -71,6 +89,8 @@ def test_native_install_writes_manifest_and_reports_registry(
     monkeypatch.setattr(installer, "winreg", registry)
     monkeypatch.setattr(installer, "host_executable", lambda: host)
     monkeypatch.setattr(installer, "manifest_path", lambda: target)
+    monkeypatch.setattr(installer, "extension_install_dir", lambda: tmp_path / "ext")
+    monkeypatch.setattr(installer, "extension_source_dir", lambda: EXT)
 
     result = runner.invoke(app, ["native", "install"])
 
@@ -79,3 +99,7 @@ def test_native_install_writes_manifest_and_reports_registry(
     assert manifest["path"] == str(host)
     assert any("Chrome" in key for key in registry.entries)
     assert "native info" in result.output
+    # 扩展必须被部署到安装目录，且提示指向它而不是 poc/browser_ext
+    assert (tmp_path / "ext" / "manifest.json").is_file()
+    assert str(tmp_path / "ext") in result.output
+    assert "不要选 poc/browser_ext" in result.output
