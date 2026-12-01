@@ -3,8 +3,9 @@
 ## 用户约定（红线）
 
 1. **方案未经用户确认前，不写任何代码**——只做规划、分析、文档。
-2. **所有项目文件存放于 `D:\Project\elementSelect`**，不外溢到其他目录。
-   （云端文档写的是另一台机器的 `D:\projects\element-select`；本机实际路径以本条为准。）
+2. 仓库分发在两台机器上，**路径不同**：A 机 `D:\projects\element-select`（`.venv` 3.13.13）、
+   B 机 `D:\Project\elementSelect`（3.13.14）。都以打开的那个工作区为准，不要跨目录找文件。
+   `.workbuddy/memory/` 本身入库（两台机器共用），所以记忆里的绝对路径可能属于另一台。
 
 ## 项目状态速览
 
@@ -28,23 +29,29 @@
   独立预算 + 物理→逻辑坐标换算）；IMG-03 = 图片抓取（全屏框选 → `tpl/<名>_<缩放>.png` +
   capture 环境 + 同名追加变体，图片库闭环）；UX-01 = 抓取设参数。
   **280 项测试**（206 passed / 35 skipped / 39 deselected），ruff 0。**P4 已全部完成。**
-- 环境：云端文档写 CPython 3.13.13；**本机 `.venv` 实测 3.13.14**（位于 `D:\Project\elementSelect\.venv`）。
+- 环境：**本工作区 `.venv` 实测 CPython 3.13.13**（另一台机器是 3.13.14）。
   **系统 `UV_PYTHON` 已删**；`UV_INDEX_URL`=阿里云 → uv 命令必须带 `--frozen`，否则会重写 `uv.lock` 源地址。
-- 进度（2026-11-30 20:35 云端快照）：**430 项** = 355 passed / 36 skipped（无 CDP、影刀未开）/
+- 进度（2026-12-01 08:35 本机实跑复核）：**473 项** = 398 passed / 36 skipped（无 CDP、影刀未开）/
   39 deselected（gui/desktop/screen）；`ruff` 0；本地闸门 `bash scripts/ci.sh`（`--basetemp=.cache/pt`）。
-  P1 三库 7/10（SAP 暂缓）、P2 执行层 5/5、P3 产品化 1/5、P4 5/5。
+  P1 三库 7/10（SAP 暂缓）、P2 执行层 5/5、**P3 产品化 2/5（PROD-01 + PROD-04）**、P4 5/5。
   P2 新增：`core/runner.py`（流程）、`core/report.py`（JSON/HTML）、数据驱动（CSV/xlsx）、
   `elementrpa run`、`cred set/list/rm`（DPAPI + `{{creds.name}}` + UIPI）。
-  PROD-01 扩展桥 PoC 17/17 + 真机 10/10，契约见 DESIGN §19，但 **Python 驱动尚未实现**。
+  **PROD-01 已实现**（2026-11-30，未发版）：`extension/bridge.py`（`/poll` `/result` `/page/*`
+  + `/info` + `/command`）、`extension/client.py`、`drivers/extension.py`（799 行，12 方法 + 能力拒收）、
+  `core/urls.py`、`RPA(browser="auto"|"cdp"|"extension")` + `rpa.transport`、`ActionResult.transport`
+  → 报告「通道」列、CLI `bridge serve/info`；扩展 manifest **0.3.0**（`host_permissions` 扩到
+  `http(s)://*/*`，**升级需在 chrome://extensions 重新加载并重新授权**）。
 - CI：`.github/workflows/ci.yml`（ruff 0.17.6 固定）+ `scripts/ci.sh`；Gitee 个人仓库无托管
   CI，PROD-05 仅「配置就绪」。
 - 权威文档：`ROADMAP.md`（**待办唯一权威**）、`PROGRESS.md`、`DESIGN.md`、`ARCHITECTURE.md`、
   `CHANGELOG.md`。
-- 计划：**SAP 暂缓**（2026-11-30 决定）；DESK/IMG/P2 均完成。**当前起手 PROD-01 收尾**：
-  实现 `ExtensionBrowserDriver`（12 方法 + 能力显式拒收 + `RPA(browser="auto"|"cdp"|"extension")` +
-  `ActionResult.transport`）。**开工前需用户拍板两点**：①`goto` 是否加 `navigate` 原语做同 tab 跳转
-  （现 `open_tab` 新开标签）；②扩展通道 `assert_that(visible)` 用 `getClientRects().length>0` 近似是否接受。
-  其后 PROD-02 Native Messaging → PROD-03 打包 → PROD-05 托管 CI。
+- 计划：**SAP 暂缓**（2026-11-30 决定）；DESK/IMG/P2/P4 均完成，PROD-01 + PROD-04 已完成未发版。
+  **下一步 PROD-02**（Native Messaging + 双通道探测；同一套 integration 用例两通道各跑一遍）→
+  PROD-03 打包（PyInstaller onedir + `poc/browser_ext` 迁 `extension/` + 安装引导）→ PROD-05 托管 CI。
+  已定案不再回头：v1 `goto` **不加** `navigate`（`open_tab` 新开 tab）；`assert_that(visible)`
+  用 `getClientRects().length > 0` 近似并标注。
+  **端口坑**：PoC `poc/browser_ext/serve.py` 与生产桥默认同为 `127.0.0.1:8765` / `dev-poc`，
+  先起 PoC 桥会让 `bridge info` 报「/info 返回 404」并误诊成「桥没起」——排障先看是谁占了端口。
   首个桌面元素已入库：`desktop/shadowbot/指令搜索框`
   （`tgt_000012`，影刀左侧指令搜索框），count/read/input/click 真机闭环。
   **注意**：注入点击**是有效的**（IMG-02 实测：点图片元素后 UIA 焦点落在输入框）；
@@ -70,4 +77,4 @@
 - **装包必须指定国内源**：本机 `UV_INDEX_URL` 已不在环境里 → `uv sync` 直连 pypi.org 拉 45MB
   opencv 要 8 分钟且反复被 SIGTERM；`uv pip install --index-url https://mirrors.aliyun.com/pypi/simple/`
   **2.5 秒**装完（腾讯/清华同样可用）。并行跑两个 uv 会抢 venv 锁 → 必须串行。
-- 日志：`memory/2026-11-30.md`（最新）、`memory/2026-11-29.md`。
+- 日志：`memory/2026-12-01.md`（最新）、`memory/2026-11-30.md`、`memory/2026-11-29.md`。

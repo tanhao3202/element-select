@@ -53,6 +53,19 @@ DEFAULT_PORT = 8765
 DEFAULT_TOKEN = "dev-poc"
 
 
+class _BridgeServer(ThreadingHTTPServer):
+    """HTTP server that refuses to share its port.
+
+    ``HTTPServer`` ships ``allow_reuse_address = True``; on Windows that flag maps
+    to ``SO_REUSEADDR``, which lets a *second* bridge bind the same port and the
+    two then silently split incoming requests (verified: only ``False`` raises
+    WinError 10048). Two bridges on 8765 is exactly how "有桥却连不上" starts.
+    """
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+
 class BridgeError(RuntimeError):
     """The extension did not answer in time or the bridge is not running."""
 
@@ -81,9 +94,8 @@ class Bridge:
         self._counter = 0
         self._polls = 0
         self._last_poll = 0.0
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        self._httpd = _BridgeServer(("127.0.0.1", port), _Handler)
         self._httpd.bridge = self  # type: ignore[attr-defined]
-        self._httpd.daemon_threads = True
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------- lifecycle

@@ -180,15 +180,15 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-11-30 20:35 快照）
+## 当前状态（2026-12-01 08:35 快照，本机实跑复核）
 
 **版本与质量**
 
 | 项 | 值 |
 |----|----|
-| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1） |
-| 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519），`master` 与本地同步 |
-| 测试 | **430 项** + PROD-01 新增 43 项（协议 7 / 假扩展驱动 27 / 真机集成 9） |
+| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1）；PROD-04 + PROD-01 在 CHANGELOG「未发布」，下次发 **v0.6.0** |
+| 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519），`master = fc66217` 与本地同步 |
+| 测试 | **476 项** = 401 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项（协议 9 / 假扩展驱动 27 / 真机集成 9） |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（`--basetemp=.cache/pt`） |
 
 **能力面**
@@ -198,13 +198,16 @@
 | 三库定位 | 浏览器（CDP）✅ / 桌面（UIA）✅ / 图片（模板匹配）✅，链尾可跨库兜底 |
 | 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
-| 浏览器扩展桥（PROD-01） | PoC **17/17**；你本机 Chrome（v0.2.0，手动加载）真机验收 **10/10**；驱动契约见 DESIGN §19（**未实现 Python 驱动**） |
+| 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 产品化剩余 | PROD-02 Native Messaging/双通道、PROD-03 打包（手动加载扩展 + 安装引导）、PROD-05 CI 托管 |
 
-**两处待定（阻塞 PROD-01 实现）**
+**已定案（2026-11-30，不再回头）**
 
-1. `goto` 在扩展通道下用 `open_tab`（会新开标签页）；要不要顺手加 `navigate` 原语做到"同 tab 跳转"；
-2. 扩展通道的 `assert_that(visible)` 用 `getClientRects().length > 0` 近似（与 CDP `is_visible` 有细微差异）——接受并标注，还是 v1 直接拒收。
+1. `goto` 在扩展通道用 `open_tab`（新开标签页），v1 **不加** `navigate`；
+2. `assert_that(visible)` 用 `getClientRects().length > 0` **近似并标注**，不拒收。
+
+**唯一剩余真机动作**：在 `chrome://extensions` 重新加载扩展（**0.3.0**，`host_permissions` 扩到
+`http(s)://*/*`，需重新授权），然后 `elementrpa bridge info` + 一次真实点击确认通道可用。
 
 ### 环境与文档（早期记录，仍有效）
 

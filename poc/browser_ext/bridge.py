@@ -1,5 +1,11 @@
 """Local HTTP bridge between the PoC extension and Python (DESIGN.md §18.1).
 
+**仅服务 `run_poc.py` 的协议演练**（端口取 0，随机）：生产路径的桥是
+`elementrpa.extension.bridge`（`/poll` `/result` `/page/*` + `/info` + `/command`），
+由 `elementrpa bridge serve` 或驱动自启，占 8765。
+不要用这个模块长期绑定 8765——它答不出 `/info`，会让驱动把「桥在跑但版本不对」
+误诊成「桥没起」（DESIGN §18.7）。
+
 Stdlib only — no websockets, no native messaging, no registry. The extension
 service worker polls ``/poll`` for a command and posts the answer to
 ``/result``; the Python side blocks in :meth:`Bridge.enqueue` until it arrives.

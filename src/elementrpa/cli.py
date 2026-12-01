@@ -763,12 +763,19 @@ def bridge_serve(
     try:
         bridge = Bridge(page_root=pages, port=port, token=token).start()
     except OSError as exc:
-        typer.secho(f"端口 {port} 起不来：{exc}", fg=typer.colors.RED, err=True)
+        typer.secho(
+            f"端口 {port} 起不来：{exc}\n"
+            "  → 很可能已有桥在跑（`elementrpa bridge info` 看一下，能通就直接复用）\n"
+            "  → 要另起一个：换端口 `--port 8766`，并同步改扩展 config.js 的 base",
+            fg=typer.colors.RED,
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
 
     typer.secho(f"桥已在 {bridge.base_url}（token={token}）", fg=typer.colors.GREEN)
     typer.echo(
-        "  Chrome → chrome://extensions → 开发者模式 → 加载已解压的扩展程序 → 选 extension/"
+        "  Chrome → chrome://extensions → 开发者模式 → 加载已解压的扩展程序"
+        " → 选仓库里的 poc/browser_ext（打包版为安装目录下的 extension/）"
     )
     typer.echo("  验证：elementrpa bridge info")
     try:

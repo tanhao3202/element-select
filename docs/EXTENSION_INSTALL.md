@@ -2,59 +2,47 @@
 
 > 扩展目录：`poc/browser_ext/`（PROD-03 会迁移到 `extension/`）。装一次即可，Chrome 重启后仍在。
 
-## 0. 两条起桥方式（二选一）
+## 0. 起桥（三选一，都是同一份实现）
+
+桥是本地 HTTP 服务（`127.0.0.1:8765` / token `dev-poc`），扩展的 service worker 轮询它。
+三个入口跑的都是 `elementrpa.extension.bridge`，**不要同时起两个**（端口严格绑定，
+第二个会报 WinError 10048）。
 
 ```bash
-# A. 让驱动自启（推荐）：browser="extension" 时驱动自己绑 8765 端口并等扩展轮询
+# A. 让驱动自启（推荐）：browser="extension" 时驱动自己绑 8765，等扩展轮询
 python -c "from elementrpa import RPA; RPA(browser='extension')"
 
 # B. 手动起桥（多脚本共用，或要反复排查"连不上"）
 elementrpa bridge serve          # 默认 8765 / dev-poc
 elementrpa bridge info           # 退出码 0 = 桥 + 扩展都在线
-```
 
-驱动不再需要 `poc/browser_ext/serve.py`；那份脚本是 PoC 时代的参考实现，两者端口/令牌一致，
-但**不要同时起**（端口会冲突，驱动会报"端口被占用"）。
+# C. PoC 时代的脚本，现在也指向生产桥（想用 REPL poke 时方便）
+python poc/browser_ext/serve.py
+```
 
 > 升级到扩展 0.3.0 后权限从 `127.0.0.1` 扩到 `http(s)://*/*`，Chrome 会要求重新授权：
 > `chrome://extensions` → 找到 elementRPA bridge → 点「重新启用」并确认。
 
-## 1. 原 PoC 流程（仍然可用，用于对照）
-
-
-> 适用：`poc/browser_ext/`。装一次即可，Chrome 重启后仍在（已解压扩展会被记住）。
-
-## 1. 先起桥（Python 侧）
-
-```bash
-python poc/browser_ext/serve.py
-```
-
-看到 `桥已在 http://127.0.0.1:8765（token=dev-poc）` 就对了。**这个窗口要一直开着**——
-扩展的 service worker 会持续轮询它；关掉桥，扩展就只是空转（不会报错，但也不会干活）。
-
-## 2. 在 Chrome 里加载扩展
+## 1. 在 Chrome 里加载扩展
 
 1. 地址栏输入 `chrome://extensions`
 2. 右上角打开 **开发者模式**
 3. 点 **加载已解压的扩展程序**
 4. 选目录：`<项目根>\poc\browser_ext`（选到含 `manifest.json` 的这一层）
-5. 列表里出现 **elementRPA bridge**（0.3.0）即成功；旧版显示 `(PoC)`，需删掉重装
+5. 列表里出现 **elementRPA bridge**（0.3.0）即成功；旧版显示 `(PoC)`，需移除后重装
 
 > 品牌版 Chrome 允许**手动**加载；它禁止的只是命令行 `--load-extension`（DESIGN §18.5）。
 
-## 3. 验证能用
+## 2. 验证能用
 
-在 Chrome 打开桥打印的测试页地址：
-`http://127.0.0.1:8765/page/test_page.html`
-
-然后另开一个终端，让 Chrome 自己开页并进入命令行：
+先确认桥和扩展都在线：
 
 ```bash
-python poc/browser_ext/serve.py --selftest --interactive
+elementrpa bridge info     # {"ok": true, "extension_connected": true, ...}
 ```
 
-它会拉起一个独立的 Chromium 实例（不影响你已装的 Chrome），看到 `SELFTEST PASS` 后可以敲：
+要交互式试原语，`serve.py --selftest --interactive` 会拉起一个独立 Chromium
+（不影响你已装的 Chrome），看到 `SELFTEST PASS` 后可以敲：
 
 ```
 find css #login-btn
@@ -66,25 +54,36 @@ quit
 ```
 
 > `--selftest` 用的是 `.cache` 里的副本；**手动加载的那份**只需在
-> `chrome://extensions` 里点扩展卡片上的「Service worker」看是否报错、
-> 以及桥窗口是否持续有请求即可。
+> `chrome://extensions` 里点扩展卡片的「Service worker」看是否报错，
+> 以及桥是否持续收到 `/poll`。
 
-## 4. 排障
+## 3. 排障
+
+先问一句「是哪一种连不上」——四种原因处置完全不同（DESIGN §18.7）：
 
 | 现象 | 原因 | 处理 |
 |------|------|------|
-| 扩展卡片上「Service worker」红字 | `config.js` 缺失或被改坏 | 确认 `poc/browser_ext/config.js` 存在，内容里 `base` 指向 `http://127.0.0.1:8765` |
-| 桥窗口没有任何请求 | 扩展没启用 / 端口不一致 / **SW 睡着了** | 看卡片是否「已启用」；`serve.py --port` 与 `config.js` 的 `base` 必须一致；点一次卡片上的「重新加载」（v0.2.0 起有 alarms 每 30s 自我唤醒） |
-| 命令报 `0 命中` | 目标页不是 `http://127.0.0.1:8765/page/...` | content script 只注入 localhost 页面（PoC 的 `matches` 是 `<all_urls>`，但仍需页面已加载完） |
-| `SELFTEST FAIL: 25s 无 /poll` | 用的是品牌版 Chrome（禁止命令行装扩展） | 这是自动验证的限制，不影响手动加载；手动验证见 §3 |
+| `扩展桥连不上 … 10061` | 端口没人监听 | 起桥（上面 A/B/C 任一） |
+| `有服务，但它不是扩展桥（/info 404）` | 8765 被别的程序/旧 PoC 桥占着 | 停掉它，再 `elementrpa bridge serve`；或换端口并同步 `config.js` 的 `base` |
+| `端口 8765 起不来 … 10048` | 已有桥在跑 | 直接复用（`bridge info` 能通就不用再起）；要另起就 `--port 8766` 并改 `config.js` |
+| `扩展没有在轮询桥`（503） | 扩展没装 / 没启用 / **SW 睡着了** | 看卡片是否「已启用」；点一次「重新加载」（有 alarms 每 30s 自我唤醒） |
+| `桥拒绝了令牌`（403） | `config.js` 的 token 与桥不一致 | 改成同一个 token（默认 `dev-poc`） |
+| 扩展卡片「Service worker」红字 | `config.js` 缺失或被改坏 | 确认 `poc/browser_ext/config.js` 存在，`base` 指向 `http://127.0.0.1:8765` |
+| 命令报 `0 命中` | 页面还没加载完 / 目标不在该页 | 等页面 ready；`find` 返回 `count` 可先看命中数 |
+| `SELFTEST FAIL: 25s 无 /poll` | 用的是品牌版 Chrome（禁止命令行装扩展） | 自动验证的限制，不影响手动加载；按 §2 手验 |
 
-## 5. 升级扩展
+## 4. 升级扩展
 
-本目录内容变了（例如版本 0.1.0 → 0.2.0）后，在 `chrome://extensions` 点该卡片的
-**重新加载** 按钮即可；不用删了重装。判断版本看卡片上的版本号。
+本目录内容变了（例如 0.2.0 → 0.3.0）后，在 `chrome://extensions` 点该卡片的
+**重新加载** 按钮即可；不用删了重装。判断版本看卡片上的版本号，或让桥问一次：
 
-> 如果卡片显示的还是 0.1.0，说明 Chrome 读的是旧代码——点「重新加载」。
+```bash
+elementrpa bridge info      # 扩展侧版本见 /command 的 info 响应
+```
 
-## 6. 卸载
+> 卡片显示的还是旧版本号，说明 Chrome 读的是旧代码——点「重新加载」。
+> 0.3.0 因为改了 `host_permissions`，重载后 Chrome 会要求**重新授权**。
+
+## 5. 卸载
 
 `chrome://extensions` → 卡片右下 **移除**；如需清净，再删 `.cache\profiles\ext-*`。

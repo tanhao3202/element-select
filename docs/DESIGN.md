@@ -1675,6 +1675,39 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 （用仓库里的扩展副本拉一个 Chromium，`SELFTEST PASS` 才算通）。安装引导见
 `docs/EXTENSION_INSTALL.md`。
 
+### 18.7 端口归属与"只有一份桥"（2026-12-01 修）
+
+**背景（两个实测出来的坑）**：
+
+1. PoC 的 `poc/browser_ext/bridge.py` 与生产桥默认同为 `127.0.0.1:8765` / `dev-poc`，
+   但 PoC 桥只有 `/poll` `/result` `/page/*`。先起 `serve.py` 再跑 `elementrpa bridge info`，
+   实际输出是 `扩展桥 /info 返回 404：not found` + 「启动桥」——**桥明明在跑**，却让人去起桥；
+2. 更隐蔽：Windows 上 `HTTPServer.allow_reuse_address = True` 映射为 `SO_REUSEADDR`，
+   **第二个桥能绑同一端口**（实测第二个 `ThreadingHTTPServer` 绑定成功，改为 `False` 才报
+   WinError 10048）。两个桥静默共存，请求随机落到其中一个，现象是"时好时坏"。
+
+**契约**：
+
+1. **8765 唯一归属生产桥**（`elementrpa.extension.bridge`）。三个入口跑同一份实现：
+   `elementrpa bridge serve`、驱动 `browser="extension"` 自启、`poc/browser_ext/serve.py`；
+2. **PoC 桥只服务 `run_poc.py`**（协议演练），端口取 `0`（随机），**不得绑定 8765**；
+   它的定位是协议回归 + 历史证据，不是可用入口；
+3. **严格绑定**：`_BridgeServer.allow_reuse_address = False`，端口被占直接 `OSError`，
+   由 CLI / 驱动提示"已有桥在跑，直接复用"；
+4. **诊断分层**——同一句"连不上"背后是四件事，必须分开说：
+
+| 现象 | 含义 | 处置 |
+|------|------|------|
+| `URLError 10061` | 端口没人监听 | 起桥（`bridge serve` 或驱动自启） |
+| `HTTP 404` on `/info` | 端口有服务**但不是**扩展桥 | 停掉它（旧 PoC 桥 / 别的程序），或换端口并同步 `config.js` |
+| `HTTP 403` | 桥在跑、令牌不符 | 对齐 `config.js` 与桥的 token |
+| `HTTP 503` | 桥在跑、扩展没轮询 | 装/启用扩展，或点「重新加载」 |
+
+5. **目录名只有一处真值**：扩展目录当前是 `poc/browser_ext`，PROD-03 打包后才搬到
+   `extension/`。所有面向用户的提示必须写**现在存在的那个**，并在括号里注明打包后的名字。
+   （"文案指向不存在的路径"已在 `client.py`、`cli.py`、`drivers/extension.py` 各出现一次，
+   静态守卫见 `tests/test_ext_assets.py`。）
+
 
 
 ## 19. 浏览器双通道驱动契约（PROD-01 / PROD-02）
@@ -1772,6 +1805,7 @@ RPA(project, browser="auto" | "cdp" | "extension")
 | `ok:false` + 自定义 error | `ActionFailed` | 例如"元素不可输入" |
 | 桥没起 / 无 poll | `ContextGone` | 消息含"起桥 + 装扩展"两步 |
 | token 403 | `ContextGone` | 令牌不一致（`config.js` 与 `serve.py`） |
+| `/info` 返回 404 | `ContextGone` | 端口上有服务但不是扩展桥（旧 PoC 桥 / 别的程序），见 §18.7；**不许**说成"桥没起" |
 | tab 被关 / 页面跳走 | `ContextGone`，重试一次 | 对齐 CDP 的 BR-02 断线自愈 |
 
 ### 19.8 超时与重试

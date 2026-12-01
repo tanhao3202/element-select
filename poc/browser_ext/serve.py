@@ -6,6 +6,10 @@
     python poc/browser_ext/serve.py            # 起桥，等着扩展来连
     python poc/browser_ext/serve.py --selftest # 自己拉一个 Chromium 验证「装得上、连得通」
 
+**跑的是生产桥**（`elementrpa.extension.bridge`），与 `elementrpa bridge serve` /
+驱动自启是同一份实现——早期这里用的是 PoC 桥（只有 `/poll` `/result` `/page`），
+同占 8765 却答不出 `/info`，导致驱动把「有桥但版本不对」误诊成「桥没起」（DESIGN §18.7）。
+
 ``--selftest`` 用**仓库里的扩展目录**（不是 .cache 副本）启动 Chromium，
 所以它验证的正是你手动加载的那份文件。
 """
@@ -23,13 +27,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "src"))
 
-import bridge
+from elementrpa.extension import bridge
 
-#: 必须与 config.js 里的默认值一致（手动加载时扩展读的就是它）
-DEFAULT_PORT = 8765
-DEFAULT_TOKEN = "dev-poc"
+#: 从生产桥直接取，杜绝「两个默认值分居两处」再次漂移
+DEFAULT_PORT = bridge.DEFAULT_PORT
+DEFAULT_TOKEN = bridge.DEFAULT_TOKEN
 
 
 def chrome_path() -> str:
@@ -183,9 +187,14 @@ def serve(port: int, token: str) -> int:
     try:
         server.start()
     except OSError as exc:
-        print(f"端口 {port} 起不来：{exc}\n  → 换端口：python serve.py --port 8766（同时改 config.js）")
+        print(
+            f"端口 {port} 起不来：{exc}\n"
+            f"  → 大概率已有桥在跑（`elementrpa bridge serve` 或驱动自启的进程内桥）："
+            f"直接用那个就行\n"
+            f"  → 确实要换端口：python serve.py --port 8766，并把扩展 config.js 的 base 改成 8766"
+        )
         return 1
-    print(f"桥已在 {server.base_url}（token={token}）")
+    print(f"桥已在 {server.base_url}（token={token}，生产桥实现）")
     print(f"测试页：{server.page_url('test_page.html')}")
     print("在 Chrome 里：chrome://extensions → 开发者模式 → 加载已解压的扩展程序 → 选本目录")
     print("然后打开上面的测试页；按 Ctrl+C 结束。\n")

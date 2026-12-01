@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -193,3 +194,53 @@ def test_page_serving_stays_inside_root(tmp_path: Path) -> None:
         assert status == 404
     finally:
         instance.stop()
+
+
+def test_bridge_refuses_to_share_its_port() -> None:
+    """端口严格绑定：Windows 的 SO_REUSEADDR 允许双绑，两个桥共存会让请求乱飞。
+
+    实测（2026-12-01）：``HTTPServer.allow_reuse_address = True`` 时第二个
+    ``ThreadingHTTPServer`` 能绑同一端口且不报错；改成 ``False`` 才抛 WinError 10048。
+    """
+    first = Bridge(port=0, token="t").start()
+    try:
+        with pytest.raises(OSError):
+            Bridge(port=first.port, token="t")
+    finally:
+        first.stop()
+
+
+class _NotFoundHandler(BaseHTTPRequestHandler):
+    """Stand-in for「端口被别的服务占了」：任何 GET 都 404。"""
+
+    def do_GET(self) -> None:
+        body = b'{"error": "not found"}'
+        self.send_response(404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: Any) -> None:
+        return
+
+
+def test_client_blames_the_port_not_a_missing_bridge_on_info_404() -> None:
+    """``/info`` 404 是「端口上有别的服务」，不是「桥没起」——后者会让人白忙一场。"""
+    from elementrpa.core.errors import ContextGone
+    from elementrpa.extension.client import ExtensionBridgeClient
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _NotFoundHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        client = ExtensionBridgeClient(
+            base_url=f"http://127.0.0.1:{httpd.server_address[1]}"
+        )
+        with pytest.raises(ContextGone) as info:
+            client.info()
+        message = str(info.value)
+        assert "不是扩展桥" in message
+        assert "启动桥" not in message
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

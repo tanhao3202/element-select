@@ -184,8 +184,9 @@ class ExtensionBrowserDriver:
         except OSError as exc:
             raise ContextGone(
                 f"端口 {port} 起不来：{exc}\n"
-                f"  → 该端口可能被旧版 PoC 桥占用（poc/browser_ext/serve.py）：先停掉它，"
-                f"或换端口并同步改扩展 config.js"
+                f"  → 已有桥在跑（`elementrpa bridge serve` / 另一个进程内的驱动桥）："
+                f"直接复用即可，不必再自启\n"
+                f"  → 若是别的程序占了端口：停掉它，或换端口并同步改扩展 config.js"
             ) from exc
         bridge.start()
         self._bridge = bridge
@@ -194,7 +195,7 @@ class ExtensionBrowserDriver:
             self.close()
             raise ContextGone(
                 f"桥已在 {self.bridge_url} 监听，但 {self.start_timeout_s:.0f}s 内没有扩展来轮询\n"
-                "  → 打开 chrome://extensions 加载 extension/ 目录（开发者模式），"
+                "  → 打开 chrome://extensions 加载 poc/browser_ext（打包后为 extension/），"
                 "确认没有报错且已启用\n"
                 "  → 扩展的 config.js 端口/令牌必须与驱动一致"
             )

@@ -23,9 +23,17 @@ DEFAULT_BRIDGE_URL = f"http://127.0.0.1:{DEFAULT_PORT}"
 _SOCKET_SLACK_S = 5.0
 
 _FIX_HINT = (
-    "  → 启动桥：`elementrpa bridge serve`（或让驱动自启）；"
-    "Chrome 里加载 extension/ 并在 chrome://extensions 确认没有报错\n"
+    "  → 启动桥：`elementrpa bridge serve`（或让驱动自启，browser=\"extension\"）\n"
+    "  → Chrome 里加载扩展目录 poc/browser_ext（打包后为 extension/），"
+    "步骤见 docs/EXTENSION_INSTALL.md\n"
     "  → 桥地址/令牌需与扩展 config.js 一致（默认 127.0.0.1:8765 / dev-poc）"
+)
+
+#: 端口被别的 HTTP 服务占着时（`/info` 404）单独说清楚，否则会被当成「桥没起」
+_PORT_TAKEN_HINT = (
+    "  → 该端口上有服务但不是扩展桥（缺 /info）：可能是旧版 PoC 桥"
+    "（poc/browser_ext/bridge.py，只有 /poll /result /page）或别的程序\n"
+    "  → 先停掉它，再 `elementrpa bridge serve`；或换端口并同步改扩展 config.js"
 )
 
 
@@ -91,6 +99,10 @@ class ExtensionBridgeClient:
             ContextGone: Unreachable bridge, or a non-200 answer (bad token).
         """
         status, body = self._call("GET", "/info", None, _SOCKET_SLACK_S)
+        if status == 404:
+            raise ContextGone(
+                f"{self.base_url} 上有服务，但它不是扩展桥（/info 404）\n{_PORT_TAKEN_HINT}"
+            )
         if status != 200:
             raise ContextGone(
                 f"扩展桥 /info 返回 {status}：{body.get('error', body)}\n{_FIX_HINT}"
@@ -149,6 +161,11 @@ class ExtensionBridgeClient:
             )
         if status == 504:
             raise BridgeTimeout(str(body.get("error") or "扩展未回应"))
+        if status == 404:
+            raise ContextGone(
+                f"{self.base_url} 上没有 /command（404）：端口被非扩展桥的服务占着\n"
+                f"{_PORT_TAKEN_HINT}"
+            )
         raise ContextGone(
             f"桥返回 {status}：{body.get('error', body)}\n{_FIX_HINT}"
         )

@@ -1,5 +1,25 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — 端口归属与提示文案修复
+
+**范围**：修掉三处「按提示操作会走错路」的不一致（不是新功能，都是排障成本）。
+**主题**：让「连不上」的四种原因各自说清楚，并把 8765 收敛到唯一一份桥实现。
+
+| # | 问题（修前实测） | 修法 |
+|---|------------------|------|
+| A | PoC 的 `serve.py` 与生产桥同占 `8765` / `dev-poc`，但 PoC 桥没有 `/info` → `elementrpa bridge info` 报「/info 返回 404」，提示却让人「启动桥」——桥明明在跑 | `serve.py` 改为复用**生产桥**（`elementrpa.extension.bridge`），端口/令牌从生产桥直接取；PoC 桥只服务 `run_poc.py`（端口 0），文件头写明不得占 8765 |
+| B | Windows 上 `HTTPServer.allow_reuse_address = True` 映射为 `SO_REUSEADDR`，**第二个桥能绑同一端口**（实测绑定成功），两个桥静默共存、请求随机落到其中一个 | 新增 `_BridgeServer.allow_reuse_address = False`：端口被占直接 `OSError`（WinError 10048），CLI / 驱动提示「已有桥在跑，直接复用」 |
+| C | 提示文案写「Chrome 里加载 `extension/`」，但该目录不存在（实际是 `poc/browser_ext`，PROD-03 才搬） | `client.py` / `cli.py` / `drivers/extension.py` 三处改为实际目录 +（打包后为 `extension/`）+ 指向 `docs/EXTENSION_INSTALL.md` |
+
+**验证**：全量 **401 passed / 36 skipped / 39 deselected（476 项）**，`ruff` 0，`ci.sh` 绿。
+新增 3 项测试：`test_bridge_refuses_to_share_its_port`（端口严格绑定）、
+`test_client_blames_the_port_not_a_missing_bridge_on_info_404`（404 不再说成「桥没起」）、
+`test_serve_py_runs_the_production_bridge` + `test_config_js_matches_the_production_bridge_defaults`
+（防止两个默认值再次漂移）。三条诊断均为本机实测输出，见 DESIGN §18.7。
+
+**兼容性**：Python API 无变化。行为变化一处：以前第二个桥能静默绑同一端口，现在报错——
+这正是想要的（两个桥共存时"时好时坏"比直接报错难查得多）。
+
 ## 未发布 · 2026-11-30 — 浏览器扩展通道驱动（PROD-01）
 
 **范围**：路线图 PROD-01 的 Python 侧收尾——`ExtensionBrowserDriver` + 生产桥 + 门面路由 +

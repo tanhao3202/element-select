@@ -45,18 +45,33 @@ def test_config_is_committed_with_default_bridge_settings() -> None:
     assert "127.0.0.1" in config
 
 
-def test_serve_py_defaults_match_config_js() -> None:
+def test_config_js_matches_the_production_bridge_defaults() -> None:
     """两个默认值分居两处，不一致就会「装好了却连不上」。"""
+    from elementrpa.extension.bridge import DEFAULT_PORT, DEFAULT_TOKEN
+
     config = (EXT / "config.js").read_text(encoding="utf-8")
     port_in_config = re.search(r"127\.0\.0\.1:(\d+)", config)
     token_in_config = re.search(r'token:\s*"([^"]+)"', config)
     assert port_in_config and token_in_config
 
-    sys.path.insert(0, str(EXT))
+    assert int(port_in_config.group(1)) == DEFAULT_PORT
+    assert token_in_config.group(1) == DEFAULT_TOKEN
+
+
+def test_serve_py_runs_the_production_bridge() -> None:
+    """serve.py 曾经自带一份 PoC 桥：同占 8765 却答不出 /info（误诊成「桥没起」）。
+
+    现在它必须复用生产桥，否则这个坑会以别的症状复发。
+    """
+    if str(EXT) not in sys.path:
+        sys.path.insert(0, str(EXT))
     import serve
 
-    assert serve.DEFAULT_PORT == int(port_in_config.group(1))
-    assert serve.DEFAULT_TOKEN == token_in_config.group(1)
+    from elementrpa.extension import bridge as production_bridge
+
+    assert serve.bridge is production_bridge
+    assert serve.DEFAULT_PORT == production_bridge.DEFAULT_PORT
+    assert serve.DEFAULT_TOKEN == production_bridge.DEFAULT_TOKEN
 
 
 def test_background_wakes_a_reclaimed_service_worker() -> None:
