@@ -193,3 +193,45 @@ def test_hot_reload_on_mtime_change(lib: ElementLibrary) -> None:
 
     target = lib.get("browser/purchase/login/用户名输入框")
     assert target.strategies[0].value == "#user-name"
+
+
+# --------------------------------------------------------------- skeleton
+
+
+def test_missing_root_points_at_the_setup_command(tmp_path: Path) -> None:
+    """打开不存在的库时，报错必须给出**能照做**的那一条命令。
+
+    原文案是 ``(or run: elementrpa lib --help)`` —— ``lib --help`` 只打印帮助，
+    不会建目录，照着做还是打不开（便携版首次双击 picker 就是这条路）。
+    """
+    with pytest.raises(LibraryError) as excinfo:
+        ElementLibrary(tmp_path / "library")
+
+    message = str(excinfo.value)
+    assert "elementrpa setup" in message
+    assert "lib --help" not in message
+
+
+def test_create_skeleton_builds_every_group(tmp_path: Path) -> None:
+    from elementrpa.library.library import SKELETON_DIRS, create_skeleton
+
+    root = tmp_path / "library"
+    created = create_skeleton(root)
+
+    assert created == list(SKELETON_DIRS)
+    for name in SKELETON_DIRS:
+        assert (root / name).is_dir()
+    # 建完必须能直接加载（否则「创建成功但打不开」比报错更糟）
+    assert ElementLibrary(root).names() == []
+
+
+def test_create_skeleton_is_idempotent(tmp_path: Path) -> None:
+    from elementrpa.library.library import create_skeleton
+
+    root = tmp_path / "library"
+    create_skeleton(root)
+    marker = root / "browser" / "keep.yaml"
+    marker.write_text("id: tgt_000001\n", encoding="utf-8")
+
+    assert create_skeleton(root) == []
+    assert marker.is_file()

@@ -311,7 +311,7 @@ elementrpa img match image/poc/指令搜索框 --json   # 未命中退出码 1
 | 元素在别的页面上匹配到了 | 给元素补 `context.url_pattern`（错页守卫会抛 `ContextMismatch` 而不是乱点） |
 | 桌面元素报"缺少 window_title" | 元素缺 `app`，重抓一次或手工补 |
 | 图片在 125% 缩放下失效 | 在该缩放比例下再抓一次模板（会生成 `_125` 变体），运行时按 DPI 自动挑 |
-| 便携版 `library root does not exist` | 先跑 `elementrpa.exe setup`，它会在 exe 旁建 `library/` |
+| 便携版 `library root does not exist` | v0.7.1 起选择器会问「现在创建一个空的吗」，选「是」即可。也可以先跑 `elementrpa.exe setup`，它会在 exe 旁建 `library/` |
 | 升级后 `--version` 还是旧的 | v0.7.0 已修（改用定名 `_version.txt`）。更干净的做法：删掉 `_internal\` 再解压，**别删 `library\`** |
 
 ## 9. 下一步

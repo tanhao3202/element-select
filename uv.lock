@@ -53,7 +53,7 @@ wheels = [
 
 [[package]]
 name = "element-select-rpa"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "mss" },

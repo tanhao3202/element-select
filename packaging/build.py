@@ -93,14 +93,20 @@ def _size_mb(path: Path) -> float:
 _README = """elementRPA {version} 便携版
 ==============================
 
-首次使用（三步）
-----------------
-1. 双击 elementrpa-picker.exe 打开元素选择器。
-2. 命令行跑一次：elementrpa.exe setup
-   它会建好库目录、部署浏览器扩展、注册 native host。
-3. Chrome 打开 chrome://extensions → 右上角开启「开发者模式」
-   → 点「加载已解压的扩展程序」→ 选中 setup 打印出来的那个扩展目录。
-   最后跑 elementrpa.exe native info，看到「扩展：在线」就成了。
+首次使用（三步，按顺序）
+------------------------
+1. 打开命令行（在解压目录里按住 Shift 右键 →「在此处打开 PowerShell」）跑：
+       .\\elementrpa.exe setup
+   它会建好 library\\ 库目录、部署浏览器扩展、注册 native host。
+   * 如果先双击了 elementrpa-picker.exe，它会问你要不要当场建库，
+     选「是」也一样能用，但扩展还需要下面的第 2 步。
+
+2. Chrome 打开 chrome://extensions → 右上角开启「开发者模式」
+   → 点「加载已解压的扩展程序」→ 选中 setup 打印出来的那个扩展目录
+   （在 %LOCALAPPDATA%\\elementRPA\\extension）。
+   最后跑 .\\elementrpa.exe native info，看到「扩展：在线」就成了。
+
+3. 双击 elementrpa-picker.exe 打开元素选择器，开始抓元素。
 
 要连一个能自动化的 Chrome（CDP 通道）
 --------------------------------------

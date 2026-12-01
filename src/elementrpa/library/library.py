@@ -41,6 +41,30 @@ from elementrpa.core.models import Engine, Target
 KINDS = ("browser", "desktop", "image")
 TARGET_GLOB = "tgt_*.yaml"
 
+#: Directories a fresh library starts with (``flows`` holds process YAML, so it
+#: is not a ``KINDS`` entry but still belongs to the skeleton).
+SKELETON_DIRS = (*KINDS, "flows")
+
+
+def create_skeleton(root: str | Path) -> list[str]:
+    """Create the empty library layout under ``root`` (idempotent).
+
+    Args:
+        root: Library root (``<project>/library``); parents are created too.
+
+    Returns:
+        Names of the directories that did **not** exist yet, in
+        :data:`SKELETON_DIRS` order — an empty list means "already there".
+    """
+    base = Path(root)
+    created: list[str] = []
+    for name in SKELETON_DIRS:
+        target = base / name
+        if not target.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            created.append(name)
+    return created
+
 #: Directory segments must be ASCII and shell/git friendly.
 GROUP_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -99,8 +123,8 @@ class ElementLibrary:
         if not self.root.is_dir():
             raise LibraryError(
                 f"library root does not exist: {self.root}\n"
-                "  → create it and add browser/ desktop/ image/ groups "
-                "(or run: elementrpa lib --help)"
+                "  → run `elementrpa setup` to create it "
+                "(便携版：先跑一次 elementrpa.exe setup)"
             )
 
         self._yaml = YAML()

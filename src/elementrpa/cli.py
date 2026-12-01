@@ -599,16 +599,12 @@ def setup_install() -> None:
     最后一步（在浏览器里加载扩展）必须由人完成：chrome://extensions 是特权
     页面，任何程序都无法代替点击。
     """
+    from elementrpa.library.library import create_skeleton
     from elementrpa.native import install as installer
     from elementrpa.paths import data_root
 
     library = data_root() / "library"
-    created: list[str] = []
-    for name in ("browser", "desktop", "image", "flows"):
-        target = library / name
-        if not target.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            created.append(name)
+    created = create_skeleton(library)
     if created:
         typer.secho(f"库目录：{library}（新建 {', '.join(created)}）", fg=typer.colors.GREEN)
     else:

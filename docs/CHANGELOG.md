@@ -1,5 +1,29 @@
 # 变更说明
 
+## v0.7.1 · 2026-12-01 — 修：便携版首次双击选择器报「元素库不存在」
+
+**真实反馈**（v0.7.0 用户操作）：解压后再双击 `elementrpa-picker.exe`，弹出
+
+```
+打开元素库失败
+library root does not exist: D:\projects\myrpa01\library
+  → create it and add browser/ desktop/ image/ groups (or run: elementrpa lib --help)
+```
+
+三个问题叠在一起，都不是"用户操作错了"：
+
+| # | 问题 | 修法 |
+|---|---|---|
+| A | 随包 `使用说明.txt` 把「双击选择器」写成**第 1 步**，`setup` 是第 2 步 —— 照着说明做必然撞墙 | 顺序改成 `setup` → 加载扩展 → 打开选择器；并写明"先双击了也会被问是否当场建库" |
+| B | 选择器只会弹错误框，不会自救 | `_open_project` 在库不存在时询问"现在创建一个空的吗？"，选「是」就地建出 `browser / desktop / image / flows` 并继续加载；**项目目录本身不存在**时只报错不建（那是路径打错的信号） |
+| C | 报错文案指向 `elementrpa lib --help` —— 它只打印帮助，不会建目录，照做还是打不开 | 改为 `elementrpa setup`（便携版：先跑一次 `elementrpa.exe setup`） |
+
+- `library/library.py`：新增 `SKELETON_DIRS` 与 `create_skeleton(root)`（幂等，返回新建的目录名）；`cli setup` 改为复用它，不再各写一份建目录循环
+- `tests/test_picker_first_run.py`（gui）：选「是」建库并加载、选「否」一个目录都不建、项目目录不存在时只报错
+- `tests/test_library.py`：覆盖 `create_skeleton` 幂等性与新文案
+
+v0.7.0 → v0.7.1 是覆盖升级，`library/` 与 `reports/` 不受影响。
+
 ## v0.7.0 · 2026-12-01（发布摘要）
 
 **主题**：从"源码可用"到"解压可用"。第一个带便携包的版本。
