@@ -15,8 +15,8 @@
 - 元素库：`library/` 固定，分组目录强制 ASCII（中文在 `name` / `_group.yaml` `title`）；
   YAML 记录，支持路径字符串 / 对象链（`rpa.elements.…click()`）/ id 三种引用。
 - 版本：git `master`，tag 有 `v0.1.0` / `v0.2.0` / `v0.2.1` / `v0.4.0` / `v0.5.0`；
-  **v0.6.0 已收口（2026-12-01：扩展通道 PROD-01 + 凭据 PROD-04 + 原生消息 PROD-02 S1/S2/S3）**，
-  版本号已改 0.6.0，tag 未打。远端 **SSH**：`git@gitee.com:tanhao3202/element-select.git`
+  **v0.6.0 已发布（2026-12-01，tag `v0.6.0` = `d3770be`：扩展通道 PROD-01 + 凭据 PROD-04
+  + 原生消息 PROD-02 S1/S2/S3）**。远端 **SSH**：`git@gitee.com:tanhao3202/element-select.git`
   （2026-12-01 本机实测可推，旧记忆里"本机仍是 HTTPS"已过期）。
   CLI 有 `--version`（Typer 需 `is_eager=True`，否则无子命令时报 Missing command）。
   不入库：`.venv/`、缓存、Chrome 调试 profile、临时截图、`reports/`。
