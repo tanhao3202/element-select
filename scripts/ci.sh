@@ -24,9 +24,17 @@ else
 fi
 
 echo "==> 3/3 pytest (排除 gui / desktop；无 CDP 时 integration 自动 skip)"
-mkdir -p reports .cache/pt
-# --basetemp 放在项目内：临时目录可随手清理，也不会污染系统 temp
+# basetemp 必须是**本次新目录**，不能用固定名。原因（两次踩过，表现为"第二次跑就
+# 200 个 ERROR，像代码坏了"）：
+#   固定 basetemp 已存在时，pytest 会先 rmtree 再重建；这次 rmtree 有两重必败——
+#   沙箱的 safe-delete 会拦它，而上一轮残留的浏览器 profile 又常被句柄占着
+#   （测试刚结束的几秒内 rm 也会失手）。失败 → 每个依赖 tmp_path 的用例在 setup 阶段报错。
+#   换成带时间戳的新目录就永远走不到那条路径；历史目录开头尽力删，删不掉也不影响结果。
+mkdir -p reports .cache
+rm -rf .cache/pt .cache/pt-* 2>/dev/null || true
+BASETEMP=".cache/pt-$(date +%s)"
+echo "    basetemp: $BASETEMP"
 uv run --frozen pytest -q -m "not gui and not desktop and not screen" \
-  --basetemp=.cache/pt --junitxml=reports/junit-local.xml
+  --basetemp="$BASETEMP" --junitxml=reports/junit-local.xml
 
 echo "==> CI 闸门全部通过"
