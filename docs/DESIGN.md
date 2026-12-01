@@ -1857,3 +1857,129 @@ RPA(project, browser="auto" | "cdp" | "extension")
 
 **已知边界**：`file://` 页面需要用户在 `chrome://extensions` 打开"允许访问文件网址"；
 iframe、集合、文本断言、元素截图、抓取器一律 `UnsupportedAction` 并附替代做法（§19.3）。
+
+
+## 20. 传输层：Native Messaging（PROD-02 契约草案，2026-12-01）
+
+§19 把驱动定成"并列两个"，PROD-01 交的是**扩展 + HTTP 轮询桥**。这一节定"把传输层换成
+Chrome 原生消息"要做到什么程度、从哪一步开始、以及哪些东西**不许变**。
+
+### 20.1 目标与非目标
+
+**目标**：让扩展与 Python 之间不再依赖一个"你得先起个本地 HTTP 服务"的进程。
+
+| 现状（PROD-01） | PROD-02 之后 |
+|---|---|
+| Python 起 HTTP 桥占 8765，扩展轮询 | Chrome 按需拉起 native host，stdin/stdout 传消息 |
+| 需要 8765 空闲、token 对齐 | 不需要端口；同机同用户由 OS 保证 |
+| 桥进程与驱动同生共死 | host 生命周期由 Chrome 管，驱动连不上时 Chrome 负责重启 |
+
+**非目标**（写清楚，免得顺手做半成品）：
+
+- **不改指令协议**：`find / click / read_text / input / scroll / wait_for / list_tabs / eval` 与
+  content script 一行不动——这正是 §18.1 把传输层单独拎出来的意义；
+- **不改驱动**：`ExtensionBrowserDriver` 只依赖 `info / send / is_alive` 三个方法；
+- **不删 HTTP 桥**：它继续作为 fallback（无扩展安装权限、或用 PoC 页面调试时）。
+  三通道共存：`cdp` / `native` / `http`。
+
+### 20.2 替换点（只有一个）
+
+```
+drivers/extension.py
+        ↓ 只认这三个方法
+   client.py::ExtensionBridgeClient  ← 现在（HTTP）
+   client.py::NativeMessagingClient  ← 新增（stdio + 长度前缀帧）
+```
+
+`NativeMessagingClient` 实现同一组方法：
+
+| 方法 | native 实现 |
+|------|-------------|
+| `info()` | 发 `{"cmd": "info"}`（host 自己答，不转给扩展） |
+| `is_alive()` | 同上，超时 1s |
+| `send(cmd, args, timeout_ms)` | 写一帧、读一帧，`id` 由 host 透传给扩展 |
+
+### 20.3 host 注册与扩展 ID（**两个待拍板点之一**）
+
+```
+HKCU\Software\Google\Chrome\NativeMessagingHosts\com.elementrpa.bridge
+  → 指向 native-host 的 manifest.json
+manifest: {"name": "com.elementrpa.bridge",
+           "type": "stdio",
+           "path": "<安装目录>\\elementrpa-native-host.exe",
+           "allowed_origins": ["chrome-extension://<扩展ID>/"]}
+```
+
+**问题**：手动加载（解压）的扩展，ID 由**目录路径**决定——换机器/换安装目录 ID 就变，
+`allowed_origins` 立刻失配（Chrome 报 `Access to the specified native messaging host is forbidden`）。
+
+| 方案 | 做法 | 代价 |
+|------|------|------|
+| **A. 固定 `key`**（推荐） | 扩展 manifest 写死 `"key": "<公钥>"` → 任何机器上 ID 都固定，`allowed_origins` 一次写死 | manifest 多一段 base64 公钥；**改 key 等于换扩展身份**，已授权的用户要重装 |
+| B. 安装时写实际 ID | 首次运行扫描 `chrome://extensions`（拿不到）或让用户粘贴 ID，写进 host manifest | 多一步手工，用户粘错就"连不上"，排障成本回到 PROD-01 水平 |
+| C. 企业策略 | 域控下发 | 个人用户不可用（同 §18.6） |
+
+**建议 A**：一次固定，之后所有安装包/机器一致；`key` 与签名无关（只是身份），
+不涉及证书采购。
+
+### 20.4 帧格式与限制
+
+- **4 字节小端长度 + UTF-8 JSON**（Chrome 规定），单帧上限 **1 MiB**；
+- **一请求一响应**：驱动 `send()` 阻塞读一帧；host 内部仍用现有队列把命令转给扩展，
+  超时语义与 HTTP 版一致（`504` → `BridgeTimeout`）；
+- **超限即拒**：`read_text` 取回超过 1 MiB 的文本时截断并标 `truncated: true`（报告里能看到），
+  不静默丢；
+- **不落盘、不打日志正文**：host 只记 `cmd` 名与耗时；`text` 内容（可能含密码）不写日志。
+
+### 20.5 探测与 `transport` 取值（**第二个待拍板点**）
+
+```python
+RPA(project, browser="auto" | "cdp" | "native" | "extension")
+```
+
+| 值 | 行为 |
+|----|------|
+| `auto`（默认） | CDP（300ms）→ native（1000ms）→ http 桥（1000ms）；全不通抛 `ContextGone`，消息按序列出三条修复路径 |
+| `cdp` | 只走 Playwright |
+| `native` | 只走 native host；未注册直接报错 |
+| `extension` | 只走 HTTP 桥（现状语义不变，向后兼容） |
+
+`ActionResult.transport` 取值扩为 `"cdp" | "native" | "extension"`（报告「通道」列同步）。
+
+**待你定**：`auto` 的第二顺位是 **native 优先** 还是 **http 优先**？
+- native 优先：少一个进程、没有端口冲突；代价是它依赖扩展 ID 与注册表，坏起来更难查；
+- http 优先：与当前已验证路径完全一致（PROD-01 的真机证据都在它上面），native 只作为"不想起桥"的选项。
+- 我的建议：**native 优先，但 `auto` 探测失败要回落到 http**（两条都试，代价 1s 探测）。
+
+### 20.6 一致性验收（不过不算完成）
+
+沿用 §19.6 的判据，**三通道各跑一遍**：`cdp` / `native` / `extension`。
+
+- 同一 target 的 `engine` / `strategy_index` / `matched` 一致；`read` 值一致；`click` 后页面状态一致；
+- 不支持的能力在三通道都抛 `UnsupportedAction`（native 与 http 共用驱动，天然一致，
+  但**用例必须真的跑**，不能靠"代码一样"推断）；
+- 缺扩展 / 缺 host / host 崩溃 三种故障各有一条用例，断言错误类型与修复提示。
+
+### 20.7 错误映射（native 专属）
+
+| 现象 | 抛出 | 消息要点 |
+|------|------|----------|
+| `Specified native messaging host not found` | `ContextGone` | 未注册：给出 `elementrpa native install` 命令与注册表路径 |
+| `Access to the specified native messaging host is forbidden` | `ContextGone` | 扩展 ID 与 `allowed_origins` 不符（多半换了目录 / 没用固定 `key`） |
+| host 进程 EOF（崩溃） | `ContextGone` | 自动重启一次；仍失败则报崩溃退出码 |
+| 30s 内无响应 | `BridgeTimeout` | 与 http 版同一异常类型，报告里按通道区分 |
+
+### 20.8 分步（每步可独立验收）
+
+| 步 | 内容 | 验收 |
+|----|------|------|
+| S1 | host 骨架：stdio 帧读写 + `info` + 把命令转给扩展；`elementrpa native install / info` | `native info` 返回版本；扩展端口收到 `find` 并回矩形 |
+| S2 | `NativeMessagingClient` + `browser="native"` + `transport="native"` | 库里的元素在无 HTTP 桥时可用；`ActionResult.transport == "native"` |
+| S3 | 三通道一致性用例 + 故障用例（未注册 / ID 不符 / host 崩溃） | §20.6 全绿；报告三条通道都能跑同一份流程 |
+
+### 20.9 明确不做
+
+- **`navigate` 原语**（§19.9 已推迟到此，但仍不做：S1~S3 不引入新原语，避免两件事耦合验收）；
+- iframe / 集合 / 元素截图 / 抓取器（同 §19.3，不受传输层影响）；
+- 多浏览器实例同时接管（一个 host 一个连接；要并行就起多个 host 进程，另开任务）；
+- 自动安装扩展本身（仍是 §18.6 的手动加载，PROD-03 出安装引导）。

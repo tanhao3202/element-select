@@ -337,7 +337,9 @@
    生产桥 `/command` `/info` + `RPA(browser=...)` 路由 + `ActionResult.transport`；
    两个待拍点按 DESIGN §19.9/§19.3 定案（v1 不加 `navigate`；`visible` 接受近似并标注）。
    **剩余真机动作**：手动加载扩展后，用 `elementrpa bridge info` + 一次真实点击确认通道可用。
-2. **PROD-02（当前）**：Native Messaging 替换 HTTP 轮询 + 双通道探测；同一套 integration 用例两通道各跑一遍。
+2. **PROD-02（当前）**：Native Messaging 替换 HTTP 轮询（契约 **DESIGN §20** 已写）；
+   分三步（host 骨架 → client 替换 → 三通道一致性），同一套 integration 用例 `cdp` / `native` / `extension` 各跑一遍。
+   **待拍板两点**：①扩展 ID 用固定 `key`（推荐）还是安装时写实际 ID；②`auto` 的第二顺位是 native 还是 http（建议 native 优先、失败回落 http）。
 3. **PROD-03**：打包（PyInstaller onedir）+ 带上 `extension/` 目录与 `docs/EXTENSION_INSTALL.md` 引导；
    升级不丢 `library/`。
 4. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发。
