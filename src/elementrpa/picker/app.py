@@ -1056,6 +1056,9 @@ class ElementPickerApp:
 
         try:
             driver = self._get_driver()
+            if isinstance(driver, ExtensionBrowserDriver):
+                # 验证的是"人正在看的页面"：拔掉上次 goto 留下的标签页钉子
+                driver.follow_active_tab()
             handle = driver.locate(target, timeout_ms=5000, params=params)
             if isinstance(handle, ExtensionHandle):
                 # 扩展通道没有 Playwright 的 outline，用页内 overlay 画同样的框；

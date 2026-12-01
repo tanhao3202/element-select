@@ -216,9 +216,12 @@ def test_search_filters_tree(project_root: Path, tmp_path: Path) -> None:
         app = _open_app(root, project_root, tmp_path / "ui.json")
         try:
             total = len(app.library.names())
+            # 期望值必须跟"库里现在有什么"一致，而不是假设只有 browser/poc/login/：
+            # 用户抓取的元素（如 browser/grab/登录按钮）也会命中关键字，写死前缀会误判。
             login_refs = {
-                ref for ref in app.library.names() if ref.startswith("browser/poc/login/")
+                ref for ref in app.library.names() if app._matches_query(ref, "登录")
             }
+            assert login_refs, "库里应该至少有一个含「登录」的元素"
 
             app.search_var.set("登录")
             root.update()
@@ -235,6 +238,34 @@ def test_search_filters_tree(project_root: Path, tmp_path: Path) -> None:
             root.update()
             assert len(app._visible_targets()) == total
             assert app.search_info.get() == f"{total} 个元素"
+        finally:
+            app.shutdown()
+    finally:
+        root.destroy()
+
+
+@pytest.mark.gui
+def test_search_matches_more_than_the_name(
+    project_root: Path, tmp_path: Path
+) -> None:
+    """关键字命中策略值 / 标签 / 分组标题时也要出现在结果里（UX-04 的语义）。"""
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display available for Tkinter")
+
+    try:
+        root.withdraw()
+        app = _open_app(root, project_root, tmp_path / "ui.json")
+        try:
+            matched = {
+                ref for ref in app.library.names() if app._matches_query(ref, "登录")
+            }
+            named_only = {ref for ref in matched if "登录" in ref.rsplit("/", 1)[-1]}
+            assert matched - named_only, (
+                "应存在「名称不含关键字但其他字段命中」的元素，"
+                "否则这条用例证明不了搜索范围"
+            )
         finally:
             app.shutdown()
     finally:

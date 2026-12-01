@@ -49,6 +49,9 @@ MIN_COMMAND_MS = 2_000
 
 #: Slack on top of a pick session, so the page-side timer fires first.
 _PICK_TIMEOUT_SLACK_MS = 5_000
+
+#: Schemes that host a real page (content script can be injected).
+_PAGE_SCHEMES = ("http://", "https://", "file://")
 MAX_COMMAND_MS = 30_000
 
 _TRANSPORT = "extension"
@@ -854,12 +857,45 @@ class ExtensionBrowserDriver:
         except ContextGone:
             return ""
 
+    def follow_active_tab(self) -> dict[str, str]:
+        """Retarget to the tab the user is currently looking at.
+
+        ``goto`` pins the tab it opened inside the service worker, which is right
+        for scripted flows but wrong for interactive work: picking or verifying
+        must follow the page the human switched to, not a tab some earlier
+        ``goto`` left behind (实测：验证时 pick 一直打在我开的测试页上).
+
+        Returns:
+            The chosen tab description.
+
+        Raises:
+            ActionFailed: No http(s)/file tab is open.
+        """
+        tabs = self.tabs()
+        usable = [
+            index
+            for index, tab in enumerate(tabs)
+            if str(tab.get("url") or "").startswith(_PAGE_SCHEMES)
+        ]
+        if not usable:
+            raise ActionFailed(
+                "没有可操作的标签页（当前只有 chrome:// 之类）\n"
+                "  → 先在 Chrome 里打开要抓取的页面"
+            )
+        chosen = next(
+            (index for index in usable if tabs[index].get("active")), usable[0]
+        )
+        return self.use_tab(index=chosen)
+
     def pick_element(self, *, timeout_ms: int = 60_000) -> dict[str, Any] | None:
         """Wait for the user to click an element inside the page.
 
         The content script draws the same hover outline as the CDP picker and
         returns the **same info shape**, so Python-side candidate derivation is
         shared between channels (``core/candidates.py``).
+
+        Picking is interactive, so it first calls :meth:`follow_active_tab` —
+        otherwise a tab pinned by an earlier ``goto`` would receive the click.
 
         Args:
             timeout_ms: Hard timeout for the pick session (page side).
@@ -871,6 +907,7 @@ class ExtensionBrowserDriver:
             ActionFailed: The page could not be scripted, or the command hung.
             ContextGone: The bridge/extension went away.
         """
+        self.follow_active_tab()
         try:
             result = self._client.send(
                 "pick_element",

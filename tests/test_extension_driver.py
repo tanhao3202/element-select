@@ -498,6 +498,58 @@ def test_facade_auto_reports_all_channels_when_nothing_answers(
     assert "CDP" in message and "HTTP" in message and "native" in message
 
 
+# ------------------------------------------------ 交互动作跟随活动标签页
+
+
+def test_follow_active_tab_wins_over_a_pinned_tab(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    """goto 钉住的标签页不能劫持"人正在看的那一页"（实测 bug）。"""
+    driver, dom = env
+    driver.use_tab(index=0)
+    assert dom.pinned == 1
+
+    dom.tabs[0]["active"] = False
+    dom.tabs[1]["active"] = True
+
+    chosen = driver.follow_active_tab()
+    assert chosen["id"] == "2"
+    assert dom.pinned == 2
+
+
+def test_pick_targets_the_active_tab(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    """pick 会先把目标切到活动标签页，再开始拾取。"""
+    driver, dom = env
+    driver.use_tab(index=1)
+    assert dom.pinned == 2
+
+    dom.tabs[0]["active"] = True
+    dom.tabs[1]["active"] = False
+    dom.pick_result = {"tag": "button", "id": "ok"}
+
+    info = driver.pick_element(timeout_ms=800)
+    assert info == {"tag": "button", "id": "ok"}
+    assert dom.pinned == 1, "pick 应该落在活动标签页上，而不是旧钉住的标签页"
+
+
+def test_follow_active_tab_without_usable_page(
+    env: tuple[ExtensionBrowserDriver, FakeDom],
+) -> None:
+    driver, dom = env
+    dom.tabs = [
+        {
+            "id": 7,
+            "url": "chrome://extensions",
+            "title": "扩展程序",
+            "active": True,
+        }
+    ]
+    with pytest.raises(ActionFailed, match="没有可操作的标签页"):
+        driver.follow_active_tab()
+
+
 def test_driver_without_bridge_and_without_autostart() -> None:
     driver = ExtensionBrowserDriver("http://127.0.0.1:1", "t", autostart=False)
     with pytest.raises(ContextGone, match="扩展桥没有运行"):
