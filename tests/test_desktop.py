@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from elementrpa.core.errors import DesktopUnavailable, WindowNotFound
+from elementrpa.core.errors import DesktopUnavailable, WindowMinimized, WindowNotFound
 from elementrpa.drivers.desktop import (
     ControlNode,
     DesktopDriver,
@@ -22,6 +22,27 @@ from elementrpa.drivers.desktop import (
 WINDOWS_ONLY = pytest.mark.skipif(
     sys.platform != "win32", reason="UIA backend is Windows-only"
 )
+
+
+def _attachable_window() -> WindowInfo:
+    """First reasonably sized window that is **not** minimized.
+
+    最小化的窗口拿不到控件矩形（驱动会抛 ``WindowMinimized``），而窗口枚举顺序
+    取决于当时桌面上的东西——直接取 ``windows[0]`` 会让用例随环境随机失败
+    （实测：桌面上有最小化的 GameViewer 时必挂）。这里逐个试挂，都挂不上才 skip。
+
+    Raises:
+        pytest.skip: Every candidate window is minimized.
+    """
+    candidates = DesktopDriver.windows(min_width=200, min_height=200)
+    assert candidates, "expected at least one reasonably sized window"
+    for window in candidates:
+        try:
+            with DesktopDriver.attach(handle=window.handle):
+                return window
+        except WindowMinimized:
+            continue
+    pytest.skip("所有候选窗口都已最小化，无法 dump")
 
 
 def _node(**overrides: object) -> ControlNode:
@@ -112,9 +133,7 @@ def test_enumerate_visible_windows() -> None:
 @pytest.mark.desktop
 def test_attach_dump_and_paths_are_stable() -> None:
     """Dump yields a rooted tree whose paths are reproducible across runs."""
-    windows = DesktopDriver.windows(min_width=200, min_height=200)
-    assert windows, "expected at least one reasonably sized window"
-    target = windows[0]
+    target = _attachable_window()
 
     with DesktopDriver.attach(handle=target.handle) as drv:
         first, elapsed = drv.dump(max_depth=2)
@@ -131,9 +150,8 @@ def test_attach_dump_and_paths_are_stable() -> None:
 @pytest.mark.desktop
 def test_limit_caps_node_count() -> None:
     """--limit stops the walk early."""
-    windows = DesktopDriver.windows(min_width=200, min_height=200)
-    assert windows
-    with DesktopDriver.attach(handle=windows[0].handle) as drv:
+    target = _attachable_window()
+    with DesktopDriver.attach(handle=target.handle) as drv:
         nodes, _ = drv.dump(max_depth=3, limit=5)
     assert len(nodes) <= 5
 
