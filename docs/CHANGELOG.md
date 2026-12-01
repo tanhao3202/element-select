@@ -1,5 +1,37 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — PROD-02 S3：三通道一致性 + 故障用例
+
+**范围**：把 PROD-02 的验收补齐（DESIGN §20.6）。不改传输、不改驱动、不加原语。
+
+| # | 交付 | 说明 |
+|---|------|------|
+| A | `tests/test_transport_consistency.py`（8 项，默认跑） | **传输层一致性**：一个脚本化 DOM，前面同时挂真 HTTP 桥与真命名管道，native 与 extension 两个驱动逐字段比较 |
+| B | `tests/test_native_faults.py`（4 项） | 三条故障 + 一条对照：没注册 host、扩展 ID 不符、host 中途崩溃、host 活着但沉默 |
+| C | `scripts/parity_3way.py` | **定位实现一致性**：真机起一个 Chromium（同时开调试端口与扩展），cdp / extension / native 三条通道访问同一个 URL |
+
+**为什么拆两层**：两层的变量不同。传输层只有一个变量（通道本身），共用同一个驱动与同一份
+content script，所以能确定性断言并进 CI；跨通道则是三种定位实现（Playwright / content script）
+之间的比较，必须真浏览器，且 `extension` 与 `native` 共用一个 SW，`pinnedTabId` 会互相踩，只能串行。
+
+**故障用例的关键判断**：
+
+- **扩展 ID 不符只能静态守卫**——Chrome 的 `Access to the specified native messaging host is
+  forbidden` 只在 Chrome 把 port 交给扩展那一刻报给**扩展**，驱动永远收不到；
+- **"host 崩溃"必须有对照**——它与"host 活着但不回话"在传输层是同一个 `PipeTimeout`，
+  只靠 `server.connected` 区分；没有对照，那条用例可能只是因为超时不够才通过。
+
+**真机结果（Chromium + 扩展 0.4.0 + 已注册 host）**：
+
+| 通道 | engine | idx | matched | 点击前 | 点击后 | locate |
+|------|--------|-----|---------|--------|--------|--------|
+| cdp | css | 0 | 1 | 0 | 1 | 0.12s |
+| extension | css | 0 | 1 | 0 | 1 | 0.65s |
+| native | css | 0 | 1 | 0 | 1 | **0.02s** |
+
+三者逐字段相同。`native` 比 `extension` 快约 30 倍——没有"桥 + 120ms 轮询"这一层，
+正好印证 §20.1 的动机。
+
 ## 未发布 · 2026-12-01 — PROD-02 S2：`NativeMessagingClient` + `browser="native"`
 
 **范围**：把驱动接到 native 通道上（DESIGN.md §20.2 / §20.5）。**没有**改扩展、没有改指令协议、

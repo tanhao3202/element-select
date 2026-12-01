@@ -2010,6 +2010,27 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
   但**用例必须真的跑**，不能靠"代码一样"推断）；
 - 缺扩展 / 缺 host / host 崩溃 三种故障各有一条用例，断言错误类型与修复提示。
 
+**落地方式（2026-12-01 S3）—— 拆成两层，因为它们的"变量"不同**：
+
+| 层 | 比什么 | 怎么跑 |
+|----|--------|--------|
+| `tests/test_transport_consistency.py` | **传输层**：native vs extension，同一个驱动 + 同一份 content script，唯一变量是通道 | 默认跑（无浏览器）：一个脚本化 DOM，前面挂真 HTTP 桥 + 真命名管道 |
+| `scripts/parity_3way.py` | **定位实现层**：cdp / native / extension 对同一页面同一元素 | 真机手动跑：起一个 Chromium 同时开调试端口与扩展，三条通道访问同一个 URL |
+
+第一层能进 CI，因为它是确定性的、7 秒跑完；第二层需要真浏览器，放进脚本而不是 pytest
+（三条通道串行，`extension` 与 `native` 共用同一个 SW，`pinnedTabId` 会互相踩）。
+
+**真机结果（2026-12-01 10:40，Chromium + 扩展 0.4.0 + 已注册 host）**：
+
+| 通道 | engine | idx | matched | 点击前 | 点击后 | locate 耗时 |
+|------|--------|-----|---------|--------|--------|-------------|
+| cdp | css | 0 | 1 | 0 | 1 | 0.12s |
+| extension | css | 0 | 1 | 0 | 1 | 0.65s |
+| native | css | 0 | 1 | 0 | 1 | **0.02s** |
+
+三者逐字段相同；`native` 比 `extension` 快约 30 倍，因为它没有"桥 + 120ms 轮询"这一层——
+这也顺带证明了 §20.1 的动机（去掉端口与轮询延迟）成立。
+
 ### 20.7 错误映射（native 专属）
 
 | 现象 | 抛出 | 消息要点 |

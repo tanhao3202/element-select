@@ -116,6 +116,8 @@
 | 2026-12-01 | **host 保持纯透传，`info` 由扩展回答**（修正 §20.2 原草案"host 自己答"） | S1 的 host 实现就是透传，且实测 `info` 由 `background.js` 返回版本；让 host "理解"命令意味着协议要维护两份语义，三通道一致性反而更难保证 |
 | 2026-12-01 | native 探测**允许起一次管道**（对 §19.5「探测不产生副作用」的必要偏离） | 不真的起 `PipeServer` 就无法知道 host 在不在；它不绑端口、不写注册表，探测失败立即 `close()`，最坏代价是 `auto` 多花 1s |
 | 2026-12-01 | `browser="native"` 用 `transport` 构造参数而非新建驱动类 | 驱动逻辑（12 方法 + 能力拒收）与传输无关，复制一份必然分叉；`BridgeClient` Protocol 把差异压到三方法 |
+| 2026-12-01 | 一致性验收**拆两层**：传输层（native vs extension，进 CI）与定位实现层（cdp/extension/native，真机脚本） | 两层变量不同：前者只换通道、共用同一份 content script，可确定性断言；后者是 Playwright 与 content script 两种定位实现的比较，必须真浏览器。硬塞进一个用例会让 CI 依赖真机，双双变脆 |
+| 2026-12-01 | "host 崩溃"用例**必须配一条"host 活着但沉默"的对照** | 两者在传输层是同一个 `PipeTimeout`，只靠 `server.connected` 区分；没有对照，崩溃那条可能只是因为超时预算不够而"通过" |
 
 
 ## 里程碑
@@ -184,16 +186,16 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-12-01 10:05 快照，本机实跑复核）
+## 当前状态（2026-12-01 10:40 快照，本机实跑复核）
 
 **版本与质量**
 
 | 项 | 值 |
 |----|----|
-| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1）；PROD-04 + PROD-01 在 CHANGELOG「未发布」，下次发 **v0.6.0** |
+| 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1）；PROD-04 + PROD-01 + PROD-02 在 CHANGELOG「未发布」，下次发 **v0.6.0** |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
-| 测试 | **521 项** = 446 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 42 项 |
-| 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（`--basetemp=.cache/pt`） |
+| 测试 | **533 项** = 458 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 46 项 + 通道一致性 8 项 |
+| 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（basetemp 每次唯一目录） |
 
 **能力面**
 
@@ -203,7 +205,7 @@
 | 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
-| 原生消息（PROD-02） | **S1 + S2 完成，真机通过**（2026-12-01 10:00）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（含 `key`→ID 校验与漂移检测）+ **`NativeMessagingClient` + `browser="native"` + `transport="native"`**（`auto` = CDP→native→HTTP，回落写 `notes`）；**S3**（三通道一致性 + 故障用例）未做 |
+| 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
 | 产品化剩余 | PROD-02 S2/S3、PROD-03 打包（手动加载扩展 + 安装引导）、PROD-05 CI 托管 |
 
 **已定案（2026-11-30，不再回头）**
@@ -218,6 +220,7 @@
 | 扩展 | 0.4.0，从 `C:\Users\ThinkPad\AppData\Local\elementRPA\extension` 加载，ID `mbccbedmfmfagdkjkchgndkokmkdcfdf` |
 | native 通道 | `elementrpa native info` → 「扩展目录：…（v0.4.0，与源一致）」+「扩展：在线，版本 0.4.0」 |
 | native 驱动（S2） | 未起任何 HTTP 桥：`attached in 0.24s` → `goto` 开页 → `locate`（css 命中 6）→ `read` 读到正文 → `click` 返回 `transport=native`。host 是常驻的，不用等扩展退避重连 |
+| 三通道一致性（S3） | `scripts/parity_3way.py`：同一 Chromium（调试端口 + 扩展）上 cdp / extension / native 逐字段相同（engine=css / idx=0 / matched=1 / 点击 0→1）；locate 耗时 0.12s / 0.65s / **0.02s** —— native 没有"桥 + 120ms 轮询"这一层 |
 | 重启存活 | 已验证：重启 Chrome 后 `Secure Preferences` 仍有该 UNPACKED 记录、`disable_reasons` 为空（之前会整条消失，成因见 `DESIGN.md §20.11`） |
 | 剩余真机项 | 浏览器 3 步流程（需 CDP 9222）、125%/150% 缩放下的人工核对 |
 
