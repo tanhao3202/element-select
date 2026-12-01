@@ -193,7 +193,7 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-12-01 13:10 快照，本机实跑复核）
+## 当前状态（2026-12-01 14:33 快照，本机实跑复核）
 
 **版本与质量**
 
@@ -203,6 +203,7 @@
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
 | 测试 | **576 项** = 496 passed / 36 skipped（无 CDP、影刀未开）/ 44 deselected（含 5 项 picker GUI）；扩展 45 + native 48 + 通道一致性 8 + 打包路径与版本 29 + 选择器启动 8 |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（basetemp 每次唯一目录） |
+| 浏览器通道真机现状 | 扩展已加载：`mbccbedmfmfagdkjkchgndkokmkdcfdf`，0.4.0，路径 `%LOCALAPPDATA%\elementRPA\extension`；native host 注册已指向便携包 `D:\projects\myrpa01\elementrpa-native-host.exe`。用户日常 Chrome 主进程**没有** `--remote-debugging-port`，9222 未监听 → 执行通道可用、**抓取通道不可用**，抓元素必须 `elementrpa.exe chrome` 起独立 profile |
 
 **能力面**
 

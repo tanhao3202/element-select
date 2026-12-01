@@ -324,6 +324,7 @@ elementrpa img match image/poc/指令搜索框 --json   # 未命中退出码 1
 |---|---|
 | `端口未就绪` / 连接被拒 | Chrome 没带调试端口。先 `elementrpa chrome`；检查是不是日常 Chrome 占着 9222 |
 | 抓取时页面没反应 | 同上 —— 抓取必须连 CDP 通道 |
+| **扩展装好了还是抓不到元素** | **扩展只服务「执行」，抓取走 CDP，跟扩展无关**。真机复核：Chrome 已在跑、扩展卡片显示 0.4.0，但进程没有 `--remote-debugging-port`、9222 未监听 → 选择器连不上。改用 `elementrpa.exe chrome` 起的独立 profile，在那个新窗口里打开目标页再抓；Chrome 136+ 不允许日常默认 profile 开调试端口 |
 | `找不到元素` / `LocateTimeout` | 打开选择器看策略链命中数；多半是策略写太死，加一条 `text` 或 `css` 兜底 |
 | 元素在别的页面上匹配到了 | 给元素补 `context.url_pattern`（错页守卫会抛 `ContextMismatch` 而不是乱点） |
 | 桌面元素报"缺少 window_title" | 元素缺 `app`，重抓一次或手工补 |
