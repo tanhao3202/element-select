@@ -3,9 +3,12 @@
 > 通用的「元素化」桌面自动化框架（RPA 思路）：把浏览器、桌面软件、图像区域统一抽象成**可定位的目标**，
 > 用同一套 API 完成点击、录入、读取与断言。
 
-当前版本 **v0.5.0**：三库（浏览器 / 桌面 / 图片）+ **流程执行器** —— 流程写进
-`library/flows/*.yaml`，`elementrpa run` 可数据驱动（CSV / xlsx）、失败截图、JSON + HTML 报告。
+当前版本 **v0.7.0**：三库（浏览器 / 桌面 / 图片）+ 流程执行器 + **便携包** —— 打包成解压
+即用的目录（`elementrpa.exe` / `elementrpa-picker.exe` / `elementrpa-native-host.exe`，
+自带 Python 运行时）。浏览器支持 CDP / 扩展桥 / 原生消息三条通道。
 SAP 线暂缓（等外部开关确认）。
+
+**第一次用？先看 [上手教程](docs/GETTING_STARTED.md)。**
 
 ## 特性
 
@@ -43,23 +46,26 @@ SAP 线暂缓（等外部开关确认）。
 
 ## 快速开始
 
+### 源码（开发）
+
 环境：Python ≥ 3.11（开发用 3.13）+ [uv](https://docs.astral.sh/uv/) + 已安装的 Chrome。
 
 ```bash
 # 1. 安装依赖（创建 .venv 并安装）
 uv sync
+uv run elementrpa --version
 
-# 2. 以调试模式启动 Chrome（CDP 9222，独立 profile）
-poc/browser_poc/start_chrome_debug.bat
+# 2. 起一个可被抓取/驱动的 Chrome（CDP 9222，独立 profile）
+uv run elementrpa chrome
 
-# 3. 跑测试（无 Chrome 时集成用例自动跳过）
+# 3. 打开元素选择器（抓取必须在第 2 步之后）
+uv run elementrpa-picker --project .
+
+# 4. 跑测试（无 Chrome 时集成用例自动跳过）
 uv run pytest -q
 
-# 4. 跑示例：参数化定位一张订单表
+# 5. 跑示例
 uv run python examples/params_quickstart.py
-
-# 5. 打开元素选择器
-uv run elementrpa-picker --project .
 
 # 6. 库管理（列表 / 体检 / 导出导入）
 uv run elementrpa lib list
@@ -73,8 +79,20 @@ uv run elementrpa desk dump -w 影刀 --max-depth 2
 
 # 8. 图片定位（模板匹配当前屏幕）
 uv run elementrpa img match image/poc/指令搜索框 --json
-uv run elementrpa img match image/poc/指令搜索框 --shot hit.png --threshold 0.9
 ```
+
+### 便携包（最终用户，v0.7.0 起）
+
+解压后，在解压目录里跑：
+
+```bash
+elementrpa.exe setup        # 建库 + 部署扩展 + 注册 native host（一次即可）
+elementrpa.exe chrome       # 起可调试的 Chrome
+elementrpa-picker.exe       # 打开选择器
+```
+
+不需要装 Python。库在 `library/`（exe 旁边），升级覆盖程序文件不影响它。
+
 
 ## 最小示例
 
@@ -139,11 +157,13 @@ elementSelect/
 
 | 文档 | 内容 |
 |------|------|
+| [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md) | **上手教程**：抓元素 → 引用 → 代码/流程执行，含排障 |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 总体架构、底层选型、浏览器接管 A/B 路径、风险清单 |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计 |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 三库 schema、Action 契约、参数化、元素库实现设计、GUI 设计、打包契约（§21） |
+| [`docs/EXTENSION_INSTALL.md`](docs/EXTENSION_INSTALL.md) | 浏览器扩展的加载、升级与排障 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 决策记录、里程碑、当前状态（进度以它为准） |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | **待办清单**：任务 ID、依赖关系、验收标准、版本节奏 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.5.0：流程执行器 + 数据驱动 + 报告；v0.4.0：三库补齐；v0.2.1：选择器体验 + CI） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本变更说明（v0.7.0：便携包；v0.6.0：扩展通道 + 凭据 + 原生消息；v0.5.0：流程执行器 + 数据驱动 + 报告） |
 
 ## 路线图
 
