@@ -385,7 +385,7 @@ class FlowRunner:
         if result.transport is not None:
             return
         transport = getattr(self.session, "transport", "unknown")
-        if transport not in ("cdp", "extension"):
+        if transport not in ("cdp", "native", "extension"):
             return
         if step.action is StepAction.GOTO:
             result.transport = transport

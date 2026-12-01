@@ -1,5 +1,48 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — PROD-02 S2：`NativeMessagingClient` + `browser="native"`
+
+**范围**：把驱动接到 native 通道上（DESIGN.md §20.2 / §20.5）。**没有**改扩展、没有改指令协议、
+没有删 HTTP 桥——三通道并存，`auto` 按契约顺序探测。
+
+| # | 变更 | 说明 |
+|---|------|------|
+| A | `native/client.py::NativeMessagingClient` | 与 `ExtensionBridgeClient` 同接口（`info` / `is_alive` / `send`）；懒起 `PipeServer`，`close()` 只释放自己的管道 |
+| B | `drivers/extension.py` | 新增 `BridgeClient` Protocol（三方法）；`transport` 变构造参数，`ActionResult.transport` 改读实例值（同一类服务两种通道） |
+| C | `actions/api.py` | `BROWSER_MODES` 加 `native`；`auto` = CDP(0.3s) → **native(1s)** → HTTP(1s)；回落写 `RPA.notes` 供事后解释"为什么慢 1s" |
+| D | `core/runner.py` | 报告「通道」列白名单加 `native`（`goto` / `wait` 这类无 `ActionResult` 的步骤也要能标通道） |
+| E | 测试 +12 | 三种失败语义（没 host / host 沉默 / 命令中途 host 死）、`PipeBusy`、transport 透传、门面路由与报错文案 |
+
+**三种失败必须分清**（native 排障的全部难度所在）：
+
+| 现象 | 抛出 | 判据 |
+|------|------|------|
+| host 一直没连上 | `ContextGone` | `wait_for_client` 超时，消息给 `native install` / `chrome://extensions` / `native info` |
+| host 在、扩展沉默 | `BridgeTimeout` | `PipeTimeout` 且管道仍连着 |
+| 命令中途 host 死了 | `ContextGone` | `PipeTimeout` 且管道已断——修法完全不同 |
+
+**真机验收（真 Chrome 158 + 扩展 0.4.0，全程未起 HTTP 桥）**：
+
+```
+transport=native version=0.4.0
+attached in 0.24s
+goto -> {'url': 'https://example.com', 'id': '717682459', 'active': True}
+locate -> engine=css idx=0 matched=6
+read -> '该域名仅用于文档示例，无需获得许可…'
+click -> action=click matched=1 transport=native
+```
+
+`attached in 0.24s` 说明 host 是常驻的（不是每次重连），1s 探测预算绰绰有余。
+
+**两处测试修复（环境相关，不是回归）**：
+
+- `test_cli_native` 桩掉 `PipeServer`：本机 Chrome 真开着时，真实 host 会抢先连上测试里的管道，
+  把 `info` 的退出码从 1 变成 0；
+- `test_extension_driver` 的两个 `auto` 用例 patch `_native_driver`：否则会真的探测 native
+  （又多 1s，还依赖本机 host 状态）。
+
+**兼容性**：CDP 可用时 `auto` 行为不变；CDP 不可用时最多多花 1s 探测 native。Python API 无破坏性变化。
+
 ## 未发布 · 2026-12-01 — 扩展部署到固定目录 + `native info` 漂移检测
 
 **范围**：修掉「重启 Chrome 后扩展消失」的真机故障，并把「手工复制扩展」收进 `native install`。

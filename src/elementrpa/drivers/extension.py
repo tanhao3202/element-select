@@ -16,7 +16,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from elementrpa.core.errors import (
@@ -48,6 +48,34 @@ MIN_COMMAND_MS = 2_000
 MAX_COMMAND_MS = 30_000
 
 _TRANSPORT = "extension"
+
+
+class BridgeClient(Protocol):
+    """What the driver needs from a transport (DESIGN.md §20.2).
+
+    Both :class:`~elementrpa.extension.client.ExtensionBridgeClient` (HTTP) and
+    :class:`~elementrpa.native.client.NativeMessagingClient` (native messaging)
+    satisfy it, which is the whole point of keeping this protocol narrow.
+    """
+
+    def info(self) -> dict[str, Any]:
+        """Return the channel's info document."""
+        ...
+
+    def is_alive(self) -> bool:
+        """Return True when the channel answers within its probe budget."""
+        ...
+
+    def send(
+        self,
+        cmd: str,
+        args: dict[str, Any] | None = None,
+        *,
+        timeout_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """Send one primitive and return the result."""
+        ...
+
 
 UNSUPPORTED_HINTS: dict[str, str] = {
     "query": "扩展通道 v1 没有集合迭代；用 count() + 逐次 click/read，或切回 CDP（browser=\"cdp\"）",
@@ -122,6 +150,11 @@ class ExtensionBrowserDriver:
         page_root: Optional directory served under ``/page/`` (test pages).
         start_timeout_s: How long to wait for the extension's first poll after
             starting our own bridge.
+        client: Transport to use. Defaults to HTTP; pass a
+            :class:`~elementrpa.native.client.NativeMessagingClient` for the
+            native channel.
+        transport: Reported in ``ActionResult.transport`` (``extension`` /
+            ``native``). The channel is not visible to the driver otherwise.
 
     Raises:
         Nothing at construction: connecting is explicit so a probe never has
@@ -139,7 +172,8 @@ class ExtensionBrowserDriver:
         autostart: bool = True,
         page_root: str | Path | None = None,
         start_timeout_s: float = START_TIMEOUT_S,
-        client: ExtensionBridgeClient | None = None,
+        client: BridgeClient | None = None,
+        transport: str = _TRANSPORT,
     ) -> None:
         self.bridge_url = bridge_url.rstrip("/")
         self.token = token
@@ -147,7 +181,8 @@ class ExtensionBrowserDriver:
         self.autostart = autostart
         self.page_root = Path(page_root) if page_root is not None else None
         self.start_timeout_s = start_timeout_s
-        self._client = client or ExtensionBridgeClient(
+        self.transport = transport
+        self._client: BridgeClient = client or ExtensionBridgeClient(
             self.bridge_url, token, default_timeout_s=default_timeout_ms / 1000
         )
         self._bridge: Bridge | None = None
@@ -169,6 +204,16 @@ class ExtensionBrowserDriver:
         """
         if self._client.is_alive():
             return
+        if self.transport == "native":
+            # There is no "start it ourselves" for native messaging: the host is
+            # spawned by Chrome, so a missing host is always a setup problem.
+            raise ContextGone(
+                "native 通道不可用：host 没有连上\n"
+                "  → `elementrpa native install` 注册 host，然后**重启 Chrome**\n"
+                "  → chrome://extensions 确认 elementRPA bridge 0.4.0 已启用\n"
+                "  → 自检：`elementrpa native info`（应打印「扩展：在线」）\n"
+                '  → 或改用 browser="extension"（HTTP 桥，不需要 host 注册）'
+            )
         if not self.autostart:
             raise ContextGone(
                 f"扩展桥没有运行：{self.bridge_url}\n"
@@ -203,6 +248,11 @@ class ExtensionBrowserDriver:
     def close(self) -> None:
         """Stop the bridge if we started it (never touches an external one)."""
         self._active_tab_id = None
+        if self.transport == "native":
+            closer = getattr(self._client, "close", None)
+            if callable(closer):
+                closer()
+            return
         if self._bridge is not None and self._owns_bridge:
             try:
                 self._bridge.stop()
@@ -525,7 +575,7 @@ class ExtensionBrowserDriver:
             matched=handle.matched,
             elapsed_ms=round((time.perf_counter() - started) * 1000, 1),
             warnings=warnings,
-            transport=_TRANSPORT,
+            transport=self.transport,
         )
 
     def input(
@@ -562,7 +612,7 @@ class ExtensionBrowserDriver:
             matched=handle.matched,
             elapsed_ms=round((time.perf_counter() - started) * 1000, 1),
             warnings=warnings,
-            transport=_TRANSPORT,
+            transport=self.transport,
         )
 
     def read(

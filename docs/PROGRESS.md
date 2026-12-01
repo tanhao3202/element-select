@@ -113,6 +113,9 @@
 | 2026-11-30 | 歧义判定从 content script **上移到驱动**（`click/read/input` 支持 `index`，不传时保留旧行为） | DOM 层不知道 `expect: one/many`；不上移就会出现"同一份库 CDP 点第一个、扩展报歧义" |
 | 2026-11-30 | 扩展的 `targetTab()` 从"只认 127.0.0.1"放开到任意 http(s) 页，并加 `use_tab` 固定目标 | 原实现只服务 PoC 测试页，接真实业务页必须放开；固定 tab 是驱动与 SW 一致的前提 |
 | 2026-12-01 | **已解压扩展的加载目录必须与版本库解耦**：Chrome 加载 `%LOCALAPPDATA%\elementRPA\extension`，`native install` 负责部署（跳过 `*.py`/`*.md`，校验 `key`→ID），不再加载 `poc/browser_ext`；`native info` 报告版本漂移 | 真机实测「重启后扩展消失」：同一 path 上并存路径派生 id（`bcmilmfl…`，0.3.0 无 `key`）与 key 派生 id（`mbccbed…`，0.4.0），Chrome 启动时前者 id 不符、后者路径被占，**两个都丢**；幽灵条目在 UI 里点不到「移除」。项目目录还会被 git 改写，manifest 一变登记就失效（DESIGN §20.11） |
+| 2026-12-01 | **host 保持纯透传，`info` 由扩展回答**（修正 §20.2 原草案"host 自己答"） | S1 的 host 实现就是透传，且实测 `info` 由 `background.js` 返回版本；让 host "理解"命令意味着协议要维护两份语义，三通道一致性反而更难保证 |
+| 2026-12-01 | native 探测**允许起一次管道**（对 §19.5「探测不产生副作用」的必要偏离） | 不真的起 `PipeServer` 就无法知道 host 在不在；它不绑端口、不写注册表，探测失败立即 `close()`，最坏代价是 `auto` 多花 1s |
+| 2026-12-01 | `browser="native"` 用 `transport` 构造参数而非新建驱动类 | 驱动逻辑（12 方法 + 能力拒收）与传输无关，复制一份必然分叉；`BridgeClient` Protocol 把差异压到三方法 |
 
 
 ## 里程碑
@@ -181,7 +184,7 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-12-01 09:55 快照，本机实跑复核）
+## 当前状态（2026-12-01 10:05 快照，本机实跑复核）
 
 **版本与质量**
 
@@ -189,7 +192,7 @@
 |----|----|
 | 已发布版本 | **v0.5.0**（tag `v0.5.0`，含 v0.1.0 / v0.2.0 / v0.2.1）；PROD-04 + PROD-01 在 CHANGELOG「未发布」，下次发 **v0.6.0** |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
-| 测试 | **508 项** = 433 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 29 项 |
+| 测试 | **521 项** = 446 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 42 项 |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（`--basetemp=.cache/pt`） |
 
 **能力面**
@@ -200,7 +203,7 @@
 | 执行层（P2） | 全部完成：流程（`library/flows/*.yaml`）+ 数据驱动（CSV/xlsx）+ JSON/HTML 报告 + 重试曲线 + 图片 DPI 降级 |
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
-| 原生消息（PROD-02） | **S1 完成并真机通过**（2026-12-01 09:45）：帧 codec + 两条半双工管道 + host + `native install/uninstall/info` + 扩展 0.4.0（固定 `key`、`nativeMessaging`）+ **扩展部署到 `%LOCALAPPDATA%\elementRPA\extension`**（`native install` 负责，含 `key`→ID 校验与版本漂移检测）；**S2**（`NativeMessagingClient` + `browser="native"`）与 **S3**（三通道一致性）未做 |
+| 原生消息（PROD-02） | **S1 + S2 完成，真机通过**（2026-12-01 10:00）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（含 `key`→ID 校验与漂移检测）+ **`NativeMessagingClient` + `browser="native"` + `transport="native"`**（`auto` = CDP→native→HTTP，回落写 `notes`）；**S3**（三通道一致性 + 故障用例）未做 |
 | 产品化剩余 | PROD-02 S2/S3、PROD-03 打包（手动加载扩展 + 安装引导）、PROD-05 CI 托管 |
 
 **已定案（2026-11-30，不再回头）**
@@ -214,6 +217,7 @@
 |----|------|
 | 扩展 | 0.4.0，从 `C:\Users\ThinkPad\AppData\Local\elementRPA\extension` 加载，ID `mbccbedmfmfagdkjkchgndkokmkdcfdf` |
 | native 通道 | `elementrpa native info` → 「扩展目录：…（v0.4.0，与源一致）」+「扩展：在线，版本 0.4.0」 |
+| native 驱动（S2） | 未起任何 HTTP 桥：`attached in 0.24s` → `goto` 开页 → `locate`（css 命中 6）→ `read` 读到正文 → `click` 返回 `transport=native`。host 是常驻的，不用等扩展退避重连 |
 | 重启存活 | 已验证：重启 Chrome 后 `Secure Preferences` 仍有该 UNPACKED 记录、`disable_reasons` 为空（之前会整条消失，成因见 `DESIGN.md §20.11`） |
 | 剩余真机项 | 浏览器 3 步流程（需 CDP 9222）、125%/150% 缩放下的人工核对 |
 

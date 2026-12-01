@@ -309,7 +309,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 勾选 | ID | 任务 | 依赖 | 规模 | 验收标准 |
 |------|------|------|------|------|------|
 | [x] | PROD-01 | **浏览器扩展（路径 B）**：`ExtensionBrowserDriver` + 生产桥 + 门面路由（8 原语齐、分发定手动加载） | B-05 | L | 普通启动的 Chrome（无调试端口）装扩展后可用；原语覆盖 `list_tabs / find / click / input / read_text / scroll / wait_for / eval`；中文输入走剪贴板或 `fill` 语义 |
-| [ ] | PROD-02 | **Native Messaging + 三通道探测**（契约 DESIGN §20；**S1 已完成**，S2/S3 未做） | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
+| [ ] | PROD-02 | **Native Messaging + 三通道探测**（契约 DESIGN §20；**S1/S2 已完成**，S3 一致性用例未做） | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [ ] | PROD-03 | **打包分发**：便携包 + 调试快捷方式改写 + 自动更新 | LIB-01 | L | 干净 Win10/11 解压即用（含 Python 运行时）；桌面快捷方式指向调试 profile 且用户无感；升级不丢 `library/` |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
 | [ ] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**配置已就绪**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |

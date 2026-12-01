@@ -1895,9 +1895,14 @@ drivers/extension.py
 
 | 方法 | native 实现 |
 |------|-------------|
-| `info()` | 发 `{"cmd": "info"}`（host 自己答，不转给扩展） |
-| `is_alive()` | 同上，超时 1s |
+| `info()` | 发 `{"cmd": "info"}` |
+| `is_alive()` | 同上，超时 1s（`probe_timeout_s`） |
 | `send(cmd, args, timeout_ms)` | 写一帧、读一帧，`id` 由 host 透传给扩展 |
+
+> **实现修正（2026-12-01 S2）**：早先这里写 `info()` 由 **host 自己答**。S1 的 host 实际是
+> **纯透传**（不认识任何命令名，见 §20.4.1），`info` 由扩展的 `background.js` 回答
+> （`case "info"` → manifest 版本 + `native_connected`）。保持透传更好：host 一旦开始
+> "理解"命令，就得跟着协议演进，两条路径的语义会分叉。
 
 ### 20.3 host 注册与扩展 ID（**2026-12-01 定案：固定 `key`**）
 
@@ -2093,3 +2098,38 @@ Chrome 启动时按 id 顺序加载：读 `bcmilmfl` 的 manifest → 里面有 
 6. **`native install` 后必须重启一次 Chrome**；`native info` 的等待窗口（默认 3s / 10s）
    小于扩展的退避重连上限（30s），超时**不能**当作"通道坏了"的判据——先确认 Chrome 在运行
    （Chrome 不在时 SW 不启动，没人 `connectNative`，必然超时）。
+
+### 20.12 S2 实现落点（2026-12-01）
+
+| 部件 | 位置 | 说明 |
+|------|------|------|
+| 客户端 | `src/elementrpa/native/client.py` | `NativeMessagingClient`：懒起 `PipeServer`，`info/is_alive/send` 与 HTTP 版同签名 |
+| 驱动接入 | `drivers/extension.py` | 新增 `BridgeClient` Protocol（三方法）+ `transport` 构造参数；`ActionResult.transport` 改为读 `self.transport` |
+| 门面路由 | `actions/api.py` | `BROWSER_MODES` 加 `native`；`_native_driver(probe=)`；`auto` = CDP(0.3s) → native(1s) → HTTP(1s)；回落写 `RPA.notes` |
+| 报告 | `core/runner.py` | `transport` 白名单加 `native`（`goto` / `wait` 这类无 `ActionResult` 的步骤也要能标通道） |
+
+**三种失败必须分清**（`_map_timeout`），这是 native 排障的全部难度所在：
+
+| 现象 | 抛出 | 判据 |
+|------|------|------|
+| host 一直没连上 | `ContextGone` | `wait_for_client` 超时；消息给 `native install` + `chrome://extensions` + `native info` 三步 |
+| host 在、扩展沉默 | `BridgeTimeout` | `PipeTimeout` 且 `server.connected` 仍为真 |
+| 命令中途 host 死了 | `ContextGone` | `PipeTimeout` 且 `connected` 已变假——修法完全不同（重开 Chrome 而非重注册） |
+
+**探测的副作用**（对 §19.5「探测不产生副作用」的必要偏离）：native 探测必须真的起一次
+`PipeServer` 才能知道 host 在不在。它不改环境（不绑端口、不写注册表），失败立即 `close()`，
+所以 `auto` 回落 HTTP 后残留状态为零；代价是 `auto` 在最坏情况下多花 1s。
+
+**实测（2026-12-01 09:58，真 Chrome 158 + 真扩展 0.4.0，未起任何 HTTP 桥）**：
+
+```
+transport=native version=0.4.0
+attached in 0.24s                      # 探测 1s 预算绰绰有余
+goto -> {'url': 'https://example.com', 'id': '717682459', 'active': True}
+locate -> engine=css idx=0 matched=6
+read -> '该域名仅用于文档示例，无需获得许可…'
+click -> action=click matched=1 transport=native
+```
+
+`attached in 0.24s` 说明 **host 是常驻的**：`goto`/`find` 期间它不重连，探测不需要等扩展退避。
+（这也意味着一次 `native info` 之后立刻跑脚本能复用同一个 host 进程。）

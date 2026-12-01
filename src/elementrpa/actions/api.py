@@ -45,12 +45,17 @@ SCREEN_WAIT_STATES = ("appear", "disappear")
 #: assert_that conditions screen-based kinds can evaluate.
 SCREEN_CONDITIONS = ("exists", "not_exists", "visible", "count", "count_at_least")
 
-#: Browser channel selection (DESIGN.md §19.5).
-BROWSER_MODES = ("auto", "cdp", "extension")
+#: Browser channel selection (DESIGN.md §19.5 / §20.5).
+BROWSER_MODES = ("auto", "cdp", "native", "extension")
 
-#: Probe budgets for ``browser="auto"`` (§19.5).
+#: Probe budgets for ``browser="auto"`` (§19.5, §20.5: CDP → native → HTTP).
 CDP_PROBE_S = 0.3
+NATIVE_PROBE_S = 1.0
 EXTENSION_PROBE_S = 1.0
+
+#: A forced ``browser="native"`` waits longer than a probe: the extension may be
+#: mid-backoff (it redials ``connectNative`` at 1.5s, doubling up to 30s).
+NATIVE_ATTACH_S = 5.0
 
 
 def _is_desktop(resolved: Any) -> bool:
@@ -237,6 +242,9 @@ class RPA:
         self.browser_mode = mode
         self.bridge_url = bridge_url
         self.bridge_token = bridge_token
+        #: Session-level notes (e.g. "native 未就绪，回落到 HTTP 桥"). Visible to
+        #: callers so a silent 1s probe cost never becomes a mystery.
+        self.notes: list[str] = []
 
     # ------------------------------------------------------------- plumbing
 
@@ -251,11 +259,42 @@ class RPA:
         except OSError:
             return False
 
+    def _native_driver(self, *, probe: bool) -> ExtensionBrowserDriver | None:
+        """Build a driver on the native-messaging channel (DESIGN.md §20.5).
+
+        Args:
+            probe: True for the ``auto`` sequence (1s budget, silent on failure);
+                False for a forced ``browser="native"`` (waits ``NATIVE_ATTACH_S``
+                for the extension to redial, then reports why).
+
+        Returns:
+            A connected driver, or ``None`` when probing found nothing.
+        """
+        from elementrpa.native.client import NativeMessagingClient
+
+        client = NativeMessagingClient(
+            probe_timeout_s=NATIVE_PROBE_S if probe else NATIVE_ATTACH_S
+        )
+        driver = ExtensionBrowserDriver(
+            self.bridge_url,
+            self.bridge_token,
+            autostart=False,
+            client=client,
+            transport="native",
+        )
+        if driver.is_alive():
+            return driver
+        client.close()
+        return None
+
     def _pick_browser_driver(self) -> BrowserDriver | ExtensionBrowserDriver:
-        """Choose the channel for this session (DESIGN.md §19.5).
+        """Choose the channel for this session (DESIGN.md §19.5, §20.5).
+
+        ``auto`` order is CDP → native → HTTP; every fallback leaves a note so the
+        probe cost is explainable afterwards.
 
         Raises:
-            ContextGone: ``auto`` found neither channel (message lists both
+            ContextGone: ``auto`` found no channel (message lists all three
                 fixes), or an explicit channel cannot be opened.
         """
         if self.browser_mode == "cdp":
@@ -264,9 +303,26 @@ class RPA:
             return ExtensionBrowserDriver(
                 self.bridge_url, self.bridge_token, autostart=True
             )
+        if self.browser_mode == "native":
+            native = self._native_driver(probe=False)
+            if native is not None:
+                return native
+            raise ContextGone(
+                "native 通道未就绪：host 没有连上\n"
+                "  → `elementrpa native install` 注册 host，然后**重启 Chrome**\n"
+                "  → chrome://extensions 确认 elementRPA bridge 0.4.0 已启用\n"
+                "  → 自检：`elementrpa native info`\n"
+                '  → 或改用 browser="extension"（HTTP 桥，不需要 host 注册）'
+            )
 
         if self._cdp_alive():
             return BrowserDriver(self.cdp_url)
+
+        native = self._native_driver(probe=True)
+        if native is not None:
+            return native
+        self.notes.append("native 通道未就绪（host 没连上），按序回落到 HTTP 桥")
+
         extension = ExtensionBrowserDriver(
             self.bridge_url,
             self.bridge_token,
@@ -276,10 +332,11 @@ class RPA:
         if extension.is_alive():
             return extension
         raise ContextGone(
-            "浏览器两条通道都不通：\n"
+            "浏览器通道都不通（CDP → native → HTTP 桥都试过）：\n"
             f"  · CDP：{self.cdp_url} 无响应 → 用 poc/browser_poc/start_chrome_debug.bat 启动\n"
-            f"  · 扩展：{self.bridge_url} 无桥 → 装扩展 + `elementrpa bridge serve`，"
-            '或显式指定 browser="cdp" / browser="extension"'
+            "  · native：host 没连上 → `elementrpa native install` 后重启 Chrome\n"
+            f"  · HTTP：{self.bridge_url} 无桥 → `elementrpa bridge serve`\n"
+            '  → 或显式指定 browser="cdp" / "native" / "extension"'
         )
 
     @property
@@ -294,11 +351,12 @@ class RPA:
     def transport(self) -> str:
         """Which browser channel is serving this session.
 
-        Returns ``"cdp"`` / ``"extension"`` once a browser driver is resolved,
-        and ``"unknown"`` before that (asking must not open a connection).
+        Returns ``"cdp"`` / ``"native"`` / ``"extension"`` once resolved, and
+        ``"unknown"`` for an unresolved ``auto`` (asking must not open a
+        connection).
         """
         if self._driver is None:
-            if self.browser_mode in ("cdp", "extension"):
+            if self.browser_mode in ("cdp", "native", "extension"):
                 return self.browser_mode
             return "unknown"
         return getattr(self._driver, "transport", "cdp")

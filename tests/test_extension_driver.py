@@ -466,22 +466,26 @@ def test_facade_auto_falls_back_to_extension(
         bridge_token=driver.token,
     )
     monkeypatch.setattr(rpa, "_cdp_alive", lambda timeout_s=0.3: False)
+    # 本机真开着 Chrome 时 native host 会连上来，测试必须与环境无关
+    monkeypatch.setattr(rpa, "_native_driver", lambda probe: None)
     try:
         assert isinstance(rpa.browser, ExtensionBrowserDriver)
         assert rpa.transport == "extension"
+        assert any("native" in note for note in rpa.notes)
     finally:
         rpa.close()
 
 
-def test_facade_auto_reports_both_paths_when_nothing_answers(
+def test_facade_auto_reports_all_channels_when_nothing_answers(
     project_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rpa = RPA(project_root, browser="auto", bridge_url="http://127.0.0.1:1")
     monkeypatch.setattr(rpa, "_cdp_alive", lambda timeout_s=0.3: False)
+    monkeypatch.setattr(rpa, "_native_driver", lambda probe: None)
     with pytest.raises(ContextGone) as excinfo:
         _ = rpa.browser
     message = str(excinfo.value)
-    assert "CDP" in message and "扩展" in message
+    assert "CDP" in message and "HTTP" in message and "native" in message
 
 
 def test_driver_without_bridge_and_without_autostart() -> None:
