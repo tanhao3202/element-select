@@ -84,4 +84,15 @@
 - **装包必须指定国内源**：本机 `UV_INDEX_URL` 已不在环境里 → `uv sync` 直连 pypi.org 拉 45MB
   opencv 要 8 分钟且反复被 SIGTERM；`uv pip install --index-url https://mirrors.aliyun.com/pypi/simple/`
   **2.5 秒**装完（腾讯/清华同样可用）。并行跑两个 uv 会抢 venv 锁 → 必须串行。
+- **PROD-06 已交付（2026-12-02，未发版）**：扩展侧页内拾取 `startPick()` + 高亮 `highlight()`，
+  驱动侧 `pick_element/highlight/build_candidates/current_url/follow_active_tab`，
+  候选推导抽到 `core/candidates.py` 两通道共用（T5 取消 JS 版）。真机 10/10 通过。
+- **标签页归属铁律**：`goto/open_tab` 会钉住 SW 的 `pinnedTabId`（脚本靠它），
+  **交互动作（拾取/验证）必须先 `follow_active_tab()`**；否则用户在自己页点抓取，
+  红框会画在上次 `goto` 的标签页上（"抓不了我打开的页面"就是这来的）。
+- **扩展改完必须升 `manifest.version`**：`extension_status.in_sync` 只比版本号，
+  不升版本会把旧脚本报成"一致"（实测白跑一轮验证）。当前扩展 **0.5.0**（已部署 + 已加载）。
+- **两个已知技术债**（记在 ROADMAP §9）：① native host 陈旧实例抢占唯一管道 →
+  `native info` 时好时坏（`Errno 22`）；② 扩展漂移检测只比 version，应加文件指纹。
+- 测试基线：**540 passed / 49 skipped**（585 项），`ruff` 0，`bash scripts/ci.sh`。
 - 日志：`memory/2026-12-01.md`（最新）、`memory/2026-11-30.md`、`memory/2026-11-29.md`。
