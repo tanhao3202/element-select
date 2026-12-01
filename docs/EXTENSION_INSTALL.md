@@ -1,7 +1,7 @@
 # 安装浏览器扩展（路径 B）
 
-> 扩展源在 `poc/browser_ext/`（PROD-03 会迁到 `extension/`），但**不要在 Chrome 里加载它**：
-> 先跑 `elementrpa native install`，它会把扩展部署到
+> 扩展源在仓库根的 `extension/`（2026-12-01 从 `poc/browser_ext/` 迁出；那个目录只剩 PoC 工具），
+> 但**不要在 Chrome 里加载它**：先跑 `elementrpa native install`，它会把扩展部署到
 > `%LOCALAPPDATA%\elementRPA\extension`，加载**那一份**。原因见 §4 的「为什么不能直接加载项目目录」。
 
 ## 0. 起桥（三选一，都是同一份实现）
@@ -73,7 +73,7 @@ quit
 | `端口 8765 起不来 … 10048` | 已有桥在跑 | 直接复用（`bridge info` 能通就不用再起）；要另起就 `--port 8766` 并改 `config.js` |
 | `扩展没有在轮询桥`（503） | 扩展没装 / 没启用 / **SW 睡着了** | 看卡片是否「已启用」；点一次「重新加载」（有 alarms 每 30s 自我唤醒） |
 | `桥拒绝了令牌`（403） | `config.js` 的 token 与桥不一致 | 改成同一个 token（默认 `dev-poc`） |
-| 扩展卡片「Service worker」红字 | `config.js` 缺失或被改坏 | 确认 `poc/browser_ext/config.js` 存在，`base` 指向 `http://127.0.0.1:8765` |
+| 扩展卡片「Service worker」红字 | `config.js` 缺失或被改坏 | 确认 `extension/config.js` 存在，`base` 指向 `http://127.0.0.1:8765` |
 | 命令报 `0 命中` | 页面还没加载完 / 目标不在该页 | 等页面 ready；`find` 返回 `count` 可先看命中数 |
 | `SELFTEST FAIL: 25s 无 /poll` | 用的是品牌版 Chrome（禁止命令行装扩展） | 自动验证的限制，不影响手动加载；按 §2 手验 |
 
@@ -86,7 +86,7 @@ elementrpa native info        # 应显示「扩展目录：…（v0.4.0，与源
 
 然后去 `chrome://extensions` 点卡片上的**重新加载**。
 
-**为什么不能直接加载 `poc/browser_ext`**：Chrome 每次启动都会拿磁盘上的 manifest
+**为什么不能直接加载仓库里的 `extension/`**：Chrome 每次启动都会拿磁盘上的 manifest
 重新校验已解压扩展的登记。项目目录会被 `git checkout` / 切分支重写，manifest 一旦变化，
 登记就对不上 → 启动时条目被**静默丢弃**，表现为「重启后扩展就没了」。
 
@@ -127,7 +127,7 @@ host 的 `allowed_origins` 就对不上。装完最好重启一次 Chrome（它�
 | `Access to the specified native messaging host is forbidden` | 扩展 ID 与 `allowed_origins` 不符 | 确认扩展是 0.4.0 且已**移除重装**；`elementrpa native info` 会打印当前 ID |
 | `host 未连接`（info 超时） | 扩展没加载 / 没启用 / 一直在退避重连 | 看 `chrome://extensions` 卡片状态；host 日志见下 |
 | host 反复退出 | 驱动没起（host 连不上管道就退出，属预期） | 先 `elementrpa native info`（它会建管道）或跑一个 `browser="native"` 的脚本 |
-| **重启 Chrome 后扩展消失** | 加载的是项目目录（`poc/browser_ext`），manifest 被 git 改过导致登记失效；或存在同路径的两个 id | 改从 `%LOCALAPPDATA%\elementRPA\extension` 加载（§4 有完整成因） |
+| **重启 Chrome 后扩展消失** | 加载的是项目目录（`extension/`），manifest 被 git 改过导致登记失效；或存在同路径的两个 id | 改从 `%LOCALAPPDATA%\elementRPA\extension` 加载（§4 有完整成因） |
 
 host 日志：`%LOCALAPPDATA%\elementRPA\native\host.log`（**stdout 只写帧**，所以日志只能放文件）。
 

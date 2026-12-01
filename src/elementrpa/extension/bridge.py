@@ -48,7 +48,7 @@ BRIDGE_VERSION = 1
 #: waking up again without declaring it gone.
 CONNECTED_WINDOW_S = 5.0
 
-#: Default port/token — must match ``poc/browser_ext/config.js``.
+#: Default port/token — must match ``extension/config.js``.
 DEFAULT_PORT = 8765
 DEFAULT_TOKEN = "dev-poc"
 

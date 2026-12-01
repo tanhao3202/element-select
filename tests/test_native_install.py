@@ -11,7 +11,7 @@ import pytest
 from elementrpa.native import install as installer
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "poc" / "browser_ext"
+EXT = ROOT / "extension"
 
 
 class _FakeKey:

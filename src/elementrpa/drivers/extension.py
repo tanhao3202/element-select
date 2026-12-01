@@ -240,7 +240,8 @@ class ExtensionBrowserDriver:
             self.close()
             raise ContextGone(
                 f"桥已在 {self.bridge_url} 监听，但 {self.start_timeout_s:.0f}s 内没有扩展来轮询\n"
-                "  → 打开 chrome://extensions 加载 poc/browser_ext（打包后为 extension/），"
+                "  → 打开 chrome://extensions 加载 extension/（或 `elementrpa native install`"
+                " 部署的安装目录），"
                 "确认没有报错且已启用\n"
                 "  → 扩展的 config.js 端口/令牌必须与驱动一致"
             )

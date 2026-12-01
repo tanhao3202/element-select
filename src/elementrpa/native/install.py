@@ -10,7 +10,7 @@ machine-wide footprint, and uninstalling is just deleting them (DESIGN.md §20.3
 the extension can be loaded from any directory and still be recognised.
 
 The extension itself is **deployed out of the checkout** (``deploy_extension``)
-before Chrome is asked to load it. Loading straight from ``poc/browser_ext``
+before Chrome is asked to load it. Loading straight from ``extension/``
 breaks on the next ``git checkout``: Chrome re-reads the manifest at startup, and
 a manifest that no longer matches the recorded ID gets the entry dropped — which
 shows up as "the extension vanished after a restart".
@@ -31,7 +31,7 @@ from typing import Any
 #: Host name; must match ``config.js``'s ``native_host`` and the manifest ``name``.
 HOST_NAME = "com.elementrpa.bridge"
 
-#: Fixed extension ID (derived from the ``key`` in ``poc/browser_ext/manifest.json``).
+#: Fixed extension ID (derived from the ``key`` in ``extension/manifest.json``).
 EXTENSION_ID = "mbccbedmfmfagdkjkchgndkokmkdcfdf"
 
 #: Registry roots per browser (both are per-user).
@@ -95,11 +95,15 @@ def extension_source_dir() -> Path:
             return candidate
         raise FileNotFoundError(f"ELEMENTRPA_EXTENSION_SRC 指向的目录里没有 manifest.json：{candidate}")
     root = Path(__file__).resolve().parents[3]
-    for candidate in (root / "extension", root / "poc" / "browser_ext"):
-        if (candidate / "manifest.json").is_file():
-            return candidate
+    candidate = root / "extension"
+    if (candidate / "manifest.json").is_file():
+        return candidate
+    # 兼容 2026-12-01 之前的分支布局（扩展本体当时还在 poc/browser_ext）
+    legacy = root / "poc" / "browser_ext"
+    if (legacy / "manifest.json").is_file():
+        return legacy
     raise FileNotFoundError(
-        f"找不到扩展源目录（找过 {root / 'extension'} 和 {root / 'poc' / 'browser_ext'}）"
+        f"找不到扩展源目录：{candidate}（应包含 manifest.json）"
     )
 
 

@@ -28,7 +28,7 @@ from elementrpa.native import install as installer
 from elementrpa.native.client import NativeMessagingClient
 from elementrpa.native.pipe import PipeClient, PipeServer
 
-EXT = Path(__file__).resolve().parents[1] / "poc" / "browser_ext"
+EXT = Path(__file__).resolve().parents[1] / "extension"
 
 
 def _base() -> str:

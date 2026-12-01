@@ -118,6 +118,7 @@
 | 2026-12-01 | `browser="native"` 用 `transport` 构造参数而非新建驱动类 | 驱动逻辑（12 方法 + 能力拒收）与传输无关，复制一份必然分叉；`BridgeClient` Protocol 把差异压到三方法 |
 | 2026-12-01 | 一致性验收**拆两层**：传输层（native vs extension，进 CI）与定位实现层（cdp/extension/native，真机脚本） | 两层变量不同：前者只换通道、共用同一份 content script，可确定性断言；后者是 Playwright 与 content script 两种定位实现的比较，必须真浏览器。硬塞进一个用例会让 CI 依赖真机，双双变脆 |
 | 2026-12-01 | "host 崩溃"用例**必须配一条"host 活着但沉默"的对照** | 两者在传输层是同一个 `PipeTimeout`，只靠 `server.connected` 区分；没有对照，崩溃那条可能只是因为超时预算不够而"通过" |
+| 2026-12-01 | **扩展本体迁到仓库根 `extension/`**，`poc/browser_ext/` 只留 PoC 工具（bridge/serve/run_poc/RESULT） | DESIGN 自 §19 起就写"最终是 `extension/`"，但代码一直读 `poc/browser_ext`，导致提示文案里"打包后为 extension/"的括号越攒越多。PROD-03 要打包，再迁就得同时改打包脚本和代码；先定死目录，打包只需"把 `extension/` 塞进产物" |
 
 
 ## 里程碑

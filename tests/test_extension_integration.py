@@ -31,7 +31,7 @@ from elementrpa.extension.bridge import Bridge
 pytestmark = pytest.mark.extension
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT_DIR = ROOT / "poc" / "browser_ext"
+EXT_DIR = ROOT / "extension"
 PAGE_DIR = ROOT / "poc" / "browser_poc"
 TOKEN = "itest-token"
 

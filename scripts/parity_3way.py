@@ -38,7 +38,7 @@ from elementrpa.extension.bridge import Bridge
 from elementrpa.native.client import NativeMessagingClient
 from elementrpa.native.pipe import PipeServer
 
-EXT_DIR = ROOT / "poc" / "browser_ext"
+EXT_DIR = ROOT / "extension"
 PAGE_DIR = ROOT / "poc" / "browser_poc"
 TOKEN = "parity-3way"
 

@@ -24,8 +24,8 @@ _SOCKET_SLACK_S = 5.0
 
 _FIX_HINT = (
     "  → 启动桥：`elementrpa bridge serve`（或让驱动自启，browser=\"extension\"）\n"
-    "  → Chrome 里加载扩展目录 poc/browser_ext（打包后为 extension/），"
-    "步骤见 docs/EXTENSION_INSTALL.md\n"
+    "  → Chrome 里加载扩展目录 extension/（正式用应加载 `elementrpa native install`"
+    " 部署的安装目录），步骤见 docs/EXTENSION_INSTALL.md\n"
     "  → 桥地址/令牌需与扩展 config.js 一致（默认 127.0.0.1:8765 / dev-poc）"
 )
 

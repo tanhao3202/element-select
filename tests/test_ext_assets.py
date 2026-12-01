@@ -13,7 +13,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "poc" / "browser_ext"
+#: 扩展本体（Chrome 加载 / 打包用）
+EXT = ROOT / "extension"
+#: PoC 的 Python 工具（bridge/serve/run_poc），扩展本体迁出后仍留在这里
+POC_DIR = ROOT / "poc" / "browser_ext"
 
 
 def test_manifest_is_mv3_and_references_existing_files() -> None:
@@ -62,9 +65,10 @@ def test_serve_py_runs_the_production_bridge() -> None:
     """serve.py 曾经自带一份 PoC 桥：同占 8765 却答不出 /info（误诊成「桥没起」）。
 
     现在它必须复用生产桥，否则这个坑会以别的症状复发。
+    ``serve.py`` 是 PoC 工具、留在 ``poc/browser_ext/``（扩展本体已迁到 ``extension/``）。
     """
-    if str(EXT) not in sys.path:
-        sys.path.insert(0, str(EXT))
+    if str(POC_DIR) not in sys.path:
+        sys.path.insert(0, str(POC_DIR))
     import serve
 
     from elementrpa.extension import bridge as production_bridge

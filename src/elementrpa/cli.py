@@ -781,7 +781,7 @@ def bridge_serve(
     typer.secho(f"桥已在 {bridge.base_url}（token={token}）", fg=typer.colors.GREEN)
     typer.echo(
         "  Chrome → chrome://extensions → 开发者模式 → 加载已解压的扩展程序"
-        " → 选仓库里的 poc/browser_ext（打包版为安装目录下的 extension/）"
+        " → 选仓库里的 extension/（正式用请选 `elementrpa native install` 部署的安装目录）"
     )
     typer.echo("  验证：elementrpa bridge info")
     try:
@@ -847,7 +847,7 @@ def native_install(
         typer.echo(f"  {name} → HKCU\\{key}")
     typer.echo(
         "下一步：chrome://extensions → 加载已解压的扩展程序 → 选上面那个扩展目录"
-        "（不要选 poc/browser_ext，那里会被 git 覆盖）；然后 `elementrpa native info`"
+        "（不要选仓库里的 extension/，那里会被 git 覆盖）；然后 `elementrpa native info`"
     )
 
 

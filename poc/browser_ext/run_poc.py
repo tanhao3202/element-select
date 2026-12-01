@@ -24,7 +24,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXT_SRC = Path(__file__).resolve().parent
+#: 扩展本体在仓库根的 ``extension/``（2026-12-01 从 poc/browser_ext 迁出）；
+#: 本目录只剩 PoC 的 Python 工具，仍要靠它 ``import bridge``。
+HERE = Path(__file__).resolve().parent
+EXT_SRC = ROOT / "extension"
 PAGE_ROOT = ROOT / "poc" / "browser_poc"
 EXT_DIR = ROOT / ".cache" / "ext-poc"
 CHROME_CANDIDATES = [
@@ -32,7 +35,7 @@ CHROME_CANDIDATES = [
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 ]
 
-sys.path.insert(0, str(EXT_SRC))
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "src"))
 
 import bridge

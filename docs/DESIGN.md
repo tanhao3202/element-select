@@ -1626,7 +1626,8 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 
 ### 18.5 PoC 结论（2026-11-30，13/13 通过）
 
-代码在 `poc/browser_ext/`，结果见 `poc/browser_ext/RESULT.md`。三条结论会改变后续实现方式：
+代码在 `poc/browser_ext/`（2026-12-01 起扩展本体已迁到 `extension/`，`poc/browser_ext/`
+只剩 PoC 工具与 `RESULT.md`），结果见 `poc/browser_ext/RESULT.md`。三条结论会改变后续实现方式：
 
 1. **品牌版 Chrome 屏蔽 `--load-extension`**（`extension_service.cc:423`：
    `--load-extension is not allowed in Google Chrome, ignoring`，`--disable-extensions-except`
@@ -1671,7 +1672,8 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 - 双通道探测（PROD-02）要能识别"扩展没装/被禁用"，并降级到 CDP 或给出明确提示。
 
 **可加载性**：仓库里带 `config.js`（默认 `127.0.0.1:8765` + 固定 token），
-所以 `poc/browser_ext/` 本身就是可加载目录；`serve.py` 起桥、`--selftest` 自动验证
+所以 `extension/` 本身就是可加载目录（2026-12-01 起；此前是 `poc/browser_ext/`）；
+`serve.py` 起桥、`--selftest` 自动验证
 （用仓库里的扩展副本拉一个 Chromium，`SELFTEST PASS` 才算通）。安装引导见
 `docs/EXTENSION_INSTALL.md`。
 
@@ -1703,8 +1705,10 @@ Python 驱动  ──指令协议──>  扩展（service worker）  ──DOM 
 | `HTTP 403` | 桥在跑、令牌不符 | 对齐 `config.js` 与桥的 token |
 | `HTTP 503` | 桥在跑、扩展没轮询 | 装/启用扩展，或点「重新加载」 |
 
-5. **目录名只有一处真值**：扩展目录当前是 `poc/browser_ext`，PROD-03 打包后才搬到
-   `extension/`。所有面向用户的提示必须写**现在存在的那个**，并在括号里注明打包后的名字。
+5. **目录名只有一处真值**：扩展本体在仓库根的 `extension/`
+   （2026-12-01 从 `poc/browser_ext` 迁出，后者只剩 PoC 工具）。所有面向用户的提示必须写
+   **现在存在的那个**；Chrome 实际加载的是 `native install` 部署出的
+   `%LOCALAPPDATA%\elementRPA\extension`。
    （"文案指向不存在的路径"已在 `client.py`、`cli.py`、`drivers/extension.py` 各出现一次，
    静态守卫见 `tests/test_ext_assets.py`。）
 
@@ -1836,7 +1840,7 @@ RPA(project, browser="auto" | "cdp" | "extension")
 | 驱动 | `src/elementrpa/drivers/extension.py` | `ExtensionBrowserDriver` + `ExtensionHandle`；12 个公共方法、能力拒收表、`transport="extension"` |
 | 门面 | `actions/api.py` | `RPA(browser="auto"\|"cdp"\|"extension")` + `rpa.transport` |
 | CLI | `elementrpa bridge serve / bridge info` | 起桥（多脚本共用）与探活；驱动自启时不需手动起 |
-| 扩展 | `poc/browser_ext/`（PROD-03 迁 `extension/`） | 见下 |
+| 扩展 | `extension/`（2026-12-01 从 `poc/browser_ext/` 迁出） | 见下 |
 
 **桥的归属**：`browser="extension"` 会在端口空闲时**自启**一个进程内桥并把端口绑定到自己（多一个进程都不需要）；
 端口已被占用则报错提示先停掉旧桥。`auto` 只做只读探测（`/info`），不产生副作用。
@@ -2065,7 +2069,7 @@ RPA(project, browser="auto" | "cdp" | "native" | "extension")
 | 注册 | `src/elementrpa/native/install.py` | manifest + `HKCU\...\NativeMessagingHosts`；`extension_id_from_key` 从 `key` 推 ID |
 | CLI | `elementrpa native install / uninstall / info` | `info` 会真起一次管道等 host（退出码 1 = 不通） |
 | 入口 | `elementrpa-native-host`（pyproject scripts） | 用 setuptools 生成的 `.exe` 包装器，`path` 指向它；PROD-03 换成打包后的 exe |
-| 扩展 | `poc/browser_ext` **0.4.0** | `key` 固定 ID `mbccbedm…`、`nativeMessaging` 权限、`background.js` 挂 native 通道（与 HTTP 轮询并存） |
+| 扩展 | `extension/` **0.4.0** | `key` 固定 ID `mbccbedm…`、`nativeMessaging` 权限、`background.js` 挂 native 通道（与 HTTP 轮询并存） |
 
 **两个实测出来的坑（写进代码注释，别再踩）**：
 

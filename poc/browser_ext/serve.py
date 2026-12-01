@@ -27,6 +27,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+#: 扩展本体已迁到仓库根的 ``extension/``；本目录只剩 PoC 工具。
+EXT_SRC = ROOT / "extension"
 sys.path.insert(0, str(ROOT / "src"))
 
 from elementrpa.extension import bridge
@@ -137,7 +139,7 @@ def selftest(token: str, interactive: bool = False) -> int:
     # 用真实端口重写一份临时配置，只为了在 .cache 里验证；仓库里的 config.js 不动
     ext_copy = ROOT / ".cache" / "ext-selftest"
     ext_copy.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(HERE, ext_copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    shutil.copytree(EXT_SRC, ext_copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
     (ext_copy / "config.js").write_text(
         "self.ELEMENTRPA_BRIDGE = "
         + json.dumps({"base": server.base_url, "token": token, "poll_ms": 120})

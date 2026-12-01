@@ -1,5 +1,24 @@
 # 变更说明
 
+## 未发布 · 2026-12-01 — 扩展本体迁到 `extension/`
+
+**范围**：目录整理，为 PROD-03 打包铺路。**没有**改扩展行为、没有改版本号（仍是 0.4.0）。
+
+| # | 变更 | 说明 |
+|---|------|------|
+| A | `poc/browser_ext/{manifest,background,content,config}` → **`extension/`** | 用 `git mv` 迁移，历史连续；`extension/` 现在就是可加载的扩展本体 |
+| B | `poc/browser_ext/` 保留 `bridge.py` / `serve.py` / `run_poc.py` / `RESULT.md` | 这些是 PoC 的 Python 工具，不是扩展的一部分 |
+| C | `install.py::extension_source_dir` | `extension/` 为正式位置；`poc/browser_ext` 仅作旧分支兼容兜底；错误消息只提 `extension/` |
+| D | 文案与路径同步 | `cli.py` / `client.py` / `drivers/extension.py` 的提示、`serve.py` 与 `run_poc.py` 的复制源、5 个测试的 `EXT` 常量、`scripts/parity_3way.py` |
+
+**为什么现在迁**：DESIGN 从 §19 起就写着「扩展目录最终是 `extension/`」，但代码一直读
+`poc/browser_ext`——提示文案里"打包后为 `extension/`"这种括号越攒越多。PROD-03 要打包，
+再迁就得同时改打包脚本和代码，不如先把目录定死，打包只处理"把 `extension/` 塞进产物"。
+
+**验证**：458 passed / 36 skipped / 39 deselected，`ruff` 0；`elementrpa native install`
+从 `extension/` 部署到安装目录（`extension_source_dir()` 实测返回仓库根 `extension`）；
+`scripts/parity_3way.py` 复跑，三通道仍逐字段相同（locate：cdp 0.14s / extension 0.81s / native 0.02s）。
+
 ## v0.6.0 · 2026-12-01（发布摘要）
 
 P3 产品化的两块（PROD-01 扩展通道、PROD-04 凭据与权限）加上 PROD-02 Native Messaging 三步

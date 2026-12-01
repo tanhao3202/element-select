@@ -360,7 +360,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | 测试 | `test_extension_bridge.py` 7（token / 存活 / 往返 / 504 / 参数 / 静态页防穿越）；`test_extension_driver.py` 27（链式回退 / 超时 attempts / 歧义两种 expect / click·input·read / 能力拒收 / URL 守卫含 pinned tab / tabs·goto / 门面四模式）；`test_extension_integration.py` 9（**真 Chromium + 真扩展 + 真驱动**） |
 | 扩展改动 | `use_tab` + `pinnedTabId`；`targetTab()` 支持任意 http(s) 页（原仅 127.0.0.1）；歧义判定上移驱动（content.js 支持 `index`，不传时保留旧行为）；manifest 版本 0.3.0、host_permissions 扩到 `http(s)://*/*` |
 | CLI | `elementrpa bridge serve` / `elementrpa bridge info`（退出码 1 = 桥或扩展不在线） |
-| 端口与文案（2026-12-01 修） | `serve.py` 复用生产桥（不再自带 PoC 桥）；`allow_reuse_address = False` 严格绑定（Windows 双绑实测存在）；`/info` 404 单独诊断为「端口上有别的服务」，不再误报「桥没起」；提示文案统一指向 `poc/browser_ext`（打包后 `extension/`），见 DESIGN §18.7 |
+| 端口与文案（2026-12-01 修） | `serve.py` 复用生产桥（不再自带 PoC 桥）；`allow_reuse_address = False` 严格绑定（Windows 双绑实测存在）；`/info` 404 单独诊断为「端口上有别的服务」，不再误报「桥没起」；提示文案统一指向扩展本体目录（当时 `poc/browser_ext`，现为 `extension/`），见 DESIGN §18.7 |
 | 未覆盖 | 真机双通道一致性（PROD-02 的"同一套用例跑两遍"）；`file://` 页面需手动开"允许访问文件网址" |
 
 ## 8. P4 · 体验项（可随时插队）
