@@ -28,6 +28,8 @@ import winreg
 from pathlib import Path
 from typing import Any
 
+from elementrpa.paths import bundle_root
+
 #: Host name; must match ``config.js``'s ``native_host`` and the manifest ``name``.
 HOST_NAME = "com.elementrpa.bridge"
 
@@ -93,8 +95,12 @@ def extension_source_dir() -> Path:
         candidate = Path(override)
         if (candidate / "manifest.json").is_file():
             return candidate
-        raise FileNotFoundError(f"ELEMENTRPA_EXTENSION_SRC 指向的目录里没有 manifest.json：{candidate}")
-    root = Path(__file__).resolve().parents[3]
+        raise FileNotFoundError(
+            f"ELEMENTRPA_EXTENSION_SRC 指向的目录里没有 manifest.json：{candidate}"
+        )
+    # ``bundle_root`` 而不是 ``parents[3]``：冻结后 ``__file__`` 落在
+    # ``_internal/elementrpa/...``，靠深度回溯纯属巧合，这里要的是"程序旁边"。
+    root = bundle_root()
     candidate = root / "extension"
     if (candidate / "manifest.json").is_file():
         return candidate

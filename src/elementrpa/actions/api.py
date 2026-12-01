@@ -229,8 +229,11 @@ class RPA:
             raise ValueError(
                 f"browser must be one of {BROWSER_MODES}, got {browser!r}"
             )
-        base = Path(project_root) if project_root is not None else Path.cwd()
-        self.lib = ElementLibrary(resolve_library_root(base))
+        # ``None`` means "the data root": the executable's directory in a frozen
+        # build, cwd in a source checkout. Passing ``Path.cwd()`` explicitly
+        # would defeat that and make a packaged run look for its library in
+        # whatever directory the shell happened to be in.
+        self.lib = ElementLibrary(resolve_library_root(project_root))
         self._driver: BrowserDriver | ExtensionBrowserDriver | None = None
         self._desktop_driver: DesktopDriver | None = None
         self._desktop_key: str | None = None

@@ -103,3 +103,50 @@ def test_native_install_writes_manifest_and_reports_registry(
     assert (tmp_path / "ext" / "manifest.json").is_file()
     assert str(tmp_path / "ext") in result.output
     assert "不要选仓库里的 extension/" in result.output
+
+
+def _stub_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep ``setup`` off the real registry and off the real extension dir."""
+    monkeypatch.setattr(
+        installer,
+        "deploy_extension",
+        lambda: {"dir": tmp_path / "ext", "version": "0.4.0", "files": ["a", "b"]},
+    )
+    monkeypatch.setattr(
+        installer,
+        "install",
+        lambda **kwargs: {
+            "manifest": tmp_path / "manifest.json",
+            "browsers": {"chrome": "Software\\Google\\Chrome\\NativeMessagingHosts\\x"},
+        },
+    )
+
+
+def test_setup_creates_library_skeleton_and_points_at_the_manual_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ELEMENTRPA_HOME", str(tmp_path))
+    _stub_install(monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(app, ["setup"])
+
+    assert result.exit_code == 0, result.output
+    for name in ("browser", "desktop", "image", "flows"):
+        assert (tmp_path / "library" / name).is_dir()
+    assert "新建" in result.output
+    # 最后一步必须明说是人做的，否则用户会以为程序装完了
+    assert "chrome://extensions" in result.output
+
+
+def test_setup_second_run_reuses_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ELEMENTRPA_HOME", str(tmp_path))
+    _stub_install(monkeypatch, tmp_path)
+    runner = CliRunner()
+
+    runner.invoke(app, ["setup"])
+    second = runner.invoke(app, ["setup"])
+
+    assert second.exit_code == 0, second.output
+    assert "已存在" in second.output

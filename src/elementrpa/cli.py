@@ -539,6 +539,103 @@ def _with_threshold(target: Any, threshold: float) -> Any:
     return type(target).model_validate(data)
 
 
+# -------------------------------------------------------------------- chrome
+
+
+@app.command("chrome")
+def chrome_debug(
+    port: Annotated[int, typer.Option("--port", help="CDP 调试端口")] = 9222,
+    profile: Annotated[
+        Path | None,
+        typer.Option("--profile", help="调试用 profile 目录（默认在数据根下）"),
+    ] = None,
+    timeout: Annotated[
+        float, typer.Option("--timeout", help="等待端口就绪的秒数；0 表示启动后立即返回")
+    ] = 15.0,
+) -> None:
+    """启动带 CDP 调试端口的 Chrome（独立 profile，不影响你日常用的浏览器）。
+
+    Chrome 136+ 不允许在默认 profile 上开调试端口，所以这里一定使用单独的
+    profile 目录。它是 Playwright / CDP 通道的前置条件，不涉及扩展。
+    """
+    from elementrpa import chrome as chrome_launcher
+
+    try:
+        proc = chrome_launcher.launch(port=port, profile=profile)
+    except FileNotFoundError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    target = (
+        Path(profile) if profile is not None else chrome_launcher.debug_profile_dir()
+    )
+    typer.echo(f"Chrome 已启动（PID {proc.pid}）")
+    typer.echo(f"  调试端口：http://127.0.0.1:{port}")
+    typer.echo(f"  profile：{target}")
+
+    if timeout <= 0:
+        return
+    if chrome_launcher.wait_for_port(port, timeout_s=timeout):
+        typer.secho("端口已就绪，可以用 elementrpa run / picker 连了", fg=typer.colors.GREEN)
+        return
+    typer.secho(
+        f"等了 {timeout:g}s 端口仍未就绪，可能是：\n"
+        "  · 端口被别的程序占着（换 --port 试试）\n"
+        "  · 该 profile 已有另一个 Chrome 实例在跑（先关掉它）",
+        fg=typer.colors.YELLOW,
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
+# --------------------------------------------------------------------- setup
+
+
+@app.command("setup")
+def setup_install() -> None:
+    """首次安装：建库骨架 + 部署扩展 + 注册 native host。
+
+    便携包解压后跑一次即可。重复执行安全——已存在的目录、已注册的项都会复用。
+    最后一步（在浏览器里加载扩展）必须由人完成：chrome://extensions 是特权
+    页面，任何程序都无法代替点击。
+    """
+    from elementrpa.native import install as installer
+    from elementrpa.paths import data_root
+
+    library = data_root() / "library"
+    created: list[str] = []
+    for name in ("browser", "desktop", "image", "flows"):
+        target = library / name
+        if not target.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            created.append(name)
+    if created:
+        typer.secho(f"库目录：{library}（新建 {', '.join(created)}）", fg=typer.colors.GREEN)
+    else:
+        typer.echo(f"库目录：{library}（已存在）")
+
+    try:
+        deployed = installer.deploy_extension()
+        result = installer.install()
+    except (FileNotFoundError, ValueError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.secho(
+        f"扩展：{deployed['dir']}（v{deployed['version']}，{len(deployed['files'])} 个文件）",
+        fg=typer.colors.GREEN,
+    )
+    typer.secho(f"manifest：{result['manifest']}", fg=typer.colors.GREEN)
+    for name, key in result["browsers"].items():
+        typer.echo(f"  {name} → HKCU\\{key}")
+
+    typer.echo("")
+    typer.echo("还差一步，只能在浏览器里手动完成：")
+    typer.echo("  1. Chrome 打开 chrome://extensions，右上角开启「开发者模式」")
+    typer.echo("  2. 点「加载已解压的扩展程序」，选中上面那个扩展目录")
+    typer.echo("  3. 跑 `elementrpa native info`，看到「扩展：在线」即完成")
+
+
 # ---------------------------------------------------------------------- run
 
 
@@ -603,7 +700,8 @@ def run_flow(
         raise typer.Exit(code=2) from exc
 
     state = ctx.obj if isinstance(ctx.obj, State) else State()
-    root = state.project if state.project is not None else Path.cwd()
+    # ``None`` → data root (exe directory when frozen, cwd from source).
+    root = state.project
     try:
         with RPA(root) as session:
             runner = FlowRunner(
@@ -845,10 +943,18 @@ def native_install(
     typer.secho(f"manifest：{result['manifest']}", fg=typer.colors.GREEN)
     for name, key in result["browsers"].items():
         typer.echo(f"  {name} → HKCU\\{key}")
-    typer.echo(
-        "下一步：chrome://extensions → 加载已解压的扩展程序 → 选上面那个扩展目录"
-        "（不要选仓库里的 extension/，那里会被 git 覆盖）；然后 `elementrpa native info`"
-    )
+    from elementrpa.paths import is_frozen
+
+    if is_frozen():
+        typer.echo(
+            "下一步：chrome://extensions → 加载已解压的扩展程序 → 选上面那个扩展目录；"
+            "然后 `elementrpa native info`"
+        )
+    else:
+        typer.echo(
+            "下一步：chrome://extensions → 加载已解压的扩展程序 → 选上面那个扩展目录"
+            "（不要选仓库里的 extension/，那里会被 git 覆盖）；然后 `elementrpa native info`"
+        )
 
 
 @native_app.command("uninstall")

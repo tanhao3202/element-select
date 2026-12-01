@@ -1,6 +1,33 @@
 # 变更说明
 
-## 未发布 · 2026-12-01 — 扩展本体迁到 `extension/`
+## 未发布 · 2026-12-01 — PROD-03：PyInstaller 便携包（onedir）
+
+**范围**：把项目打成可解压直用的目录，**不带浏览器、不带 Chromium**。浏览器用用户
+机器上已有的 Chrome，`elementrpa chrome` 负责以可调试方式启动它。契约见 DESIGN §21。
+
+| # | 变更 | 说明 |
+|---|------|------|
+| A | `paths.py` 分出两个根 | `bundle_root()`（冻结时 `_internal/`，放只读资源）与 `data_root()`（exe 所在目录，放 `library/`）；`ELEMENTRPA_HOME` 可覆盖后者 |
+| B | 库定位改走数据根 | `RPA.__init__` / `run` / picker 三处不再用 `Path.cwd()` —— 双击快捷方式时 cwd 不可预测，打包版会把库定位到错误目录 |
+| C | `elementrpa chrome` | 用独立 profile 启动 Chrome 并开 CDP 端口，替代打包后不存在的 `start_chrome_debug.bat`。Chrome 136+ 不允许默认 profile 开调试端口，这条命令解决的就是它 |
+| D | `elementrpa setup` | 首次安装一条命令：建 `library/{browser,desktop,image,flows}` + 部署扩展 + 注册 native host，最后打印"只能在浏览器里手动完成"的那一步 |
+| E | `packaging/` | `elementrpa.spec`（三入口 + playwright driver + 扩展随包）、`build.py`（清理/构建/重命名/自检/生成使用说明）、`entry/` 三个入口脚本 |
+| F | 产物自带 `使用说明.txt` | 三步开始用 + 目录说明 + 升级注意事项，避免用户第一眼看到 `library root does not exist` |
+
+**产物**：`elementrpa.exe`（CLI）、`elementrpa-picker.exe`（GUI）、`elementrpa-native-host.exe`
+（native host，隐藏控制台）+ `_internal/` + `使用说明.txt`，共 336 MB（playwright driver 112 MB）。
+
+**三个打包陷阱**（DESIGN §21.3 有完整说明，改 spec 前必读）：
+
+1. 入口脚本名与包同名会遮蔽包 → CLI 构建为 `elementrpa-cli.exe`，构建后重命名。
+2. `EXE(pyz, a.scripts, ...)` 让三个 EXE 都跑第一个入口（picker 会打印 Typer 的 Missing command）。
+3. 按名筛脚本会丢掉 `pyi_rth_*` runtime hooks → GUI 失去 `TCL_LIBRARY`，报 `Can't find a usable init.tcl`。
+
+**真机验收**：`--version` → 0.6.0；picker 窗口正常打开；杀掉 host 后 Chrome 按新
+manifest 拉起打包的 host，`native info` 报「扩展在线」；`chrome --port 9334` 端口就绪；
+`setup` 建出库骨架并注册。测试 **551 项 = 476 passed / 36 skipped / 39 deselected**，ruff 0。
+
+## v0.6.0 · 2026-12-01 — 扩展本体迁到 `extension/`
 
 **范围**：目录整理，为 PROD-03 打包铺路。**没有**改扩展行为、没有改版本号（仍是 0.4.0）。
 

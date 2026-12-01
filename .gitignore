@@ -14,6 +14,9 @@ dist/
 # Chrome debug profile (PoC-A)
 poc/browser_poc/chrome-debug-profile/
 
+# Chrome debug profile created by `elementrpa chrome`
+chrome-debug-profile/
+
 # ad-hoc window captures (raw screenshots / BMP dumps)
 poc/*.bmp
 poc/*.png

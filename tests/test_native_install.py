@@ -229,3 +229,33 @@ def test_extension_status_without_deploy(
 def test_extension_source_dir_points_at_a_real_manifest() -> None:
     assert (installer.extension_source_dir() / "manifest.json").is_file()
 
+
+def test_host_executable_is_the_sibling_of_the_running_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chrome spawns the host named in the manifest, so it must be the one that
+    ships next to whatever is running.
+
+    In a source checkout that is ``.venv/Scripts``; in the portable package it is
+    the directory holding ``elementrpa.exe``. Both fall out of the same rule,
+    which is why a frozen build needs no special case — but nothing else pins
+    that rule down, so it is asserted here.
+    """
+    host = tmp_path / installer.HOST_EXE_NAME
+    host.write_text("", encoding="utf-8")
+    monkeypatch.setattr(installer.sys, "executable", str(tmp_path / "elementrpa.exe"))
+
+    assert installer.host_executable() == host
+
+
+def test_host_executable_explains_itself_when_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(installer.sys, "executable", str(tmp_path / "elementrpa.exe"))
+
+    with pytest.raises(FileNotFoundError) as excinfo:
+        installer.host_executable()
+
+    # 提示必须给出下一步动作，而不是只报路径不存在
+    assert "uv sync" in str(excinfo.value)
+

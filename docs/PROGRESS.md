@@ -119,6 +119,9 @@
 | 2026-12-01 | 一致性验收**拆两层**：传输层（native vs extension，进 CI）与定位实现层（cdp/extension/native，真机脚本） | 两层变量不同：前者只换通道、共用同一份 content script，可确定性断言；后者是 Playwright 与 content script 两种定位实现的比较，必须真浏览器。硬塞进一个用例会让 CI 依赖真机，双双变脆 |
 | 2026-12-01 | "host 崩溃"用例**必须配一条"host 活着但沉默"的对照** | 两者在传输层是同一个 `PipeTimeout`，只靠 `server.connected` 区分；没有对照，崩溃那条可能只是因为超时预算不够而"通过" |
 | 2026-12-01 | **扩展本体迁到仓库根 `extension/`**，`poc/browser_ext/` 只留 PoC 工具（bridge/serve/run_poc/RESULT） | DESIGN 自 §19 起就写"最终是 `extension/`"，但代码一直读 `poc/browser_ext`，导致提示文案里"打包后为 extension/"的括号越攒越多。PROD-03 要打包，再迁就得同时改打包脚本和代码；先定死目录，打包只需"把 `extension/` 塞进产物" |
+| 2026-12-01 | 打包**不带浏览器**（不打包 Chromium/Chrome for Testing） | 最终用户机器上已有 Chrome；带一份 Chromium 会让产物再涨 150 MB，且用户还得在新浏览器里重新登录。代价是扩展只能手动加载一次（见下一条） |
+| 2026-12-01 | 冻结后**两个根分开**：`bundle_root()` = `_internal/`（只读资源），`data_root()` = exe 所在目录（`library/` 等用户数据） | 合成一个根会二选一地犯错：全放 `_internal/` 则升级替换程序目录时连带删库；全放 exe 目录则 PyInstaller 的 `--add-data` 目标对不上。分开之后"升级只覆盖程序文件"天然满足"不丢 library"，不需要迁移逻辑 |
+| 2026-12-01 | PROD-03 原验收项「改写桌面快捷方式指向调试 profile」**判定不可行**，改为 `elementrpa chrome` 一键起独立 profile | Chrome 136+ 拒绝在默认 profile 上开 `--remote-debugging-port`（`DevTools remote debugging requires a non-default data directory`），所以"用户日常 Chrome 静默带调试端口"这条路已经不存在；能做的只有独立 profile 的显式启动。junction 骗过路径检查的方案**不采用**——有实测报告称会触发 App-Bound Encryption 销毁逻辑导致 Cookie 清零，风险不对称 |
 
 
 ## 里程碑
@@ -187,15 +190,15 @@
         工具栏改三行，修复 125%/150% 缩放下按钮溢出。**113 项测试全绿**
 - [ ] **M6 路径 B 扩展桥**（Native Messaging + content script 指令协议）
 
-## 当前状态（2026-12-01 10:40 快照，本机实跑复核）
+## 当前状态（2026-12-01 11:45 快照，本机实跑复核）
 
 **版本与质量**
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v0.6.0**（2026-12-01 已发布，tag `v0.6.0` = `d3770be`）；历史 tag：v0.1.0 / v0.2.0 / v0.2.1 / v0.4.0 / v0.5.0。P3 产品化 **3/5** |
+| 当前版本 | **v0.6.0**（2026-12-01 已发布，tag `v0.6.0` = `d3770be`）；历史 tag：v0.1.0 / v0.2.0 / v0.2.1 / v0.4.0 / v0.5.0。P3 产品化 **4/5** |
 | 远端 | `git@gitee.com:tanhao3202/element-select.git`（SSH，ed25519） |
-| 测试 | **533 项** = 458 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 项 + native 46 项 + 通道一致性 8 项 |
+| 测试 | **551 项** = 476 passed / 36 skipped（无 CDP、影刀未开）/ 39 deselected；扩展 45 + native 48 + 通道一致性 8 + 打包路径 20 |
 | 静态检查 | `ruff` 0；本地闸门 `bash scripts/ci.sh` 全绿（basetemp 每次唯一目录） |
 
 **能力面**
@@ -207,7 +210,8 @@
 | 安全（PROD-04） | DPAPI 凭据库 + `{{creds.name}}` + `cred set/list/rm` + UIPI 完整性检查（**未发版**，记在 CHANGELOG 未发布） |
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
-| 产品化剩余 | PROD-02 S2/S3、PROD-03 打包（手动加载扩展 + 安装引导）、PROD-05 CI 托管 |
+| 打包（PROD-03） | **已完成**（2026-12-01 11:40，DESIGN §21）：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器** |
+| 产品化剩余 | 只剩 **PROD-05 CI 托管**（配置就绪，卡在平台：Gitee 个人仓库无托管 CI） |
 
 **已定案（2026-11-30，不再回头）**
 

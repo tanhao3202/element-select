@@ -2158,3 +2158,90 @@ click -> action=click matched=1 transport=native
 
 `attached in 0.24s` 说明 **host 是常驻的**：`goto`/`find` 期间它不重连，探测不需要等扩展退避。
 （这也意味着一次 `native info` 之后立刻跑脚本能复用同一个 host 进程。）
+
+## 21. 打包与路径（PROD-03，2026-12-01）
+
+便携包用 PyInstaller **onedir**。**不打包浏览器、也不打包 Chromium** —— 用户机器上
+已有的 Chrome 就是目标，`elementrpa chrome` 负责把它以可调试的方式启动。
+
+### 21.1 两个根（`paths.py`）
+
+冻结后"当前目录"不再有意义：双击快捷方式时 cwd 可能是 `C:\Windows\System32`。
+所以路径分成两个根：
+
+| 根 | 冻结时 | 源码时 | 放什么 |
+|----|--------|--------|--------|
+| `bundle_root()` | `sys._MEIPASS`（即 `_internal/`） | 仓库根 | 只读资源：`extension/` |
+| `data_root()` | **exe 所在目录** | `cwd` | 用户数据：`library/` `reports/` `.cache/` |
+
+**两者必须分开。** 资源跟着程序走，用户数据跟着 exe 走 —— 这样"升级只替换
+`elementrpa.exe` + `_internal/`"天然满足 PROD-03 的"不丢 `library/`"，不需要任何
+迁移逻辑。`ELEMENTRPA_HOME` 覆盖数据根（测试用它隔离）。
+
+任何"库在哪"的逻辑都必须走 `resolve_library_root(None)`；显式传 `Path.cwd()` 会
+把打包版的库定位到用户碰巧所在的目录（`RPA.__init__`、`run`、picker 三处都已改）。
+
+### 21.2 产物结构
+
+```
+elementrpa.exe               CLI（console）
+elementrpa-picker.exe        元素选择器（windowed，无控制台）
+elementrpa-native-host.exe   Chrome 的 native host（console + hide_console）
+使用说明.txt                  build.py 生成，内容是"三步开始用"
+_internal/                   依赖
+_internal/extension/         扩展源，native install / setup 从这里部署
+library/                     首次 setup 创建，用户数据
+```
+
+### 21.3 三个踩过的坑（改 spec 前先读）
+
+**① 入口脚本名 = EXE 名，且不能与包同名。**
+PyInstaller 把入口脚本按**文件名**登记为模块，再按 EXE 名挑入口。所以
+`elementrpa.py` 会遮蔽 `elementrpa` 包，`from elementrpa.cli import app` 变成
+"从自己导入子模块"，启动即 `ModuleNotFoundError: No module named 'elementrpa'`。
+CLI 的 EXE 必须叫 `elementrpa`，冲突无法回避 → 构建时叫 `elementrpa-cli.exe`，
+由 `packaging/build.py` 打包后重命名。bootloader 按**内置的名字**找脚本，与
+exe 文件名无关，所以重命名是安全的。
+
+**② `EXE(pyz, a.scripts, ...)` 会让三个 EXE 跑同一个入口。**
+`a.scripts` 含全部三个入口脚本，每个 PKG 都装进去了，bootloader 只跑第一个 ——
+表现为 `elementrpa-picker.exe` 打印 Typer 的 "Missing command" 而不是开窗口。
+必须按名字筛出各自的脚本。
+
+**③ 筛脚本时不能把 runtime hooks 一起丢掉。**
+`pyi_rth_*` 也躺在 `a.scripts` 里（typecode 同样是 `PYSOURCE`）。只按入口名筛，
+hook 全没了 —— GUI 因此拿不到 `TCL_LIBRARY`，报
+`Can't find a usable init.tcl`（Tcl 数据明明已在 `_internal/_tcl_data`）。
+正确做法：保留所有 `pyi_rth_` 前缀条目，再追加恰好一个入口脚本。
+
+### 21.4 其它必须做对的地方
+
+- **`collect_all("playwright")`**：driver 是 `node.exe` + JS 包，不是可导入模块，
+  hook 找不到；漏了就会在首次连浏览器时报 `Executable doesn't exist`。它占产物
+  **112 MB / 336 MB**，是最大单项。
+- **`copy_metadata("element-select-rpa")`**：`__version__` 走 `importlib.metadata`，
+  没有 dist-info 时 `--version` 报 `0.0.0+unknown`。
+- **native host 必须 `console=True`**：stdin/stdout 就是帧通道，windowed 构建里
+  `sys.stdout` 是 `None`，写第一帧就崩。控制台窗口用 `hide_console="hide-early"`
+  隐藏，否则扩展每次重连都会闪一个黑窗。
+- **`host_executable()` 取 `sys.executable` 的同级目录**：源码指向
+  `.venv/Scripts`，冻结指向 exe 目录。同一规则覆盖两种形态，所以冻结不需要特判。
+
+### 21.5 升级约定
+
+覆盖 `elementrpa.exe` 与 `_internal/`，**保留** `library/` `reports/`。
+覆盖前必须关掉 Chrome：native host 由 Chrome 拉起并长期占用
+`_internal/elementrpa-native-host.exe`，Windows 不允许覆盖运行中的文件（症状是
+`os error 32`）。开发机上 `uv sync` 撞的是同一个问题，处理办法见 §20.11。
+
+### 21.6 浏览器侧的两个硬限制（2026-12 实测）
+
+| 限制 | 对本项目的影响 |
+|------|----------------|
+| Chrome 136+ 不在**默认 profile** 上开 `--remote-debugging-port`（日志：`DevTools remote debugging requires a non-default data directory`） | CDP 通道必须用独立 profile；`elementrpa chrome` 强制这么做，`start_chrome_debug.bat` 同理 |
+| Chrome 137+ 从**品牌版**删除 `--load-extension`（`--disable-features=DisableLoadExtensionCommandLineSwitch` 变通也在 142 起失效） | 不能用命令行注入扩展；扩展只能由用户在 `chrome://extensions` 手动加载一次。Chrome for Testing / Chromium 仍支持，但本方案不带浏览器 |
+
+`chrome://extensions` 是特权 WebUI，任何工具都无法操作它；「加载已解压」还会弹
+原生文件对话框，也不在浏览器进程里。所以"一键装扩展"的天花板是**引导**：程序
+能打开该页面、把目录路径放进剪贴板、轮询到通道连通后自动收尾，中间两次点击
+必须由人完成。
