@@ -138,6 +138,7 @@
 | 2026-12-02 | 交互动作（拾取/验证）**跟随活动标签页**，脚本动作保持钉住标签页 | `open_tab` 的钉子是给脚本用的；实测用户在自己页面点抓取，红框画在我开的测试页上（"抓不了我打开的页面"）。`follow_active_tab()` 复用已有 `use_tab`，不需扩展改动、不需重载 |
 | 2026-12-14 | 仓库镜像到 GitHub（`github` 远端），CI 托管定案在 GitHub Actions；junit 失败摘要用 `scripts/ci_annotate.py` 转 check-run 注解 | 公开仓库日志下载需认证，注解匿名可读，排障不依赖登录 |
 | 2026-12-14 | 技术债清理：native 管道超时踢客户端 + 非阻塞 Peek 读；扩展 `in_sync` 增加内容指纹；策略链重写按 engine 复用节点保注释 | 三项都有明确修法且影响日常使用；同步读 + Disconnect 会卡死（实测），`CancelIoEx` pywin32 不可用，故改为轮询读 |
+| 2026-12-14 | **v0.9.0 发布**：PROD-06 扩展抓取 + PROD-05 CI 托管 + 三项技术债清理合并为一个 minor 版本 | PROD-06 是用户可感知的新能力，PROD-05/技术债是稳定性与质量项；版本号按语义化取 0.9.0，v1.0.0 留给「干净机器解压即用」终验 |
 
 
 ## 里程碑
@@ -147,7 +148,8 @@
   （**2026-11-29 通过，6/6 checks**，Chrome 158.0.8127.37）
   - [x] PoC 代码：`poc/browser_poc/`（start_chrome_debug.bat / verify_attach.py / test_page.html）
   - [x] 运行验证通过，验收记录见 `poc/browser_poc/RESULT.md`
-- [ ] **M2 桌面元素库 PoC**：pywinauto 读真实业务软件（WPF/Win32）控件并操作
+- [x] **M2 桌面元素库 PoC**：pywinauto 读真实业务软件（WPF/Win32）控件并操作
+  （**2026-11-30 完成，DESK-01~04**）
   - [x] **UIA 读取（2026-11-30，DESK-01）**：窗口枚举 + 控件树 dump + 句柄缓存；
         影刀设计器 200 控件 / 1109ms；`tests/test_desktop.py` 9 项；
         副产物：确认影刀为 WPF（无 WebView），`ElementFromPoint` 会被覆盖层欺骗

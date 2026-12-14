@@ -2,7 +2,7 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-12-14（**PROD-05 已完成**：GitHub Actions 四矩阵全绿；
+> 最后更新：2026-12-14（**v0.9.0 已发布**：PROD-05 CI 托管 + PROD-06 扩展抓取 + 技术债清理；
 > 上一个版本 v0.8.0：选择器启动先选项目目录（默认上次）、缺库即建；
 > v0.7.0 便携包 PROD-03（PyInstaller onedir，DESIGN §21）+
 > v0.6.0 的扩展通道 PROD-01 / 凭据 PROD-04 / 原生消息 PROD-02；
@@ -505,7 +505,8 @@ docs/{DESIGN,CHANGELOG,ROADMAP}.md     契约与勾选
 | **v0.7.0** | 便携包（PROD-03）（**已发布 2026-12-01**） | 560 项测试（485 passed / 36 skipped）+ ruff 0；三个 exe 真机跑通（CLI / picker 开窗 / host 被 Chrome 拉起）；v0.6.0 → v0.7.0 覆盖式升级演练：库 30 文件 / 23179 字节 / 哈希不变，版本号正确 |
 | **v0.7.1** | 修：便携版首次双击选择器报「元素库不存在」（**已发布 2026-12-01**） | 563 项测试（488 passed / 36 skipped / 42 deselected）+ ruff 0；**打包版**真机验证：空目录启动 picker → 出现「还没有元素库」→ 确认后建出 browser/desktop/image/flows 四组 |
 | **v0.8.0** | 选择器启动先选项目目录（默认上次的记录），缺库即建、有库即加载（**已发布 2026-12-01**） | 576 项测试（496 passed / 36 skipped / 44 deselected）+ ruff 0；真机驱动真实窗口：首次启动 ESC 取消 → 回落到数据根并建库；已有上次项目 P → ESC → 打开 P 且不动数据根 |
-| v1.0.0 | 路径 B + 打包 + CI | 干净机器解压即用；双通道跑同一套测试 |
+| **v0.9.0** | 扩展抓取 + 页内高亮（PROD-06）+ CI 托管（PROD-05）+ 技术债清理（**已发布 2026-12-14**） | Windows 513 passed / Linux 444 passed + ruff 0；GitHub Actions 四矩阵全绿（run #49208562106）；native 超时自愈、扩展指纹、策略链注释三条新增用例锁定 |
+| v1.0.0 | 路径 B + 打包 + CI（前置已全部就绪：PROD-01/02/03/05） | 干净机器解压即用；双通道跑同一套测试；SAP 线暂缓不影响本门禁 |
 
 发布动作固定：`uv run pytest -q` → `uvx ruff check src tests` → 更新 PROGRESS/CHANGELOG →
 `git tag vX.Y.Z` → push（含 tag）。

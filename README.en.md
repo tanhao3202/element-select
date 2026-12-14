@@ -3,9 +3,11 @@
 > A generic, element-oriented desktop automation framework (RPA-style): browsers, desktop
 > applications and image regions are all modelled as **locatable targets** with one shared API.
 
-**Status: v0.5.0** — three libraries (browser / desktop / image) plus a **flow runner**:
-flows live in `library/flows/*.yaml`, `elementrpa run` supports CSV/xlsx data rows,
-failure screenshots and JSON + HTML reports. The SAP track is deferred.
+**Status: v0.9.0** — three libraries (browser / desktop / image), a **flow runner**
+and a **portable onedir package**. Browsers are driven over CDP, an extension bridge
+or native messaging; the extension channel also handles element picking and
+in-page highlighting when no debugging port is available. CI runs on GitHub
+Actions (py3.12/3.13 × ubuntu/windows). The SAP track is deferred.
 
 ## Features
 
