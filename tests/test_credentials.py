@@ -7,6 +7,7 @@ the value still leaks which systems the machine talks to.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,9 @@ from elementrpa.core.errors import (
     CredentialMissing,
     CredentialUnavailable,
 )
+
+# DPAPI 只在 Windows 上存在（Linux CI 跳过；Windows 矩阵继续覆盖）：
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI 仅在 Windows 可用")
 
 
 @pytest.fixture()

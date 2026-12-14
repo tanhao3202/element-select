@@ -613,7 +613,7 @@ def setup_install() -> None:
     try:
         deployed = installer.deploy_extension()
         result = installer.install()
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, ElementRPAError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 

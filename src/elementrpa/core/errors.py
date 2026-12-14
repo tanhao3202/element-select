@@ -122,6 +122,14 @@ class UnsupportedAction(ElementRPAError):
         self.detail = detail
 
 
+class NativeUnavailable(ElementRPAError):
+    """native messaging 的注册表/命名管道在当前平台不可用。
+
+    这些能力依赖 Windows 注册表与命名管道；在 Linux/macOS 上调用
+    ``native install`` / ``uninstall`` 会抛本错误（``status`` 等只读路径仍可用）。
+    """
+
+
 class DesktopUnavailable(ElementRPAError):
     """The desktop (UIA) backend cannot be used on this machine.
 

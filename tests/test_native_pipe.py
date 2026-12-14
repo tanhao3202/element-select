@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import uuid
 
 import pytest
+
+# Windows 命名管道只在 win32 上存在（Linux CI 直接跳过）：
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="命名管道仅在 Windows 可用")
 
 from elementrpa.native.pipe import PipeBusy, PipeClient, PipeServer, PipeTimeout
 

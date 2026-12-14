@@ -7,6 +7,7 @@ exactly like "the app ignored my click". The driver must say so up front.
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -40,6 +41,7 @@ def _levels(monkeypatch: pytest.MonkeyPatch, target: int) -> None:
 # ------------------------------------------------------------------ the API
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="完整性级别是 Windows 概念")
 def test_own_process_has_a_known_integrity_level() -> None:
     level = integrity_level(os.getpid())
     assert level is not None

@@ -22,7 +22,7 @@ runner = CliRunner()
 def test_build_args_always_pins_a_non_default_profile(tmp_path: Path) -> None:
     args = chrome.build_args(Path("C:/chrome.exe"), port=9333, profile=tmp_path / "p")
 
-    assert args[0] == "C:\\chrome.exe"
+    assert args[0] == str(Path("C:/chrome.exe"))
     assert "--remote-debugging-port=9333" in args
     # Chrome 136+ 忽略默认 profile 上的调试端口，这一条不能省
     assert f"--user-data-dir={tmp_path / 'p'}" in args

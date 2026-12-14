@@ -24,11 +24,16 @@ import json
 import os
 import shutil
 import sys
-import winreg
 from pathlib import Path
 from typing import Any
 
+from elementrpa.core.errors import NativeUnavailable
 from elementrpa.paths import bundle_root
+
+if sys.platform == "win32":
+    import winreg
+else:  # pragma: no cover - 非 Windows 下仅保证包可导入，写操作会明确报错
+    winreg = None  # type: ignore[assignment]
 
 #: Host name; must match ``config.js``'s ``native_host`` and the manifest ``name``.
 HOST_NAME = "com.elementrpa.bridge"
@@ -192,6 +197,16 @@ def build_manifest(host_path: Path, *, extension_id: str = EXTENSION_ID) -> dict
     }
 
 
+def _require_registry() -> None:
+    """确认当前平台有 winreg；测试会用假注册表顶替，所以按属性判断而非按平台。"""
+    if winreg is None:  # pragma: no cover - 非 Windows 生产路径
+        raise NativeUnavailable(
+            "native messaging 依赖 Windows 注册表与命名管道，当前平台不支持\n"
+            "  → 在 Windows 上运行 `elementrpa native install`，"
+            "或在 Linux/macOS 上只用 `native info` 查看清单状态"
+        )
+
+
 def install(
     *,
     browsers: tuple[str, ...] = ("chrome",),
@@ -217,6 +232,7 @@ def install(
     for browser in browsers:
         if browser not in _REGISTRY_ROOTS:
             raise ValueError(f"不认识的浏览器 {browser!r}（可选：{sorted(_REGISTRY_ROOTS)}）")
+    _require_registry()
     path = host_path or host_executable()
     target = manifest or manifest_path()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -240,6 +256,7 @@ def uninstall(*, browsers: tuple[str, ...] = ("chrome", "edge")) -> list[str]:
     Returns:
         Human-readable list of what was removed (empty when nothing was installed).
     """
+    _require_registry()
     removed: list[str] = []
     for browser in browsers:
         if browser not in _REGISTRY_ROOTS:
@@ -258,6 +275,8 @@ def uninstall(*, browsers: tuple[str, ...] = ("chrome", "edge")) -> list[str]:
 
 
 def _read_registry(browser: str) -> str | None:
+    if winreg is None:  # pragma: no cover - 非 Windows 只读降级
+        return None
     key_path = rf"{_REGISTRY_ROOTS[browser]}\{HOST_NAME}"
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:

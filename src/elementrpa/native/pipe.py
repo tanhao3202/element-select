@@ -25,13 +25,19 @@ Directions: the driver owns the *server*; the host (started by Chrome) is the
 from __future__ import annotations
 
 import io
+import sys
 import threading
 import time
 from typing import Any, Self
 
-import pywintypes
-import win32file
-import win32pipe
+if sys.platform == "win32":
+    import pywintypes
+    import win32file
+    import win32pipe
+else:  # pragma: no cover - 非 Windows 仅保证包可导入；管道操作会明确报错
+    pywintypes = None  # type: ignore[assignment]
+    win32file = None  # type: ignore[assignment]
+    win32pipe = None  # type: ignore[assignment]
 
 from elementrpa.native import frames
 
@@ -49,10 +55,14 @@ _CONNECTED = 535  # ERROR_PIPE_CONNECTED
 _LISTENING = 536  # ERROR_PIPE_LISTENING
 _POLL_INTERVAL_S = 0.05
 
-_MODE_NOWAIT = (
-    win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_NOWAIT
-)
-_MODE_WAIT = win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
+if sys.platform == "win32":
+    _MODE_NOWAIT = (
+        win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_NOWAIT
+    )
+    _MODE_WAIT = win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
+else:  # pragma: no cover - 占位值，非 Windows 下不会走到真实管道
+    _MODE_NOWAIT = 0
+    _MODE_WAIT = 0
 
 
 class PipeBusy(RuntimeError):

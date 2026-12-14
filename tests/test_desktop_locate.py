@@ -16,7 +16,12 @@ from collections import Counter
 
 import pytest
 
-from elementrpa.core.errors import LocateTimeout, WindowMinimized, WindowNotFound
+from elementrpa.core.errors import (
+    DesktopUnavailable,
+    LocateTimeout,
+    WindowMinimized,
+    WindowNotFound,
+)
 from elementrpa.core.models import Engine, Kind, Strategy, Target
 
 WINDOWS_ONLY = pytest.mark.skipif(
@@ -43,6 +48,8 @@ def _driver_or_skip():
 
     try:
         return DesktopDriver.attach(title=APP)
+    except DesktopUnavailable as exc:
+        pytest.skip(f"桌面后端不可用：{exc}")
     except WindowNotFound:
         pytest.skip(f"目标窗口未打开：{APP}")
     except WindowMinimized as exc:
