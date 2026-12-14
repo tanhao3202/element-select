@@ -353,6 +353,42 @@ def test_locate_first_tolerates_ambiguity() -> None:
     assert driver.count(target) > 1
 
 
+def test_desktop_match_mode_is_refused_not_ignored() -> None:
+    """桌面引擎写 match 必须显式报错（与 css/xpath 的拒收风格一致）。
+
+    UIA 的比较是精确相等，静默忽略 match 会让人以为 contains 生效了。
+    """
+    from elementrpa.core.errors import UnsupportedAction
+    from elementrpa.core.models import MatchMode
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    driver = DesktopDriver.__new__(DesktopDriver)  # 拦截发生在任何 I/O 之前
+
+    with pytest.raises(UnsupportedAction, match="match"):
+        driver._filter(
+            Strategy(engine=Engine.UIA_NAME, value="按钮", match=MatchMode.CONTAINS)
+        )
+
+
+def test_locate_first_propagates_the_match_refusal() -> None:
+    """locate_first 的"逐策略容忍"不能吞掉拒收类错误（ElementRPAError）。"""
+    from elementrpa.core.errors import UnsupportedAction
+    from elementrpa.core.models import MatchMode
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    driver = DesktopDriver.__new__(DesktopDriver)
+    driver.nodes = []
+    driver._path_cache = {}
+    driver.dump = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    target = _target(
+        Strategy(engine=Engine.UIA_NAME, value="按钮", match=MatchMode.CONTAINS),
+        Strategy(engine=Engine.UIA_NAME, value="按钮"),
+    )
+
+    with pytest.raises(UnsupportedAction, match="match"):
+        driver.locate_first(target)
+
+
 def test_locate_first_returns_none_when_nothing_matches() -> None:
     """No match is a normal outcome for a preview, not an exception."""
     driver = _driver_or_skip()

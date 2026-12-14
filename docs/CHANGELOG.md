@@ -1,5 +1,20 @@
 # 变更说明
 
+## 未发布 · 2026-12-14 — 桌面 match 显式拒收（不再静默忽略）
+
+**背景**：通配匹配只覆盖浏览器通道（role/text/label/placeholder 的
+exact/contains/regex/glob）；桌面 UIA 引擎是精确相等比较。此前给桌面元素写
+`match: contains` 会被静默忽略、按精确匹配执行——与「css/xpath 拒收并给替代
+建议」的行为不一致。
+
+| 变更 | 说明 |
+|---|---|
+| `_filter` 拒收 match | 桌面策略带 `match` 时抛 `UnsupportedAction`（覆盖 locate / locate_first / count / read / input / build_candidates 全部定位路径），提示去掉 match 或改用浏览器通道 |
+| 吞错修复 | `locate_first` / `read` 的「逐策略容忍」原来用裸 `except Exception`，连拒收错误一起吞；现在 `ElementRPAError` 穿透，只有 UIA 暂态错误才跳下一条策略 |
+
+**真机验证**：影刀窗口上 `locate_first` 带 `match: contains` 的策略 → 显式报
+`desktop 元素不支持 match：… → 去掉 match 字段；模糊匹配请抓浏览器元素`。
+
 ## v0.9.0 · 2026-12-14 — 扩展抓取 + CI 托管 + 技术债清理
 
 **主题**：PROD-06 扩展抓取/页内高亮正式发版；PROD-05 GitHub Actions

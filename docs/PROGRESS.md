@@ -139,6 +139,7 @@
 | 2026-12-14 | 仓库镜像到 GitHub（`github` 远端），CI 托管定案在 GitHub Actions；junit 失败摘要用 `scripts/ci_annotate.py` 转 check-run 注解 | 公开仓库日志下载需认证，注解匿名可读，排障不依赖登录 |
 | 2026-12-14 | 技术债清理：native 管道超时踢客户端 + 非阻塞 Peek 读；扩展 `in_sync` 增加内容指纹；策略链重写按 engine 复用节点保注释 | 三项都有明确修法且影响日常使用；同步读 + Disconnect 会卡死（实测），`CancelIoEx` pywin32 不可用，故改为轮询读 |
 | 2026-12-14 | **v0.9.0 发布**：PROD-06 扩展抓取 + PROD-05 CI 托管 + 三项技术债清理合并为一个 minor 版本 | PROD-06 是用户可感知的新能力，PROD-05/技术债是稳定性与质量项；版本号按语义化取 0.9.0，v1.0.0 留给「干净机器解压即用」终验 |
+| 2026-12-14 | 桌面 `match` 从「静默忽略」改为「显式拒收」，`locate_first`/`read` 的逐策略容忍不再吞 `ElementRPAError` | 通配只实现了浏览器通道；桌面写 match 被静默当精确匹配执行，与 css/xpath 的拒收风格不一致；补全桌面模糊匹配留待后续（`_matches` 加 pattern 即可） |
 
 
 ## 里程碑

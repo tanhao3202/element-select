@@ -30,9 +30,11 @@ from typing import Any, ClassVar, Self
 from elementrpa.core.errors import (
     ActionFailed,
     DesktopUnavailable,
+    ElementRPAError,
     LocateTimeout,
     NoControlAtPoint,
     PrivilegeRequired,
+    UnsupportedAction,
     WindowMinimized,
     WindowNotFound,
 )
@@ -900,6 +902,8 @@ class DesktopDriver:
             for index, strategy in enumerate(target.strategies):
                 try:
                     hits = self._filter(strategy)
+                except ElementRPAError:
+                    raise  # 拒收类错误（match / 最小化 / 权限）必须浮出，不能当"没命中"
                 except Exception:  # noqa: BLE001, S112 - try the next strategy
                     continue
                 if not hits:
@@ -1022,6 +1026,8 @@ class DesktopDriver:
         for index, strategy in enumerate(target.strategies):
             try:
                 hits = self._filter(strategy)
+            except ElementRPAError:
+                raise  # 拒收类错误必须浮出，不能当"没命中"
             except Exception:  # noqa: BLE001, S112 - try the next strategy
                 continue
             if not hits:
@@ -1073,7 +1079,21 @@ class DesktopDriver:
             self.dump()
 
     def _filter(self, strategy: Strategy) -> list[tuple[str, Any]]:
-        """Return ``(path, wrapper)`` for every control matching a strategy."""
+        """Return ``(path, wrapper)`` for every control matching a strategy.
+
+        Raises:
+            UnsupportedAction: The strategy asks for ``match`` (contains /
+                regex / glob) — UIA engines compare exactly, so honouring it
+                silently would pretend a looser match happened.
+        """
+        if strategy.match is not None:
+            raise UnsupportedAction(
+                action="match",
+                kind="desktop",
+                detail="桌面 UIA 引擎（uia_* / uia_path）只做精确匹配",
+                hint="去掉 match 字段；模糊匹配请抓浏览器元素（text/role 支持 "
+                    "contains/regex/glob），或改用图片兜底",
+            )
         if strategy.engine is Engine.UIA_PATH:
             path = _normalize_path(str(strategy.value))
             wrapper = self._path_cache.get(path)
