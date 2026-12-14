@@ -38,8 +38,9 @@ from elementrpa.core.errors import (
     WindowMinimized,
     WindowNotFound,
 )
-from elementrpa.core.models import Engine, Strategy, Target
+from elementrpa.core.models import Engine, MatchMode, Strategy, Target
 from elementrpa.core.result import ActionResult
+from elementrpa.core.urls import glob_to_regex
 
 _IS_WINDOWS = sys.platform == "win32"
 
@@ -297,8 +298,35 @@ def _process_name(pid: int) -> str:
         return ""
 
 
-def _matches(wrapper: Any, criteria: dict[str, str]) -> bool:
-    """Whether a control satisfies every criterion (logical AND)."""
+def _compile_matcher(mode: MatchMode, pattern: str) -> Any:
+    """Build a predicate for one ``match`` mode (browser semantics).
+
+    Raises:
+        ActionFailed: The regex/glob pattern does not compile (same message
+            style as the browser driver so reports read the same way).
+    """
+    if mode is MatchMode.CONTAINS:
+        return lambda actual: pattern in actual
+    regex = glob_to_regex(pattern) if mode is MatchMode.GLOB else pattern
+    try:
+        compiled = re.compile(regex)
+    except re.error as exc:
+        raise ActionFailed(
+            f"invalid {mode.value} pattern {pattern!r}: {exc}"
+        ) from exc
+    return lambda actual: compiled.search(actual) is not None
+
+
+def _matches(
+    wrapper: Any, criteria: dict[str, str], mode: MatchMode | None = None
+) -> bool:
+    """Whether a control satisfies every criterion (logical AND).
+
+    ``mode`` applies to every criterion at once (``Strategy.match`` is a
+    per-strategy setting, like the browser's ``role``/``text`` engines):
+    ``None`` / ``exact`` compares exactly, ``contains`` is a substring test,
+    ``regex`` / ``glob`` use ``re.search`` (glob translated first).
+    """
     element = wrapper.element_info
     actual = {
         "automation_id": element.automation_id or "",
@@ -306,7 +334,10 @@ def _matches(wrapper: Any, criteria: dict[str, str]) -> bool:
         "control_type": element.control_type or "",
         "name": element.name or "",
     }
-    return all(actual.get(key) == expected for key, expected in criteria.items())
+    if mode is None or mode is MatchMode.EXACT:
+        return all(actual.get(key) == expected for key, expected in criteria.items())
+    matchers = {key: _compile_matcher(mode, expected) for key, expected in criteria.items()}
+    return all(matcher(actual.get(key, "")) for key, matcher in matchers.items())
 
 
 @dataclass(frozen=True, slots=True)
@@ -1081,20 +1112,23 @@ class DesktopDriver:
     def _filter(self, strategy: Strategy) -> list[tuple[str, Any]]:
         """Return ``(path, wrapper)`` for every control matching a strategy.
 
+        ``strategy.match`` applies to every criterion at once (DESIGN §5.2,
+        same semantics as the browser's text engines); ``uia_path`` is a
+        structural locator and keeps refusing ``match``.
+
         Raises:
-            UnsupportedAction: The strategy asks for ``match`` (contains /
-                regex / glob) — UIA engines compare exactly, so honouring it
-                silently would pretend a looser match happened.
+            UnsupportedAction: ``uia_path`` carries ``match``.
+            ActionFailed: A regex / glob pattern does not compile.
         """
-        if strategy.match is not None:
-            raise UnsupportedAction(
-                action="match",
-                kind="desktop",
-                detail="桌面 UIA 引擎（uia_* / uia_path）只做精确匹配",
-                hint="去掉 match 字段；模糊匹配请抓浏览器元素（text/role 支持 "
-                    "contains/regex/glob），或改用图片兜底",
-            )
         if strategy.engine is Engine.UIA_PATH:
+            if strategy.match is not None:
+                raise UnsupportedAction(
+                    action="match",
+                    kind="desktop",
+                    detail="uia_path 是结构定位，没有模糊匹配语义",
+                    hint="去掉 match 字段；模糊匹配请用 uia_name / "
+                        "uia_automation_id 等文本引擎（支持 contains/regex/glob）",
+                )
             path = _normalize_path(str(strategy.value))
             wrapper = self._path_cache.get(path)
             return [(path, wrapper)] if wrapper is not None else []
@@ -1105,7 +1139,7 @@ class DesktopDriver:
         return [
             (path, wrapper)
             for path, wrapper in self._path_cache.items()
-            if _matches(wrapper, criteria)
+            if _matches(wrapper, criteria, strategy.match)
         ]
 
     def close(self) -> None:

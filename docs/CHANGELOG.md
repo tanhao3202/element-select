@@ -1,5 +1,24 @@
 # 变更说明
 
+## 未发布 · 2026-12-14 — 桌面通配匹配（contains / regex / glob）
+
+接上一条「桌面 match 显式拒收」：文本类 UIA 引擎现在**真正支持** `match`，
+语义与浏览器 text/role 引擎一致（DESIGN §5.2）。
+
+| 引擎 | exact | contains | regex | glob |
+|---|---|---|---|---|
+| `uia_automation_id` / `uia_name` / `uia_class_name` / `uia_control_type` | ✅（默认） | ✅ | ✅ | ✅ |
+| `uia_path` | ❌（结构定位无模糊语义，保持拒收） | | | |
+
+- `Strategy.match` 作用于该策略的**全部**条件键（dict 值 AND 组合时统一生效）——
+  与浏览器 `role` 引擎的 `match` 挂在策略上的行为对齐
+- glob 用 `core.urls.glob_to_regex`（与浏览器同源，`*` 任意段 / `?` 单字符）
+- 非法 regex 报 `ActionFailed: invalid regex pattern …`（与浏览器同一报错风格）
+
+**真机验证**（影刀首页，67 控件）：`automation_id contains "Invite"` 命中邀请按钮、
+`name regex "运.+"` 命中运行按钮、`automation_id glob "Invite*"` 命中并 `rpa.count`=1、
+`rpa.click` 闭环成功。
+
 ## 未发布 · 2026-12-14 — 桌面 match 显式拒收（不再静默忽略）
 
 **背景**：通配匹配只覆盖浏览器通道（role/text/label/placeholder 的

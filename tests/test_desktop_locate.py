@@ -17,6 +17,7 @@ from collections import Counter
 import pytest
 
 from elementrpa.core.errors import (
+    ActionFailed,
     DesktopUnavailable,
     LocateTimeout,
     WindowMinimized,
@@ -353,24 +354,77 @@ def test_locate_first_tolerates_ambiguity() -> None:
     assert driver.count(target) > 1
 
 
-def test_desktop_match_mode_is_refused_not_ignored() -> None:
-    """桌面引擎写 match 必须显式报错（与 css/xpath 的拒收风格一致）。
-
-    UIA 的比较是精确相等，静默忽略 match 会让人以为 contains 生效了。
-    """
+def test_desktop_path_engine_still_refuses_match() -> None:
+    """uia_path 是结构定位，match 没有模糊语义，保持显式拒收。"""
     from elementrpa.core.errors import UnsupportedAction
     from elementrpa.core.models import MatchMode
     from elementrpa.drivers.desktop import DesktopDriver
 
     driver = DesktopDriver.__new__(DesktopDriver)  # 拦截发生在任何 I/O 之前
 
-    with pytest.raises(UnsupportedAction, match="match"):
+    with pytest.raises(UnsupportedAction, match="uia_path"):
         driver._filter(
-            Strategy(engine=Engine.UIA_NAME, value="按钮", match=MatchMode.CONTAINS)
+            Strategy(engine=Engine.UIA_PATH, value="Window[0]", match=MatchMode.CONTAINS)
         )
 
 
-def test_locate_first_propagates_the_match_refusal() -> None:
+def test_desktop_text_engines_honour_match() -> None:
+    """uia_* 文本引擎支持 contains / regex / glob（不再静默忽略）。"""
+    from elementrpa.core.models import MatchMode
+    from elementrpa.drivers.desktop import DesktopDriver, _matches
+
+    class _Info:
+        automation_id = ""
+        class_name = ""
+        control_type = "Button"
+        name = "邀请好友"
+
+    class _Wrapper:
+        element_info = _Info()
+
+    wrapper = _Wrapper()
+    # 单元层先钉住比较语义
+    assert _matches(wrapper, {"name": "邀请好友"})
+    assert _matches(wrapper, {"name": "邀请"}, MatchMode.CONTAINS)
+    assert _matches(wrapper, {"name": "邀.+"}, MatchMode.REGEX)
+    assert _matches(wrapper, {"name": "邀请*"}, MatchMode.GLOB)
+    assert not _matches(wrapper, {"name": "邀请"}, MatchMode.EXACT)
+
+    # _filter 全链路：contains 真正参与过滤（不再静默忽略）
+    driver = DesktopDriver.__new__(DesktopDriver)
+    driver.nodes = [object()]
+    driver._path_cache = {"Window[0]/Button[0]": wrapper}
+    hits = driver._filter(
+        Strategy(engine=Engine.UIA_NAME, value="邀请", match=MatchMode.CONTAINS)
+    )
+    assert [path for path, _ in hits] == ["Window[0]/Button[0]"]
+
+
+def test_desktop_invalid_regex_is_an_action_failure() -> None:
+    """非法 regex 与浏览器同一报错风格（ActionFailed），不能静默或崩溃。"""
+    from elementrpa.core.models import MatchMode
+    from elementrpa.drivers.desktop import DesktopDriver
+
+    class _Info:
+        automation_id = ""
+        class_name = ""
+        control_type = "Button"
+        name = "邀请好友"
+
+    class _Wrapper:
+        element_info = _Info()
+
+    driver = DesktopDriver.__new__(DesktopDriver)
+    driver.nodes = [object()]
+    driver._path_cache = {"Window[0]/Button[0]": _Wrapper()}
+
+    with pytest.raises(ActionFailed, match="invalid regex pattern"):
+        driver._filter(
+            Strategy(engine=Engine.UIA_NAME, value="([", match=MatchMode.REGEX)
+        )
+
+
+def test_locate_first_propagates_the_path_match_refusal() -> None:
     """locate_first 的"逐策略容忍"不能吞掉拒收类错误（ElementRPAError）。"""
     from elementrpa.core.errors import UnsupportedAction
     from elementrpa.core.models import MatchMode
@@ -381,11 +435,11 @@ def test_locate_first_propagates_the_match_refusal() -> None:
     driver._path_cache = {}
     driver.dump = lambda *args, **kwargs: None  # type: ignore[method-assign]
     target = _target(
-        Strategy(engine=Engine.UIA_NAME, value="按钮", match=MatchMode.CONTAINS),
+        Strategy(engine=Engine.UIA_PATH, value="Window[0]", match=MatchMode.CONTAINS),
         Strategy(engine=Engine.UIA_NAME, value="按钮"),
     )
 
-    with pytest.raises(UnsupportedAction, match="match"):
+    with pytest.raises(UnsupportedAction, match="uia_path"):
         driver.locate_first(target)
 
 
