@@ -7,6 +7,7 @@ the difference between a working channel and a port that never opens.
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import pytest
@@ -66,5 +67,8 @@ def test_cli_registers_the_chrome_command() -> None:
     result = runner.invoke(app, ["chrome", "--help"])
 
     assert result.exit_code == 0, result.output
-    # 帮助面板按终端宽度换行（CI 上 --port 与说明可能被拆到两行），先去空白再比对
-    assert "--port" in "".join(result.output.split())
+    # 帮助面板的排版随终端宽度变化（CI 窄宽度下选项名会被折行/截断），
+    # 直接检查命令注册与参数签名，不依赖渲染结果
+    commands = {command.name: command.callback for command in app.registered_commands}
+    assert "chrome" in commands
+    assert "port" in inspect.signature(commands["chrome"]).parameters
