@@ -2,10 +2,11 @@
 
 > 本文件是**待办事项的唯一权威清单**：`PROGRESS.md` 记"已完成什么 + 为什么这么决策"，
 > 本文件记"还剩什么、谁依赖谁、怎样算做完"。
-> 最后更新：2026-12-01（**v0.8.0 已发布**：选择器启动先选项目目录（默认上次）、缺库即建；
+> 最后更新：2026-12-14（**PROD-05 已完成**：GitHub Actions 四矩阵全绿；
+> 上一个版本 v0.8.0：选择器启动先选项目目录（默认上次）、缺库即建；
 > v0.7.0 便携包 PROD-03（PyInstaller onedir，DESIGN §21）+
 > v0.6.0 的扩展通道 PROD-01 / 凭据 PROD-04 / 原生消息 PROD-02；
-> P3 产品化 **4/5**；只剩 PROD-05 CI 托管卡在平台选择；SAP 线暂缓）
+> P3 产品化 **5/5**（PROD-05 于 2026-12-14 完成）；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -28,7 +29,7 @@
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
-| P3 产品化 | 6 | 4（PROD-01 / 02 / 03 / 04；PROD-05 配置就绪未勾、PROD-06 待开工） | v1.0.0 |
+| P3 产品化 | 6 | 5（PROD-01 ~ PROD-05 完成；PROD-06 进行中） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
@@ -313,14 +314,21 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [x] | PROD-02 | **Native Messaging + 三通道探测**（契约 DESIGN §20；**S1/S2/S3 全部完成**，2026-12-01） | PROD-01 | M | 有 CDP 走 Playwright，无 CDP 走扩展；同一脚本两种环境行为一致（同一套测试跑两遍） |
 | [x] | PROD-03 | **打包分发**：PyInstaller onedir 便携包（**已完成 2026-12-01**，契约 DESIGN §21，构建 `packaging/build.py`） | LIB-01 | L | ✅ 解压即用（自带 Python 运行时，三入口 exe）；✅ `elementrpa chrome` 一键起可调试 Chrome —— 原「改写桌面快捷方式指向调试 profile」**已判定不可行**（Chrome 136+ 拒绝默认 profile 开调试端口，只能独立 profile）；✅ 升级不丢 `library/`（库在 exe 旁、不进 `_internal/`）。**未做**：自动更新（便携包形态下由用户覆盖，见 §21.5） |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
-| [ ] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**配置已就绪**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
+| [x] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**已完成 2026-12-14**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
 | [~] | PROD-06 | **扩展抓取 + 页内高亮**（日常浏览器里拾取元素，见 §7.1；T1~T4/T6 已实现，待人机验证） | PROD-01, PROD-02 | M | 无调试端口的日常 Chrome 里：picker 能抓元素、能画高亮验证；候选策略与 CDP 通道一致；CDP 通道行为不变 |
 
-> **PROD-05 现状（2026-11-30）**：已提交 `.github/workflows/ci.yml`（ruff 固定 0.17.6 +
-> pytest，py3.12/3.13 × ubuntu/windows，`--frozen` 装依赖，失败上传 junit）与本地闸门
-> `scripts/ci.sh`（与 workflow 同一套命令，已实测 66 passed / 35 skipped / 12 deselected）。
-> **未勾选原因**：验收要求"push/PR 触发"，而 Gitee 个人仓库不提供托管 CI（Gitee Go 属企业版）。
-> 平台一旦接上（GitHub 镜像或 Gitee Go），跑通一次即可勾选。
+> **PROD-05 完成记录（2026-12-14）**：仓库已镜像到 GitHub（`tanhao3202/element-select`，
+> `github` 远端），`.github/workflows/ci.yml` 随 master 推送自动触发。首次运行暴露两类
+> 平台问题，已全部修复：①非 Windows 上 `native/install.py` 顶层 `import winreg`、
+> `native/pipe.py` 顶层 `import win32file/win32pipe` 导致 5 个测试模块收集失败 → 改为条件
+> 导入 + `NativeUnavailable` 明确报错；②测试里 `threading.Thread` 子类的实例属性 `_stop`
+> 覆盖内部方法 `_stop()`（新版 CPython 在 join/析构时调用）→ 统一改名 `_stop_event`。
+> 同时给 DPAPI / 完整性级别 / 命名管道用例加 Windows-only skipif，Typer 帮助断言改为检查
+> `registered_commands` 与回调签名。
+> **验收证据**：GitHub Actions run [#49202859404](https://github.com/tanhao3202/element-select/actions/runs/49202859404)
+> —— lint + 4 个测试矩阵（py3.12/3.13 × ubuntu/windows）全部通过；无 CDP 的 integration
+> 用例自动 skip；失败时 `scripts/ci_annotate.py` 把 junit 转成 check-run 注解（公开仓库
+> 匿名可读），junit 作为 artifact 保留 7 天。
 
 **PROD-04 验收证据（2026-11-30，已完成）**
 

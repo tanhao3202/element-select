@@ -136,6 +136,7 @@
 | 2026-12-01 | 扩展版本号必须随 `content.js` 改动同步升（0.4.0→0.5.0） | `extension_status.in_sync` 只比 `version`；这次改了脚本没升版本，部署目录与源"看起来一致"，验证跑到一半才发现浏览器里还是旧原语。已登记为技术债（加文件指纹） |
 | 2026-12-02 | 交互动作（拾取/验证）**跟随活动标签页**，脚本动作保持钉住标签页 | `open_tab` 的钉子是给脚本用的；实测用户在自己页面点抓取，红框画在我开的测试页上（"抓不了我打开的页面"）。`follow_active_tab()` 复用已有 `use_tab`，不需扩展改动、不需重载 |
 | 2026-12-02 | 交互动作（拾取/验证）**跟随活动标签页**，脚本动作保持钉住标签页 | `open_tab` 的钉子是给脚本用的；实测用户在自己页面点抓取，红框画在我开的测试页上（"抓不了我打开的页面"）。`follow_active_tab()` 复用已有 `use_tab`，不需扩展改动、不需重载 |
+| 2026-12-14 | 仓库镜像到 GitHub（`github` 远端），CI 托管定案在 GitHub Actions；junit 失败摘要用 `scripts/ci_annotate.py` 转 check-run 注解 | 公开仓库日志下载需认证，注解匿名可读，排障不依赖登录 |
 
 
 ## 里程碑
@@ -227,7 +228,7 @@
 | 浏览器扩展桥（PROD-01） | **已完成**：`ExtensionBrowserDriver`（12 方法 + 能力拒收）+ 生产桥 `/info` `/command` + `RPA(browser=...)` 路由 + `transport` 进报告；PoC 17/17、真机 10/10、真机集成 9 项（Chromium） |
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
 | 打包（PROD-03） | **已发布（v0.7.0）**：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器**。升级演练暴露并修掉「残留 dist-info 让 `--version` 读旧版」的缺陷（改用定名 `_version.txt`，DESIGN §21.4） |
-| 产品化剩余 | 只剩 **PROD-05 CI 托管**（配置就绪，卡在平台：Gitee 个人仓库无托管 CI） |
+| 产品化（PROD-05） | **已完成（2026-12-14）**：仓库镜像到 GitHub，push 自动触发 lint + py3.12/3.13 × ubuntu/windows 四个测试矩阵；首次运行暴露的非 Windows 导入问题与 `_stop` 覆盖问题已修复；失败时 junit 转 check-run 注解 |
 
 **已定案（2026-11-30，不再回头）**
 
@@ -372,7 +373,7 @@
 1. **PROD-06（当前，可插队）**：扩展抓取 + 页内高亮——任务拆解见 `ROADMAP.md §7.1`
    （T1 拾取脚本 / T2 高亮原语 / T3 SW 路由 / T4 驱动接通 / T5 候选生成 / T6 picker 选驱动 / T7 回归，
    约 3 人日）。目标：**无 9222 的日常 Chrome 里能抓元素并验证**。
-2. **PROD-05**：接一个托管 CI 平台，跑通一次 push/PR 触发（配置已就绪，卡平台）。
+2. ~~**PROD-05**~~ ✅（2026-12-14）：GitHub Actions 四个矩阵 + lint 全绿（run #49202859404）。
 3. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3。
 
 **倒计时点选仍需人工验证一次**：DESK-03 的取点内核（`GetAsyncKeyState` + `interpret_click`）

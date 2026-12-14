@@ -1,5 +1,19 @@
 # 变更说明
 
+## 未发布 · 2026-12-14 — CI 托管接通（PROD-05）
+
+**主题**：仓库镜像到 GitHub（`tanhao3202/element-select`），push 自动触发
+`.github/workflows/ci.yml`：ruff 0.17.6 + pytest，py3.12/3.13 × ubuntu/windows。
+
+| 变更 | 说明 |
+|---|---|
+| 非 Windows 可导入 | `native/install.py` 的 `winreg`、`native/pipe.py` 的 `win32file/win32pipe` 改为条件导入；写操作抛新增的 `NativeUnavailable`（带修复提示），`native info` 只读路径降级返回空 |
+| 测试平台化 | DPAPI（`test_credentials` / `test_creds_flow`）、完整性级别（`test_privilege`）、命名管道（`test_native_pipe` / `test_native_host`）加 Windows-only skip；`chrome --help` 断言改为检查 `registered_commands` 与回调签名 |
+| 修复 Thread 子类 | 测试辅助 `_Poller` 的 `self._stop` 覆盖了 `threading.Thread._stop()`，新版 CPython 在 join/析构时调用会报 `TypeError: 'Event' object is not callable`；统一改名 `_stop_event` |
+| 失败可诊断 | 新增 `scripts/ci_annotate.py`：把 junit 的失败用例转成 check-run 注解（公开仓库匿名可读），junit 仍作为 artifact 上传 |
+
+**验收**：GitHub Actions run #49202859404 —— lint + 四个测试矩阵全部通过。
+
 ## 未发布 · 2026-12-01 — 扩展抓取 + 页内高亮（PROD-06）
 
 **范围**：路线图 PROD-06 的 T1~T4 + T6（T5 改为 Python 共享实现，T7 剩真机验收）。
