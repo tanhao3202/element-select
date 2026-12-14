@@ -286,6 +286,33 @@ def _read_registry(browser: str) -> str | None:
         return None
 
 
+#: 参与内容指纹的文件类型（扩展本体；``_metadata`` / 图片 / 缓存一律不算）
+_FINGERPRINT_SUFFIXES = (".js", ".json", ".html", ".css")
+
+
+def _extension_fingerprint(directory: Path) -> str | None:
+    """扩展内容指纹：sha256(相对路径 + 文件内容)，目录不可用返回 ``None``。
+
+    ``extension_status.in_sync`` 不能只比版本号：改了 ``content.js`` 忘了升
+    ``version`` 时，旧逻辑会误报「已同步」，实测白跑过一轮真机验证。
+    指纹按内容计算，``git checkout`` 导致的 mtime 变化不会误报。
+    """
+    if not (directory / "manifest.json").is_file():
+        return None
+    digest = hashlib.sha256()
+    for entry in sorted(directory.rglob("*")):
+        if not entry.is_file() or entry.suffix not in _FINGERPRINT_SUFFIXES:
+            continue
+        relative = entry.relative_to(directory)
+        if "__pycache__" in relative.parts or entry.name == "_metadata":
+            continue
+        digest.update(str(relative).replace("\\", "/").encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(entry.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def extension_status() -> dict[str, Any]:
     """Compare the deployed extension against the sources in the checkout.
 
@@ -306,14 +333,17 @@ def extension_status() -> dict[str, Any]:
         version = deployed.get("version")
         key = deployed.get("key")
         extension_id = extension_id_from_key(key) if key else None
+    installed_fingerprint = _extension_fingerprint(installed)
     source_dir: str | None = None
     source_version: str | None = None
+    source_fingerprint: str | None = None
     try:
         source = extension_source_dir()
         source_dir = str(source)
         source_version = json.loads((source / "manifest.json").read_text(encoding="utf-8")).get(
             "version"
         )
+        source_fingerprint = _extension_fingerprint(source)
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     return {
@@ -321,9 +351,17 @@ def extension_status() -> dict[str, Any]:
         "installed": manifest_file.is_file(),
         "version": version,
         "extension_id": extension_id,
+        "installed_fingerprint": installed_fingerprint,
         "source_dir": source_dir,
         "source_version": source_version,
-        "in_sync": bool(version and source_version and version == source_version),
+        "source_fingerprint": source_fingerprint,
+        "in_sync": bool(
+            version
+            and source_version
+            and version == source_version
+            and installed_fingerprint is not None
+            and installed_fingerprint == source_fingerprint
+        ),
     }
 
 

@@ -80,3 +80,40 @@ def test_request_times_out_when_no_host_answers(server: PipeServer) -> None:
 
     with pytest.raises(PipeTimeout):
         server.request("info", timeout=0.3)
+
+
+def test_timeout_kicks_a_silent_client_so_a_new_one_can_attach() -> None:
+    """陈旧 host 占着管道却不回应：超时后断开它，新 host 必须能接上。
+
+    复现现场：Chrome 已关闭，旧 host 还在等驱动发消息（连上从不读）。
+    ``request`` 超时后应主动断开该客户端（``kicks == 1``），让下一个
+    host 的 ``connect`` 能成功并正常应答。
+    """
+    base = _base()
+    server = PipeServer(base).start()
+    try:
+        stale = PipeClient(base)
+        assert stale.connect(deadline_s=3.0, interval_s=0.05)
+
+        with pytest.raises(PipeTimeout):
+            server.request("info", timeout=0.4)
+
+        assert server.kicks == 1
+
+        fresh = PipeClient(base)
+        assert fresh.connect(deadline_s=3.0, interval_s=0.05)
+
+        def responder() -> None:
+            message = fresh.read_frame()
+            assert message is not None
+            fresh.write_frame({"id": message["id"], "result": {"ok": True}})
+
+        thread = threading.Thread(target=responder, daemon=True)
+        thread.start()
+        assert server.request("info", timeout=3.0) == {"ok": True}
+        thread.join(timeout=3)
+        fresh.close()
+        stale.close()
+    finally:
+        server.stop()
+

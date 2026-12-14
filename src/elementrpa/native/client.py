@@ -123,12 +123,20 @@ class NativeMessagingClient:
         """
         budget = self.default_timeout_s if timeout_s is None else timeout_s
         server = self._ensure_server()
-        if not server.wait_for_client(timeout=min(budget, self.connect_timeout_s)):
+        connect_budget = min(budget, self.connect_timeout_s)
+        if not server.wait_for_client(timeout=connect_budget):
             raise ContextGone(f"native host 没有连上（{budget:.1f}s 内无连接）\n{_NO_HOST_HINT}")
         try:
             return server.request("info", timeout=budget)
-        except PipeTimeout as exc:
-            raise self._map_timeout(exc) from exc
+        except PipeTimeout as first:
+            # info 是幂等命令：超时后 request 已断开不可信客户端（陈旧 host
+            # 自愈路径），等新 host 连上再试一次，用户不必手动重跑。
+            if not server.wait_for_client(timeout=connect_budget):
+                raise self._map_timeout(first) from first
+            try:
+                return server.request("info", timeout=budget)
+            except PipeTimeout as second:
+                raise self._map_timeout(second) from second
 
     def is_alive(self) -> bool:
         """True when a host answers ``info`` within the probe budget."""
@@ -177,4 +185,10 @@ class NativeMessagingClient:
                 "  → Chrome 被关闭 / 扩展被停用 / host 进程崩溃，重新打开 Chrome 或重启扩展\n"
                 f"{_NO_HOST_HINT}"
             )
-        return BridgeTimeout(f"native 通道无响应：{exc}")
+        hint = ""
+        if getattr(self._server, "kicks", 0):
+            hint = (
+                f"\n  → 已断开不可信 host 并重连 {self._server.kicks} 次"
+                "（陈旧 host 自愈），重试一次命令"
+            )
+        return BridgeTimeout(f"native 通道无响应：{exc}{hint}")

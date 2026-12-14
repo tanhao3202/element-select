@@ -33,7 +33,7 @@ from typing import Any
 from uuid import uuid4
 
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedSeq
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from elementrpa.core.errors import DuplicateName, LibraryError, TargetNotFound
 from elementrpa.core.models import Engine, Target
@@ -716,13 +716,33 @@ class ElementLibrary:
             else:
                 data.pop("params", None)
         if strategies is not None:
-            # Rewrite the sequence in place when possible so comments attached
-            # to the "strategies" node survive the round-trip.
+            # 尽量原地重写序列，让挂在 "strategies" 节点上的注释活过 round-trip；
+            # 条目本身按 engine 复用旧 CommentedMap，条目内/行尾注释也不丢。
+            # 找不到同名 engine 的新条目才新建（注释无从对应）。
             existing = data.get("strategies")
             if isinstance(existing, CommentedSeq):
-                existing.clear()
+                old_nodes = list(existing)
+                used: set[int] = set()
+                rebuilt: list[Any] = []
                 for item in strategies:
-                    existing.append(dict(item))
+                    match: int | None = None
+                    for pos, node in enumerate(old_nodes):
+                        if pos in used or not isinstance(node, CommentedMap):
+                            continue
+                        if node.get("engine") == item.get("engine"):
+                            match = pos
+                            break
+                    if match is None:
+                        rebuilt.append(dict(item))
+                        continue
+                    used.add(match)
+                    node = old_nodes[match]
+                    for key in [key for key in node if key not in item]:
+                        del node[key]
+                    for key, value in item.items():
+                        node[key] = value
+                    rebuilt.append(node)
+                existing[:] = rebuilt
             else:
                 data["strategies"] = [dict(item) for item in strategies]
 

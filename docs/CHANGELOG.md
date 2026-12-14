@@ -1,5 +1,17 @@
 # 变更说明
 
+## 未发布 · 2026-12-14 — 技术债清理：native 自愈 / 扩展指纹 / 策略链注释
+
+| 变更 | 说明 |
+|---|---|
+| native 管道超时自愈 | 请求超时后主动断开不可信客户端（陈旧 host 占管道不回应），`_serve` 重新 accept；`info` 幂等命令自动重试一次。服务端读改为非阻塞 `PeekNamedPipe` 轮询——同步 `ReadFile` 会让 `DisconnectNamedPipe` 卡死，pywin32 也没有 `CancelIoEx` |
+| 双管道交替 accept | 断连重连时客户端按 into → out 顺序打开，原先顺序 await 会互相卡死；改为两个实例交替非阻塞 poll |
+| 扩展内容指纹 | `extension_status` 新增 sha256 指纹（相对路径 + 内容），`in_sync` 要求版本与指纹都一致；`native info` 区分「版本漂移」与「版本相同但内容有改动」 |
+| 策略链注释保留 | `update_target` 重写 `strategies` 时按 engine 复用旧 `CommentedMap` 节点，条目注释与行尾注释不再丢失 |
+| 技术债清账 | ROADMAP §9：YAML 注释、分组改名（已由 `lib rename-group` 覆盖）、native 陈旧 host、扩展漂移四项关闭；UIA 性能实测可接受，参数格式化仍待 DESIGN 定义 |
+
+**验证**：Windows 513 passed / Linux 444 passed，ruff 0 告警。
+
 ## 未发布 · 2026-12-14 — CI 托管接通（PROD-05）
 
 **主题**：仓库镜像到 GitHub（`tanhao3202/element-select`），push 自动触发

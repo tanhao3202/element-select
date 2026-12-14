@@ -147,8 +147,7 @@ def test_audit_flags_problems(tmp_path: Path) -> None:
 
 
 def test_update_target_preserves_header_comments(lib: ElementLibrary) -> None:
-    """Value edits keep header comments (structural strategy rewrites may drop
-    comments attached to the strategies node itself — a ruamel limitation)."""
+    """Value edits keep header comments (including strategy-item comments)."""
     path = lib.path_of("tgt_000001")
     path.write_text(
         "# 元素维护笔记：保留我\n" + path.read_text(encoding="utf-8"),
@@ -169,6 +168,66 @@ def test_update_target_preserves_header_comments(lib: ElementLibrary) -> None:
     text = path.read_text(encoding="utf-8")
     assert "# 元素维护笔记：保留我" in text
     assert "name: 账号输入框" in text
+
+
+def test_update_target_keeps_strategy_item_comments(lib: ElementLibrary) -> None:
+    """策略链重写不能丢条目注释：按 engine 复用旧节点，只改字段值。"""
+    path = lib.path_of("tgt_000001")
+    path.write_text(
+        "id: tgt_000001\n"
+        "name: 用户名输入框\n"
+        "kind: browser\n"
+        "strategies:\n"
+        "  # 主策略：按 id\n"
+        "  - engine: css\n"
+        "    value: \"#username\"  # 行尾注释\n"
+        "  # 备选：XPath\n"
+        "  - engine: xpath\n"
+        "    value: \"//input[@id=\'username\']\"\n",
+        encoding="utf-8",
+    )
+
+    lib.update_target(
+        "tgt_000001",
+        strategies=[
+            {"engine": "css", "value": "#user"},
+            {"engine": "xpath", "value": "//input[@id='user']"},
+        ],
+    )
+
+    text = path.read_text(encoding="utf-8")
+    assert "# 主策略：按 id" in text
+    assert "# 行尾注释" in text
+    assert "# 备选：XPath" in text
+    assert "#user" in text
+
+
+def test_update_target_adding_a_strategy_keeps_existing_comments(
+    lib: ElementLibrary,
+) -> None:
+    path = lib.path_of("tgt_000001")
+    path.write_text(
+        "id: tgt_000001\n"
+        "name: 用户名输入框\n"
+        "kind: browser\n"
+        "strategies:\n"
+        "  # 主策略\n"
+        "  - engine: css\n"
+        "    value: \"#username\"\n",
+        encoding="utf-8",
+    )
+
+    lib.update_target(
+        "tgt_000001",
+        strategies=[
+            {"engine": "css", "value": "#user"},
+            {"engine": "test_id", "value": "user"},
+        ],
+    )
+
+    text = path.read_text(encoding="utf-8")
+    assert "# 主策略" in text
+    assert "test_id" in text
 
 
 def test_update_target_rejects_invalid_without_writing(lib: ElementLibrary) -> None:

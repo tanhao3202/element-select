@@ -25,6 +25,8 @@ Directions: the driver owns the *server*; the host (started by Chrome) is the
 from __future__ import annotations
 
 import io
+import json
+import struct
 import sys
 import threading
 import time
@@ -48,12 +50,19 @@ PIPE_TO_DRIVER = r"\\.\pipe\elementrpa-bridge-to-driver"
 PIPE_NAME = PIPE_TO_HOST
 
 #: ReadFile errors that mean "the other side is gone".
-_EOF_ERRORS = {109, 232}  # ERROR_BROKEN_PIPE, ERROR_NO_DATA
+_EOF_ERRORS = {109, 232, 233}  # ERROR_BROKEN_PIPE / ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED
 #: CreateFile errors worth retrying.
 _BUSY_ERRORS = {2, 231}  # ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY
 _CONNECTED = 535  # ERROR_PIPE_CONNECTED
 _LISTENING = 536  # ERROR_PIPE_LISTENING
 _POLL_INTERVAL_S = 0.05
+#: 服务端读轮询间隔；非阻塞 Peek 让超时自愈（踢掉陈旧 host）不会卡死。
+_READ_POLL_S = 0.01
+_LENGTH = struct.Struct("<I")
+
+#: _try_read_frame 的两种非帧结果（用哨兵对象区分"数据未齐"与"对端关闭"）。
+_PENDING = object()
+_EOF = object()
 
 if sys.platform == "win32":
     _MODE_NOWAIT = (
@@ -63,6 +72,44 @@ if sys.platform == "win32":
 else:  # pragma: no cover - 占位值，非 Windows 下不会走到真实管道
     _MODE_NOWAIT = 0
     _MODE_WAIT = 0
+
+
+def _try_read_frame(handle: Any) -> dict[str, Any] | object:
+    """非阻塞地尝试读一帧。
+
+    管道是字节流，帧可能分段到达；只有完整一帧才 ``ReadFile`` 消费，
+    未到齐返回 ``_PENDING``，对端关闭返回 ``_EOF``。这样服务端线程不会
+    阻塞在同步读上，超时时才能安全地断开陈旧客户端。
+    """
+    try:
+        _data, available, _left = win32pipe.PeekNamedPipe(handle, 0)
+    except pywintypes.error as exc:
+        if exc.winerror in _EOF_ERRORS:
+            return _EOF
+        raise
+    if available < 4:
+        return _PENDING
+    header, _available, _left = win32pipe.PeekNamedPipe(handle, 4)
+    if len(header) < 4:
+        return _PENDING
+    (length,) = _LENGTH.unpack(header)
+    if length == 0:
+        raise frames.FrameError("空帧（length=0）")
+    if length > frames.MAX_FRAME_BYTES:
+        raise frames.FrameError(
+            f"帧头声明 {length} 字节，超过上限 {frames.MAX_FRAME_BYTES}"
+        )
+    total = 4 + length
+    if available < total:
+        return _PENDING
+    _result, raw = win32file.ReadFile(handle, total)
+    try:
+        payload = json.loads(raw[4:].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise frames.FrameError(f"帧不是合法 JSON：{exc}") from exc
+    if not isinstance(payload, dict):
+        raise frames.FrameError(f"帧必须是 JSON 对象，收到 {type(payload).__name__}")
+    return payload
 
 
 class PipeBusy(RuntimeError):
@@ -108,19 +155,31 @@ def _create(name: str, *, first_instance: bool, mode: int) -> Any:
     return win32pipe.CreateNamedPipe(name, access, mode, 1, 65536, 65536, 0, None)
 
 
-def _accept(handle: Any, stop: threading.Event) -> bool:
-    """Poll-connect: never blocks, so the GIL stays available to other threads."""
+def _try_accept(handle: Any) -> bool:
+    """一次非阻塞 ConnectNamedPipe 尝试（PIPE_NOWAIT 模式下立即返回）。"""
+    try:
+        win32pipe.ConnectNamedPipe(handle, None)
+        return True
+    except pywintypes.error as exc:
+        # 535（已连接）算成功；LISTENING / 其他暂态都算"还没连上"，下轮再试
+        return exc.winerror == _CONNECTED
+
+
+def _accept_pair(out: Any, into: Any, stop: threading.Event) -> bool:
+    """交替轮询两个管道，任意一端先到都能被接受。
+
+    不能先等完 out 再等 into：断连重连时客户端按 into → out 的顺序打开，
+    顺序等待会互相卡死（实测）。交替 poll 两个都是非阻塞的。
+    """
+    out_ok = into_ok = False
     while not stop.is_set():
-        try:
-            win32pipe.ConnectNamedPipe(handle, None)
+        if not out_ok:
+            out_ok = _try_accept(out)
+        if not into_ok:
+            into_ok = _try_accept(into)
+        if out_ok and into_ok:
             return True
-        except pywintypes.error as exc:
-            if exc.winerror == _CONNECTED:
-                return True
-            if exc.winerror == _LISTENING:
-                time.sleep(_POLL_INTERVAL_S)
-                continue
-            return False
+        time.sleep(_POLL_INTERVAL_S)
     return False
 
 
@@ -146,6 +205,8 @@ class PipeServer:
         self._counter = 0
         self._thread: threading.Thread | None = None
         self.last_error = ""
+        #: 因请求超时主动断开客户端的次数（陈旧 host 自愈的观测点）
+        self.kicks = 0
 
     # ------------------------------------------------------------- lifecycle
 
@@ -229,6 +290,11 @@ class PipeServer:
         if not waiter.wait(timeout):
             with self._cond:
                 self._pending.pop(command_id, None)
+            # 超时说明当前客户端不可信：陈旧 host 的典型表现就是占着管道却
+            # 不回应（Chrome 已关闭，它还在等驱动发消息，直到写 Chrome 才失败）。
+            # 断开它，_serve 会重新 accept，让新 host 有机会接上。
+            if self._connected.is_set():
+                self._kick()
             raise PipeTimeout(f"{timeout:.1f}s 内没有回音（host 还在吗？）")
         with self._cond:
             return self._results.pop(command_id)
@@ -246,12 +312,28 @@ class PipeServer:
             except pywintypes.error as exc:
                 raise PipeTimeout(f"写管道失败：{exc}") from exc
 
+    def _kick(self) -> None:
+        """断开当前客户端（超时自愈路径）。
+
+        ``_serve`` 用非阻塞 Peek 轮询而不是挂起同步读，所以这里
+        ``DisconnectNamedPipe`` 不会等待未完成的 I/O（旧实现会卡死）。
+        """
+        with self._cond:
+            self.kicks += 1
+        for handle in (self._out, self._in):
+            if handle is None:
+                continue
+            try:
+                win32pipe.DisconnectNamedPipe(handle)
+            except pywintypes.error:
+                pass
+
     def _serve(self) -> None:
         out, into = self._out, self._in
         if out is None or into is None:
             return
         while not self._stop.is_set():
-            if not (_accept(out, self._stop) and _accept(into, self._stop)):
+            if not _accept_pair(out, into, self._stop):
                 return
             try:
                 win32pipe.SetNamedPipeHandleState(into, _MODE_WAIT, None, None)
@@ -259,24 +341,32 @@ class PipeServer:
             except pywintypes.error as exc:
                 self.last_error = str(exc)
                 return
-            reader = io.BufferedReader(_PipeRaw(into))
             self._connected.set()
             try:
                 while not self._stop.is_set():
-                    message = frames.read_frame(reader)
-                    if message is None:
+                    message = _try_read_frame(into)
+                    if message is _EOF:
                         break
+                    if message is _PENDING:
+                        time.sleep(_READ_POLL_S)
+                        continue
                     self._dispatch(message)
             except (frames.FrameError, OSError, pywintypes.error) as exc:
                 self.last_error = str(exc)
             finally:
                 self._connected.clear()
+            # 单步容错：_kick() 可能已经断开其中一端，重复断开必须忽略，
+            # 否则 serve 线程退出后管道永久失效（旧实现的 return 就是这个坑）。
+            for handle in (out, into):
+                try:
+                    win32pipe.DisconnectNamedPipe(handle)
+                except pywintypes.error:
+                    continue
             try:
-                win32pipe.DisconnectNamedPipe(out)
-                win32pipe.DisconnectNamedPipe(into)
                 win32pipe.SetNamedPipeHandleState(out, _MODE_NOWAIT, None, None)
                 win32pipe.SetNamedPipeHandleState(into, _MODE_NOWAIT, None, None)
-            except pywintypes.error:
+            except pywintypes.error as exc:
+                self.last_error = str(exc)
                 return
 
     def _dispatch(self, message: dict[str, Any]) -> None:

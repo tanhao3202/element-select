@@ -214,6 +214,24 @@ def test_extension_status_flags_a_stale_deploy(
     assert stale["source_version"] == "1.2.4"
 
 
+def test_extension_status_detects_content_drift_with_same_version(
+    tmp_path: Path, fake_source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只比版本号会漏报：内容改了但忘升 version，部署就是旧的。"""
+    dest = tmp_path / "installed"
+    installer.deploy_extension(dest=dest, source=fake_source)
+    monkeypatch.setattr(installer, "extension_install_dir", lambda: dest)
+    monkeypatch.setattr(installer, "extension_source_dir", lambda: fake_source)
+
+    (fake_source / "background.js").write_text("// changed", encoding="utf-8")
+
+    state = installer.extension_status()
+
+    assert state["version"] == state["source_version"] == "1.2.3"
+    assert state["in_sync"] is False
+    assert state["installed_fingerprint"] != state["source_fingerprint"]
+
+
 def test_extension_status_without_deploy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

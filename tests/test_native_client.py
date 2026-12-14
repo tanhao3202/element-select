@@ -140,6 +140,35 @@ def test_host_dying_mid_command_maps_to_context_gone() -> None:
         _client(server).send("click")
 
 
+def test_info_retries_once_after_a_timeout() -> None:
+    """超时后 request 已踢掉不可信客户端；info 幂等，自动重试一次。"""
+    server = _FakeServer()
+    calls = {"n": 0}
+
+    def flaky(
+        cmd: str, args: dict[str, Any] | None = None, *, timeout: float = 15.0
+    ) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PipeTimeout("第一次超时")
+        return {"ok": True}
+
+    server.request = flaky  # type: ignore[assignment]
+
+    assert _client(server).info() == {"ok": True}
+    assert calls["n"] == 2
+
+
+def test_timeout_message_mentions_the_kick_and_retry() -> None:
+    """被踢过客户端时，send 的超时信息必须告诉用户可以直接重试。"""
+    server = _FakeServer()
+    server.timeout = PipeTimeout("no answer")
+    server.kicks = 2  # type: ignore[attr-defined]
+
+    with pytest.raises(BridgeTimeout, match="重试一次"):
+        _client(server).send("click")
+
+
 def test_is_alive_uses_the_short_probe_budget() -> None:
     server = _FakeServer()
 

@@ -992,6 +992,8 @@ def native_info(
     if ext["installed"]:
         if ext["in_sync"]:
             tail = "与源一致"
+        elif ext["version"] == ext["source_version"]:
+            tail = "版本相同但内容有改动 → 重新跑 native install 再点「重新加载」"
         else:
             tail = f"源已到 v{ext['source_version']} → 重新跑 native install 再点「重新加载」"
         typer.echo(f"扩展目录：{ext['installed_dir']}（v{ext['version']}，{tail}）")

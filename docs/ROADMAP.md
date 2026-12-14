@@ -481,15 +481,15 @@ docs/{DESIGN,CHANGELOG,ROADMAP}.md     契约与勾选
 
 | 项 | 影响 | 处理方式 | 关联 |
 |------|------|------|------|
-| YAML 注释在结构性重写策略链时丢失 | 维护笔记可能丢 | 已在 GUI 提示"笔记写文件头部"；长期可换自研 emitter 或改策略链为多文件 | B-04 |
-| 分组改名无迁移工具 | 中文目录迁移靠手工 | 已提供 CHANGELOG 步骤；若再有用户库需迁移，写一次性脚本 | LIB-04 |
+| ~~YAML 注释在结构性重写策略链时丢失~~ **已解决（2026-12-14）** | 维护笔记可能丢 | `update_target` 按 engine 复用旧 `CommentedMap` 节点，只改字段值；条目内/行尾注释均保留（两条新用例锁定） | B-04 |
+| ~~分组改名无迁移工具~~ **已由工具覆盖** | 中文目录迁移靠手工 | `elementrpa lib rename-group`（`test_cli.py::test_rename_group`）；历史中文目录按 CHANGELOG 步骤一次性处理 | LIB-04 |
 | 参数值统一 `str()` | 数字/日期无法按类型格式化 | 需要时加 `format` 字段（如 `{{amount:,.2f}}`），先在 DESIGN 定义 | B-06 |
-| UIA 性能（深层控件树） | 单次定位可达秒级 | 句柄缓存 + AutomationId 优先 + 限定搜索范围；DESK-01 实测后决定是否加缓存层 | DESK-01 |
+| UIA 性能（深层控件树） | 单次定位可达秒级 | 已有句柄缓存 + AutomationId 优先；实测影刀 252 控件 1128ms，可接受，暂不加缓存层（有真实慢案例再议） | DESK-01 |
 | SAP scripting 外部依赖 | 整条 SAP 线不可用 | SAP-00 前置确认，不通过则不排期 | SAP-00 |
 | 管理员窗口 UIPI | 提权窗口无法操作 | 执行器同等权限运行；明确提示，不做绕过 | PROD-04 |
 | Chrome 136+ 默认 profile 忽略调试端口 | 用户按旧方法启动会连不上 | 已强制独立 profile + 启动脚本；文档与提示均已写明 | B-02 |
-| **native host 陈旧实例抢占唯一管道** | `native info` 时好时坏：超时 + host 日志 `Errno 22` | `PipeServer` 单实例 + 陈旧 host 只在写 Chrome 时才发现端口已死。修法：超时后关闭该客户端重新 accept；host 加端口心跳 | PROD-02 |
-| **扩展漂移只比 `version`** | 改了 `content.js` 没升版本 → `in_sync` 仍报「一致」，实测踩过（白跑一轮验证） | `extension_status` 增加文件指纹（大小+mtime 或 hash），不再只信版本号 | PROD-02 |
+| ~~native host 陈旧实例抢占唯一管道~~ **已解决（2026-12-14）** | `native info` 时好时坏：超时 + host 日志 `Errno 22` | 请求超时后主动断开不可信客户端并重新 accept；服务端读改为非阻塞 `PeekNamedPipe` 轮询（同步读会在 Disconnect 时卡死，`CancelIoEx` pywin32 不提供）；`info` 幂等自动重试一次 | PROD-02 |
+| ~~扩展漂移只比 `version`~~ **已解决（2026-12-14）** | 改了 `content.js` 没升版本 → `in_sync` 仍报「一致」，实测踩过（白跑一轮验证） | `extension_status` 增加 sha256 内容指纹（相对路径+文件内容），`in_sync` 要求版本与指纹都一致；`native info` 区分「版本漂移」与「内容漂移」 | PROD-02 |
 
 ## 10. 版本节奏与发布门禁
 
