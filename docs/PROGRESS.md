@@ -229,6 +229,7 @@
 | 原生消息（PROD-02） | **S1 + S2 + S3 全部完成，真机通过**（2026-12-01 10:40）：帧 codec + 双半双工管道 + host + `native install/info/uninstall` + 扩展部署（`key`→ID 校验 + 漂移检测）+ `NativeMessagingClient` + `browser="native"` + `transport="native"`（`auto` = CDP→native→HTTP）+ **三通道一致性**（8 项确定性用例 + `scripts/parity_3way.py` 真机三条通道逐字段相同）+ **三条故障用例**（没注册 / ID 不符 / host 崩溃，另加"活着但沉默"对照） |
 | 打包（PROD-03） | **已发布（v0.7.0）**：PyInstaller **onedir** 便携包，三个入口（`elementrpa` / `elementrpa-picker` / `elementrpa-native-host`），`_internal/extension` 随包，产物 336 MB（playwright driver 112 MB）；`paths.py` 分出 `bundle_root` / `data_root` 两个根（库在 exe 旁，升级不丢）；新增 `elementrpa chrome`（独立 profile 起调试 Chrome）与 `elementrpa setup`（建库 + 部署扩展 + 注册 host）。**不带浏览器**。升级演练暴露并修掉「残留 dist-info 让 `--version` 读旧版」的缺陷（改用定名 `_version.txt`，DESIGN §21.4） |
 | 产品化（PROD-05） | **已完成（2026-12-14）**：仓库镜像到 GitHub，push 自动触发 lint + py3.12/3.13 × ubuntu/windows 四个测试矩阵；首次运行暴露的非 Windows 导入问题与 `_stop` 覆盖问题已修复；失败时 junit 转 check-run 注解 |
+| 产品化（PROD-06） | **已完成（2026-12-02）**：扩展通道 pick/highlight + `core/candidates.py` 共享候选推导；真机 10/10（含完整抓取→候选→点击闭环）；技术债另登记（native 陈旧 host 抢管道、扩展漂移缺文件指纹） |
 
 **已定案（2026-11-30，不再回头）**
 
@@ -370,10 +371,9 @@
 
 > **2026-11-30 决定：SAP 线暂缓**（`SAP-00~02` 不排期）；P2 已全部完成；P3 进行中。
 
-1. **PROD-06（当前，可插队）**：扩展抓取 + 页内高亮——任务拆解见 `ROADMAP.md §7.1`
-   （T1 拾取脚本 / T2 高亮原语 / T3 SW 路由 / T4 驱动接通 / T5 候选生成 / T6 picker 选驱动 / T7 回归，
-   约 3 人日）。目标：**无 9222 的日常 Chrome 里能抓元素并验证**。
-2. ~~**PROD-05**~~ ✅（2026-12-14）：GitHub Actions 四个矩阵 + lint 全绿（run #49202859404）。
+1. ~~**PROD-06**~~ ✅（2026-12-02）：扩展抓取 + 页内高亮，真机 10/10（含完整抓取→候选→点击闭环）；
+   两条技术债已登记（native 陈旧 host 抢管道、扩展漂移缺文件指纹），见 ROADMAP §9。
+2. ~~**PROD-05**~~ ✅（2026-12-14）：GitHub Actions 四个矩阵 + lint 全绿（run #49204138436）。
 3. 编译缓存（`.cache/library.bin`）为性能项，不阻塞版本，见 DESIGN.md §9.3。
 
 **倒计时点选仍需人工验证一次**：DESK-03 的取点内核（`GetAsyncKeyState` + `interpret_click`）

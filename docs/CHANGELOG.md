@@ -12,7 +12,7 @@
 | 修复 Thread 子类 | 测试辅助 `_Poller` 的 `self._stop` 覆盖了 `threading.Thread._stop()`，新版 CPython 在 join/析构时调用会报 `TypeError: 'Event' object is not callable`；统一改名 `_stop_event` |
 | 失败可诊断 | 新增 `scripts/ci_annotate.py`：把 junit 的失败用例转成 check-run 注解（公开仓库匿名可读），junit 仍作为 artifact 上传 |
 
-**验收**：GitHub Actions run #49202859404 —— lint + 四个测试矩阵全部通过。
+**验收**：GitHub Actions run #49204138436 —— lint + 四个测试矩阵全部通过。
 
 ## 未发布 · 2026-12-01 — 扩展抓取 + 页内高亮（PROD-06）
 

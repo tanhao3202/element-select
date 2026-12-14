@@ -6,7 +6,7 @@
 > 上一个版本 v0.8.0：选择器启动先选项目目录（默认上次）、缺库即建；
 > v0.7.0 便携包 PROD-03（PyInstaller onedir，DESIGN §21）+
 > v0.6.0 的扩展通道 PROD-01 / 凭据 PROD-04 / 原生消息 PROD-02；
-> P3 产品化 **5/5**（PROD-05 于 2026-12-14 完成）；SAP 线暂缓）
+> P3 产品化 **6/6**（PROD-05 于 2026-12-14 完成，PROD-06 于 2026-12-02 完成）；SAP 线暂缓）
 
 ## 0. 使用约定
 
@@ -29,7 +29,7 @@
 | P0 浏览器链路收尾 | 11 | 11 | **v0.2.0（已发布）** |
 | P1 三库补齐 | 10 | 7 | v0.3.0 / v0.4.0 |
 | P2 执行层 | 5 | 5 | **v0.5.0（已发布）** |
-| P3 产品化 | 6 | 5（PROD-01 ~ PROD-05 完成；PROD-06 进行中） | v1.0.0 |
+| P3 产品化 | 6 | 6（PROD-01 ~ PROD-06 全部完成） | v1.0.0 |
 | P4 体验项 | 5 | 5 | 随版本插队（全部完成） |
 
 ## 2. 基线（v0.1.0，已完成）
@@ -315,7 +315,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [x] | PROD-03 | **打包分发**：PyInstaller onedir 便携包（**已完成 2026-12-01**，契约 DESIGN §21，构建 `packaging/build.py`） | LIB-01 | L | ✅ 解压即用（自带 Python 运行时，三入口 exe）；✅ `elementrpa chrome` 一键起可调试 Chrome —— 原「改写桌面快捷方式指向调试 profile」**已判定不可行**（Chrome 136+ 拒绝默认 profile 开调试端口，只能独立 profile）；✅ 升级不丢 `library/`（库在 exe 旁、不进 `_internal/`）。**未做**：自动更新（便携包形态下由用户覆盖，见 §21.5） |
 | [x] | PROD-04 | **凭据与权限**：密码存储、UIPI 提权 | DESK-02 | M | 密码不明文落盘（DPAPI 或 Windows 凭据管理器）；操作管理员窗口前有明确提示与提权路径 |
 | [x] | PROD-05 | **CI**：ruff + pytest，无 Chrome 自动 skip（**已完成 2026-12-14**，见下方注记） | 无 | S | push/PR 触发；无 CDP 时 integration 用例 skip 而非 fail；失败产物含日志 |
-| [~] | PROD-06 | **扩展抓取 + 页内高亮**（日常浏览器里拾取元素，见 §7.1；T1~T4/T6 已实现，待人机验证） | PROD-01, PROD-02 | M | 无调试端口的日常 Chrome 里：picker 能抓元素、能画高亮验证；候选策略与 CDP 通道一致；CDP 通道行为不变 |
+| [x] | PROD-06 | **扩展抓取 + 页内高亮**（日常浏览器里拾取元素，见 §7.1；**已完成 2026-12-02**，真机 10/10） | PROD-01, PROD-02 | M | ✅ 无调试端口的日常 Chrome 里 picker 能抓元素、能画高亮验证；✅ 候选策略与 CDP 共用 `core/candidates.py`（结构上不会漂移）；✅ CDP 通道行为不变（三通道一致性用例保持通过） |
 
 > **PROD-05 完成记录（2026-12-14）**：仓库已镜像到 GitHub（`tanhao3202/element-select`，
 > `github` 远端），`.github/workflows/ci.yml` 随 master 推送自动触发。首次运行暴露两类
@@ -325,7 +325,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 > 覆盖内部方法 `_stop()`（新版 CPython 在 join/析构时调用）→ 统一改名 `_stop_event`。
 > 同时给 DPAPI / 完整性级别 / 命名管道用例加 Windows-only skipif，Typer 帮助断言改为检查
 > `registered_commands` 与回调签名。
-> **验收证据**：GitHub Actions run [#49202859404](https://github.com/tanhao3202/element-select/actions/runs/49202859404)
+> **验收证据**：GitHub Actions run [#49204138436](https://github.com/tanhao3202/element-select/actions/runs/49204138436)
 > —— lint + 4 个测试矩阵（py3.12/3.13 × ubuntu/windows）全部通过；无 CDP 的 integration
 > 用例自动 skip；失败时 `scripts/ci_annotate.py` 把 junit 转成 check-run 注解（公开仓库
 > 匿名可读），junit 作为 artifact 保留 7 天。
@@ -387,7 +387,7 @@ OCR 引擎（`ocr_text`）不在 IMG-01 范围。
 | [x] T2 | **高亮原语 `highlight`** | T1 | S | 给指定 rect 画 2 秒框后自动移除，视觉与 CDP `locator.highlight()` 等价；不阻塞调用方 |
 | [x] T3 | **协议与 SW 路由**（无需改 `background.js`：未知命令本就透传） | T1,T2 | S | `extension/background.js` 把 `pick_element` / `highlight` 路由到目标 tab 的 content script；`/command`（HTTP）与 native 两条传输**不改**（命令透传） |
 | [x] T4 | **驱动接通** | T3 | S | `ExtensionBrowserDriver.pick_element()` / `highlight(rect)` 落地，并从 `UNSUPPORTED_HINTS` 移除这两条；门面 `RPA` 无需改动 |
-| [~] T5 | **候选策略生成**（**改为 Python 共享**：`core/candidates.py`，两条通道共用推导；JS 版取消） | T1 | M | 把 `content.js` 的 `byEngine` 反向推导成"候选生成"：role / text / label / placeholder / test_id / css / xpath；每条候选**就地算 count**；按 `ENGINE_RANK` 排序；与 CDP 通道的前 3 条候选一致（对比用例） |
+| [x] T5 | **候选策略生成**（**改为 Python 共享**：`core/candidates.py`，两条通道共用推导；JS 版取消；2026-12-02 完成） | T1 | M | 把 `content.js` 的 `byEngine` 反向推导成"候选生成"：role / text / label / placeholder / test_id / css / xpath；每条候选**就地算 count**；按 `ENGINE_RANK` 排序；与 CDP 通道的前 3 条候选一致（对比用例） |
 | [x] T6 | **picker 按通道选驱动** | T4 | S | `_get_driver()` 不再硬编码 `BrowserDriver`：CDP 可用走 CDP，否则走扩展；验证/抓取按驱动的 `transport` 分支；状态栏仍报 匹配数 / 引擎 / 耗时 |
 | [x] T7 | **真机回归 + 文档**（2026-12-01 真机 **10/10**，含一次完整「抓取→候选」） | T4,T5,T6 | S | `extension` marker 新用例：日常 Chrome 抓取 → 入库 → 立刻 click 闭环；更新 DESIGN §19.3 矩阵（pick/highlight 由 ❌ 改 ✅）、CHANGELOG 未发布章节、勾选本表 |
 
