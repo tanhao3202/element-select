@@ -129,13 +129,13 @@ class _Poller(threading.Thread):
         super().__init__(daemon=True)
         self.bridge = bridge
         self.dom = dom
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def run(self) -> None:
         token = self.bridge.token
         poll_url = f"{self.bridge.base_url}/poll?token={token}"
         result_url = f"{self.bridge.base_url}/result?token={token}"
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             try:
                 with urllib.request.urlopen(poll_url, timeout=2) as response:
                     command = json.loads(response.read() or b"{}")
@@ -159,7 +159,7 @@ class _Poller(threading.Thread):
             time.sleep(0.005)
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
         self.join(timeout=2)
 
 

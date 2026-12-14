@@ -66,4 +66,5 @@ def test_cli_registers_the_chrome_command() -> None:
     result = runner.invoke(app, ["chrome", "--help"])
 
     assert result.exit_code == 0, result.output
-    assert "--port" in result.output
+    # 帮助面板按终端宽度换行（CI 上 --port 与说明可能被拆到两行），先去空白再比对
+    assert "--port" in "".join(result.output.split())
