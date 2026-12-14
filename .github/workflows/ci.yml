@@ -58,6 +58,28 @@ jobs:
       - name: Run tests
         run: uv run --frozen pytest -q -m "not gui and not desktop and not screen" --junitxml=reports/junit.xml
 
+      # 失败时把 junit 里的失败用例转成 check-run 注解（匿名可读，免登录看日志）
+      - name: Annotate test failures
+        if: failure()
+        shell: bash
+        run: |
+          uv run --frozen python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path("reports/junit.xml")
+          if not report.is_file():
+              print("::error::junit report missing")
+              raise SystemExit(0)
+          for case in ET.parse(report).iter("testcase"):
+              node = case.find("failure") if case.find("failure") is not None else case.find("error")
+              if node is None:
+                  continue
+              message = ((node.get("message") or node.text or "").strip().splitlines() or ["failed"])[0]
+              name = f"{case.get('classname', '')}::{case.get('name', '')}"
+              print(f"::error title={name}::{message[:300]}")
+          PY
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
